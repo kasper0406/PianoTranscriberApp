@@ -213,4 +213,74 @@ final class PianoTranscriberTests: XCTestCase {
             XCTAssertEqual(measuredFreq, 440.0, accuracy: 5.0, "Expected 440 Hz pitch for \(url.lastPathComponent), got \(measuredFreq) Hz")
         }
     }
+
+    func testAudioManagerSeekWhilePlayingReplacesScheduledAudio() throws {
+        // 0-1 s at 440 Hz, 1-2 s at 880 Hz
+        let sampleRate = 48000.0
+        let url = tempDir.appendingPathComponent("seek.wav")
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 2, interleaved: false)!
+        let frameCount = AVAudioFrameCount(sampleRate * 2.0)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
+        buffer.frameLength = frameCount
+        var phase = 0.0
+        for frame in 0..<Int(frameCount) {
+            phase += 2.0 * Double.pi * (frame < Int(frameCount) / 2 ? 440.0 : 880.0) / sampleRate
+            for channel in 0..<2 {
+                buffer.floatChannelData![channel][frame] = Float(0.5 * sin(phase))
+            }
+        }
+        do {
+            // Scoped so the writer is closed (header finalized) before the file is read back
+            let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+
+        let audioManager = AudioManager()
+        // Stage before switching to offline rendering (AVAudioSequencer cannot be prepared in that mode)
+        audioManager.stageEvents(events: [], originalAudioFileUrl: url)
+        audioManager.selectAudio(.original)
+        let engine = audioManager.engine
+        let renderFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44100, channels: 2, interleaved: false)!
+        try engine.enableManualRenderingMode(.offline, format: renderFormat, maximumFrameCount: 4096)
+        try engine.start()
+        audioManager.setPlaybackTime(0.0)
+        audioManager.player.play()
+
+        let renderBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096))
+        func render(seconds: Double) throws -> [Float] {
+            var samples: [Float] = []
+            let target = engine.manualRenderingSampleTime + AVAudioFramePosition(44100 * seconds)
+            while engine.manualRenderingSampleTime < target {
+                XCTAssertEqual(try engine.renderOffline(4096, to: renderBuffer), .success)
+                samples.append(contentsOf: UnsafeBufferPointer(start: renderBuffer.floatChannelData![0], count: Int(renderBuffer.frameLength)))
+            }
+            return samples
+        }
+
+        let beforeSeek = try render(seconds: 0.4)
+        XCTAssertEqual(estimateFrequency(samples: beforeSeek, sampleRate: 44100), 440.0, accuracy: 5.0)
+
+        // Seeking while playing must jump the original audio, not queue it after the current segment
+        audioManager.setPlaybackTime(1.2)
+        let afterSeek = try render(seconds: 0.4)
+        XCTAssertEqual(estimateFrequency(samples: afterSeek, sampleRate: 44100), 880.0, accuracy: 10.0)
+
+        // Seeking past the end must not crash or schedule an invalid segment
+        audioManager.setPlaybackTime(5.0)
+        _ = try render(seconds: 0.1)
+        engine.stop()
+    }
+
+    func testAudioManagerStagesEmptyAudioFileWithoutException() throws {
+        let url = tempDir.appendingPathComponent("empty.wav")
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44100, channels: 2, interleaved: false)!
+        do {
+            _ = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        }
+
+        let audioManager = AudioManager()
+        audioManager.stageEvents(events: [], originalAudioFileUrl: url)
+        XCTAssertEqual(audioManager.originalAudioDuration, 0.0)
+        audioManager.setPlaybackTime(0.0)
+    }
 }
