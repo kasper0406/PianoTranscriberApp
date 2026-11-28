@@ -6,31 +6,211 @@
 //
 
 import XCTest
+import AVFoundation
+import SpriteKit
 @testable import PianoTranscriber
 
 final class PianoTranscriberTests: XCTestCase {
 
+    private var tempDir: URL!
+
     override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PianoTranscriberTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
 
     override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
-    func testExample() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
-    }
-
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
+        if let tempDir {
+            try? FileManager.default.removeItem(at: tempDir)
         }
     }
 
+    private func makeSineWav(
+        filename: String,
+        sampleRate: Double,
+        channels: AVAudioChannelCount,
+        frequency: Double = 440.0,
+        duration: Double = 0.5
+    ) throws -> URL {
+        let url = tempDir.appendingPathComponent(filename)
+        let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sampleRate,
+            channels: channels,
+            interleaved: false
+        )!
+        let frameCount = AVAudioFrameCount(sampleRate * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
+        buffer.frameLength = frameCount
+
+        for channel in 0..<Int(channels) {
+            let samples = buffer.floatChannelData![channel]
+            for frame in 0..<Int(frameCount) {
+                samples[frame] = Float(0.5 * sin(2.0 * Double.pi * frequency * Double(frame) / sampleRate))
+            }
+        }
+
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: settings,
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+        try file.write(from: buffer)
+        return url
+    }
+
+    private func estimateFrequency(samples: [Float], sampleRate: Double) -> Double {
+        let start = samples.count / 4
+        let end = (samples.count * 3) / 4
+        var crossings: [Int] = []
+        for i in start..<(end - 1) {
+            if samples[i] <= 0 && samples[i + 1] > 0 {
+                crossings.append(i)
+            }
+        }
+        guard crossings.count >= 2 else { return 0 }
+        let cycles = Double(crossings.count - 1)
+        let elapsedSamples = Double(crossings.last! - crossings.first!)
+        return cycles * sampleRate / elapsedSamples
+    }
+
+    func testPianoRollSceneHandlesZeroEventsWithoutCrashing() throws {
+        let audioUrl = try makeSineWav(filename: "zero_events.wav", sampleRate: 44100, channels: 2, duration: 1.0)
+        let audioManager = AudioManager()
+        let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
+
+        try scene.setup([], audioUrl, audioManager)
+        XCTAssertEqual(scene.duration, 1.0, accuracy: 0.01)
+
+        // Previously crashed with index-out-of-range on update(_:) when events was empty
+        scene.play()
+        scene.update(0.0)
+        scene.update(0.1)
+        scene.update(0.5)
+        scene.setPlaybackTime(0.25)
+        scene.update(0.6)
+        scene.pause()
+    }
+
+    func testPianoRollScenePlaysAndSeeksNonEmptyEvents() throws {
+        let audioUrl = try makeSineWav(filename: "with_events.wav", sampleRate: 44100, channels: 2, duration: 1.0)
+        let audioManager = AudioManager()
+        let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
+        let events = [
+            MidiEvent(attackTime: 0.1, duration: 0.2, note: 40, velocity: 8),
+            MidiEvent(attackTime: 0.4, duration: 0.2, note: 44, velocity: 7)
+        ]
+
+        try scene.setup(events, audioUrl, audioManager)
+        scene.play()
+        scene.update(0.0)
+        scene.update(0.2)
+        scene.update(0.5)
+        scene.setPlaybackTime(0.0)
+        scene.update(0.6)
+        scene.pause()
+    }
+
+    func testResamplerSurfacesConversionError() throws {
+        let inputFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+        let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 2)!
+        let converter = try XCTUnwrap(AVAudioConverter(from: inputFormat, to: outputFormat))
+
+        let mismatchedFormat = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        let mismatchedBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: mismatchedFormat, frameCapacity: 256))
+        mismatchedBuffer.frameLength = 256
+
+        XCTAssertThrowsError(try ModelManager.convertBuffer(mismatchedBuffer, using: converter)) { error in
+            guard case Audio2MidiModelErrors.resamplingFailed(let underlyingError) = error else {
+                XCTFail("Expected Audio2MidiModelErrors.resamplingFailed, got \(error)")
+                return
+            }
+            XCTAssertNotNil(underlyingError, "Expected underlying NSError from AVAudioConverter to be surfaced")
+        }
+    }
+
+    func testExtractSamplesMono48kHzAndStereo44_1kHz() throws {
+        let mono48Url = try makeSineWav(filename: "mono48.wav", sampleRate: 48000, channels: 1, duration: 0.5)
+        let stereo44Url = try makeSineWav(filename: "stereo44.wav", sampleRate: 44100, channels: 2, duration: 0.5)
+
+        let modelManager = ModelManager()
+
+        let (monoL, monoR) = try modelManager.extractSamples(mono48Url)
+        XCTAssertEqual(monoL.count, monoR.count)
+        XCTAssertEqual(monoL, monoR)
+        XCTAssertEqual(Double(monoL.count), 4000.0, accuracy: 128.0)
+        XCTAssertGreaterThan(monoL.map(abs).max() ?? 0, 0.1)
+
+        let (stereoL, stereoR) = try modelManager.extractSamples(stereo44Url)
+        XCTAssertEqual(stereoL.count, stereoR.count)
+        XCTAssertEqual(Double(stereoL.count), 4000.0, accuracy: 128.0)
+        XCTAssertGreaterThan(stereoL.map(abs).max() ?? 0, 0.1)
+    }
+
+    func testAudioManagerStagesMono48kHzAndStereo44_1kHzFiles() throws {
+        let mono48Url = try makeSineWav(filename: "stage_mono48.wav", sampleRate: 48000, channels: 1, duration: 0.5)
+        let stereo44Url = try makeSineWav(filename: "stage_stereo44.wav", sampleRate: 44100, channels: 2, duration: 0.5)
+
+        let audioManager = AudioManager()
+
+        audioManager.stageEvents(events: [], originalAudioFileUrl: mono48Url)
+        XCTAssertEqual(audioManager.originalAudioDuration, 0.5, accuracy: 0.01)
+
+        audioManager.stageEvents(events: [], originalAudioFileUrl: stereo44Url)
+        XCTAssertEqual(audioManager.originalAudioDuration, 0.5, accuracy: 0.01)
+    }
+
+    func testPlayerNodeSegmentHandlesMono48kHzAndStereo48kHzAtCorrectPitch() throws {
+        let mono48Url = try makeSineWav(filename: "render_mono48.wav", sampleRate: 48000, channels: 1, frequency: 440.0, duration: 1.0)
+        let stereo48Url = try makeSineWav(filename: "render_stereo48.wav", sampleRate: 48000, channels: 2, frequency: 440.0, duration: 1.0)
+        let stereo44Url = try makeSineWav(filename: "render_stereo44.wav", sampleRate: 44100, channels: 2, frequency: 440.0, duration: 1.0)
+
+        let playerFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44100, channels: 2, interleaved: false)!
+
+        for url in [mono48Url, stereo48Url, stereo44Url] {
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            try engine.enableManualRenderingMode(.offline, format: playerFormat, maximumFrameCount: 4096)
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: playerFormat)
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: playerFormat)
+            try engine.start()
+
+            let file = try AVAudioFile(forReading: url)
+            player.scheduleSegment(file, startingFrame: 0, frameCount: AVAudioFrameCount(file.length), at: nil)
+            player.play()
+
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096))
+            var leftSamples: [Float] = []
+            var rightSamples: [Float] = []
+            while engine.manualRenderingSampleTime < AVAudioFramePosition(44100) {
+                let status = try engine.renderOffline(4096, to: buffer)
+                XCTAssertEqual(status, .success)
+                let leftPtr = buffer.floatChannelData![0]
+                let rightPtr = buffer.floatChannelData![1]
+                for i in 0..<Int(buffer.frameLength) {
+                    leftSamples.append(leftPtr[i])
+                    rightSamples.append(rightPtr[i])
+                }
+            }
+            engine.stop()
+
+            XCTAssertGreaterThan(leftSamples.map(abs).max() ?? 0, 0.3, "Expected audible left channel for \(url.lastPathComponent)")
+            XCTAssertGreaterThan(rightSamples.map(abs).max() ?? 0, 0.3, "Expected audible right channel for \(url.lastPathComponent)")
+
+            let measuredFreq = estimateFrequency(samples: leftSamples, sampleRate: 44100)
+            XCTAssertEqual(measuredFreq, 440.0, accuracy: 5.0, "Expected 440 Hz pitch for \(url.lastPathComponent), got \(measuredFreq) Hz")
+        }
+    }
 }
