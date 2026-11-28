@@ -40,7 +40,7 @@ class PianoRollScene: SKScene, ObservableObject {
     private var events: [MidiEvent] = []
     private var eventToNode: [MidiEvent:SKSpriteNode] = [:]
     private var keyToNode: [Int:(PianoKeyType, SKSpriteNode)] = [:]
-    private var nextEventIdx: Int? = 0
+    private var nextEventIdx: Int? = nil
     
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var duration: Double = 0.0
@@ -74,7 +74,7 @@ class PianoRollScene: SKScene, ObservableObject {
         self.audioManager!.stageEvents(events: events, originalAudioFileUrl: audioFileUrl)
         self.duration = self.audioManager!.originalAudioDuration
         
-        nextEventIdx = 0
+        nextEventIdx = events.isEmpty ? nil : 0
         internalPlaybackTime = 0
         lastUpdateTime = 0
         isPlaying = false
@@ -128,9 +128,11 @@ class PianoRollScene: SKScene, ObservableObject {
             let deltaTime = sceneTime - lastUpdateTime
             updateEventsToPosition(self.internalPlaybackTime + deltaTime)
 
-            while possibleEventsToActivateIdx != nil && self.events[possibleEventsToActivateIdx!].attackTime < self.internalPlaybackTime {
+            while let eventIdx = possibleEventsToActivateIdx,
+                  eventIdx < self.events.count,
+                  self.events[eventIdx].attackTime < self.internalPlaybackTime {
                 // The event was just activated - animate it!
-                let event = self.events[possibleEventsToActivateIdx!]
+                let event = self.events[eventIdx]
                 let eventNode = eventToNode[event]!
                 let (keyType, keyNode) = keyToNode[event.note]!
 
@@ -152,10 +154,8 @@ class PianoRollScene: SKScene, ObservableObject {
                 let sequenceKey = SKAction.sequence([changeColor, keepColor, revertColorKey])
                 keyNode.run(sequenceKey)
 
-                possibleEventsToActivateIdx! += 1
-                if possibleEventsToActivateIdx! >= self.events.count {
-                    possibleEventsToActivateIdx = nil
-                }
+                let nextIdx = eventIdx + 1
+                possibleEventsToActivateIdx = nextIdx < self.events.count ? nextIdx : nil
             }
         }
         
@@ -193,12 +193,11 @@ class PianoRollScene: SKScene, ObservableObject {
         }
         
         // Update the nextEventId
-        while self.nextEventIdx != nil &&
-                self.events[nextEventIdx!].attackTime < time {
-            self.nextEventIdx! += 1
-            if self.nextEventIdx! >= self.events.count {
-                self.nextEventIdx = nil
-            }
+        while let eventIdx = self.nextEventIdx,
+              eventIdx < self.events.count,
+              self.events[eventIdx].attackTime < time {
+            let nextIdx = eventIdx + 1
+            self.nextEventIdx = nextIdx < self.events.count ? nextIdx : nil
         }
         
         updateEventVisibility()
@@ -249,7 +248,7 @@ class PianoRollScene: SKScene, ObservableObject {
         // then walk forwards to ensure everything is dispalyed
         // The backward walking is necessary because a user may select an earlier playback time
         var onScreenIdx = if let idx = self.nextEventIdx {
-            idx
+            min(idx, self.events.count)
         } else { self.events.count }
         while onScreenIdx > 0 && isVisible(self.eventToNode[self.events[onScreenIdx - 1]]!) {
             onScreenIdx -= 1

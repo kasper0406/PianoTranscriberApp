@@ -176,10 +176,13 @@ class AudioManager: ObservableObject {
             originalAudioFileUrl.startAccessingSecurityScopedResource()
             self.originalAudioFile = try AVAudioFile(forReading: originalAudioFileUrl)
             self.originalAudioDuration = Double(self.originalAudioFile!.length) / self.originalAudioFile!.fileFormat.sampleRate
-            player.scheduleSegment(originalAudioFile!,
-                                   startingFrame: AVAudioFramePosition(0),
-                                   frameCount: AVAudioFrameCount(originalAudioFile!.length),
-                                   at: nil)
+            // scheduleSegment raises an NSException for a zero frame count (empty audio file)
+            if self.originalAudioFile!.length > 0 {
+                player.scheduleSegment(originalAudioFile!,
+                                       startingFrame: AVAudioFramePosition(0),
+                                       frameCount: AVAudioFrameCount(originalAudioFile!.length),
+                                       at: nil)
+            }
         } catch {
             originalAudioFileUrl.stopAccessingSecurityScopedResource()
             print("Failed to play original audio!")
@@ -219,11 +222,23 @@ class AudioManager: ObservableObject {
         sequencer.currentPositionInSeconds = time
         
         if let audioFile = self.originalAudioFile {
-            let playerStartFrame = AVAudioFramePosition(audioFile.fileFormat.sampleRate * time)
-            player.scheduleSegment(audioFile,
-                                   startingFrame: playerStartFrame,
-                                   frameCount: AVAudioFrameCount(audioFile.length),
-                                   at: nil)
+            // scheduleSegment(at: nil) appends after anything already queued, so drop the
+            // previously scheduled audio first; otherwise seeking while playing has no effect.
+            let wasPlaying = player.isPlaying
+            player.stop()
+
+            let requestedFrame = AVAudioFramePosition(audioFile.fileFormat.sampleRate * time)
+            let playerStartFrame = min(max(requestedFrame, 0), audioFile.length)
+            let remainingFrames = audioFile.length - playerStartFrame
+            if remainingFrames > 0 {
+                player.scheduleSegment(audioFile,
+                                       startingFrame: playerStartFrame,
+                                       frameCount: AVAudioFrameCount(remainingFrames),
+                                       at: nil)
+            }
+            if wasPlaying {
+                player.play()
+            }
         }
     }
     
