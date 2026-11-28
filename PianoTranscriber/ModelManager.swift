@@ -12,7 +12,7 @@ import Algorithms
 
 enum Audio2MidiModelErrors: Error {
     case audioFormatTooManyChannels
-    case resamplingFailed
+    case resamplingFailed(Error?)
 }
 
 struct InferenceResult {
@@ -113,6 +113,7 @@ class ModelManager: ObservableObject {
         do {
             return try await result.value
         } catch {
+            print("Model inference failed: \(error)")
             return nil
         }
     }
@@ -144,41 +145,35 @@ class ModelManager: ObservableObject {
         return windows
     }
     
-    private func extractSamples(_ audioFileUrl: URL) throws -> ([Float], [Float]) {
-        audioFileUrl.startAccessingSecurityScopedResource()
+    func extractSamples(_ audioFileUrl: URL) throws -> ([Float], [Float]) {
+        let didStartAccessing = audioFileUrl.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccessing {
+                audioFileUrl.stopAccessingSecurityScopedResource()
+            }
+        }
+
         let audioFile = try AVAudioFile(forReading: audioFileUrl)
         let audioFormat = audioFile.processingFormat
         if audioFormat.channelCount > 2 {
             throw Audio2MidiModelErrors.audioFormatTooManyChannels
         }
         
-        let outputAudioFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: audioFormat.channelCount)!
-        let converter = AVAudioConverter(
-            from: audioFormat,
-            to: outputAudioFormat
-        )!
+        guard let outputAudioFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: audioFormat.channelCount),
+              let converter = AVAudioConverter(from: audioFormat, to: outputAudioFormat) else {
+            throw Audio2MidiModelErrors.resamplingFailed(nil)
+        }
         
-        let inputBuffer = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: AVAudioFrameCount(audioFile.length))!
-        try audioFile.read(into: inputBuffer)
-
-        let outputBuffer = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: inputBuffer.frameLength)!
-        var errorPtr: NSErrorPointer = nil;
-        var dataProvided = false
-        converter.convert(to: outputBuffer, error: errorPtr, withInputFrom: { inNumPackets, outStatus in
-            if dataProvided {
-                outStatus.pointee = .endOfStream
-                return nil
-            } else {
-                dataProvided = true
-                outStatus.pointee = .haveData
-                return inputBuffer
-            }
-        })
-        if errorPtr != nil {
-            throw Audio2MidiModelErrors.resamplingFailed
+        let inputFrameCount = AVAudioFrameCount(audioFile.length)
+        guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: inputFrameCount) else {
+            throw Audio2MidiModelErrors.resamplingFailed(nil)
+        }
+        if inputFrameCount > 0 {
+            try audioFile.read(into: inputBuffer)
         }
 
-        let outputFrames = outputBuffer.frameLength
+        let outputBuffer = try Self.convertBuffer(inputBuffer, using: converter)
+
         let leftChannel = Array(UnsafeBufferPointer(
             start: outputBuffer.floatChannelData?.advanced(by: 0).pointee,
             count: Int(outputBuffer.frameLength))
@@ -192,8 +187,39 @@ class ModelManager: ObservableObject {
             )
         }
         
-        audioFileUrl.stopAccessingSecurityScopedResource()
         return (leftChannel, rightChannel)
+    }
+
+    static func convertBuffer(_ inputBuffer: AVAudioPCMBuffer, using converter: AVAudioConverter) throws -> AVAudioPCMBuffer {
+        let sampleRateRatio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
+        let outputFrameCapacity = AVAudioFrameCount(
+            max(1, ceil(Double(inputBuffer.frameLength) * sampleRateRatio))
+        )
+        guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: outputFrameCapacity) else {
+            throw Audio2MidiModelErrors.resamplingFailed(nil)
+        }
+
+        if inputBuffer.frameLength == 0 {
+            return outputBuffer
+        }
+
+        var conversionError: NSError?
+        var dataProvided = false
+        let status = converter.convert(to: outputBuffer, error: &conversionError, withInputFrom: { _, outStatus in
+            if dataProvided {
+                outStatus.pointee = .endOfStream
+                return nil
+            } else {
+                dataProvided = true
+                outStatus.pointee = .haveData
+                return inputBuffer
+            }
+        })
+        if status == .error || conversionError != nil {
+            throw Audio2MidiModelErrors.resamplingFailed(conversionError)
+        }
+
+        return outputBuffer
     }
     
 }
