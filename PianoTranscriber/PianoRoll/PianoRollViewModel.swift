@@ -7,15 +7,15 @@
 
 import Foundation
 
+@MainActor
 class PianoRollViewModel: ObservableObject {
     
     @Published var pianoRollView: PianoRollView? = nil
     @Published var scene = PianoRollScene()
     
-    func show(_ inferenceResult: InferenceResult, _ audioManager: AudioManager) {
+    func show(_ transcription: Transcription, _ audioManager: AudioManager) {
         pianoRollView = PianoRollView(
-            events: inferenceResult.events,
-            audioFileUrl: inferenceResult.audioFileUrl,
+            transcription: transcription,
             audioManager: audioManager,
             scene: scene)
     }

@@ -14,19 +14,24 @@
 		7414BDCF2BF50755003E242C /* PianoTranscriberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDCE2BF50755003E242C /* PianoTranscriberTests.swift */; };
 		7414BDD92BF50755003E242C /* PianoTranscriberUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDD82BF50755003E242C /* PianoTranscriberUITests.swift */; };
 		7414BDDB2BF50755003E242C /* PianoTranscriberUITestsLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDDA2BF50755003E242C /* PianoTranscriberUITestsLaunchTests.swift */; };
-		746820B82BF5097D00CB4015 /* ModelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820B72BF5097D00CB4015 /* ModelManager.swift */; };
-		746820C12BF647C600CB4015 /* ModelUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820C02BF647C600CB4015 /* ModelUtils.swift */; };
+		746820B82BF5097D00CB4015 /* Transcriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820B72BF5097D00CB4015 /* Transcriber.swift */; };
+		746820C12BF647C600CB4015 /* MidiDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820C02BF647C600CB4015 /* MidiDecoder.swift */; };
 		746820E12BFCE79600CB4015 /* AudioFilePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820E02BFCE79600CB4015 /* AudioFilePicker.swift */; };
 		746821092C0493F100CB4015 /* InferenceProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746821082C0493F100CB4015 /* InferenceProgressView.swift */; };
 		7468210E2C06018900CB4015 /* PianoRollScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7468210D2C06018900CB4015 /* PianoRollScene.swift */; };
 		746821102C06095F00CB4015 /* PianoRollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7468210F2C06095F00CB4015 /* PianoRollView.swift */; };
 		746821122C076D8B00CB4015 /* AudioManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746821112C076D8B00CB4015 /* AudioManager.swift */; };
 		74B617F42C19E6E00099BF75 /* PianoRollViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74B617F32C19E6E00099BF75 /* PianoRollViewModel.swift */; };
-		74B617F62C1B0F010099BF75 /* Pods_PianoTranscriber.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D8CDC0E0C848156F36733F1 /* Pods_PianoTranscriber.framework */; };
-		74B617F72C1B0F010099BF75 /* Pods_PianoTranscriber.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 6D8CDC0E0C848156F36733F1 /* Pods_PianoTranscriber.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		74E3C7362C17353A007FD68C /* FileExporterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74E3C7352C17353A007FD68C /* FileExporterView.swift */; };
 		74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */; };
 		74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */ = {isa = PBXBuildFile; fileRef = 74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */; };
+		C0DEC0DE0000000000000002 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* Transcription.swift */; };
+		C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* WindowLayout.swift */; };
+		C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* AudioLoader.swift */; };
+		C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* MidiFile.swift */; };
+		C0DEC0DE000000000000000A /* ModelUtil.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000009 /* ModelUtil.xcframework */; };
+		C0DEC0DE000000000000000D /* TranscriptionPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */; };
+		C0DEC0DE000000000000000F /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000E /* Fixtures */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,23 +51,7 @@
 		};
 /* End PBXContainerItemProxy section */
 
-/* Begin PBXCopyFilesBuildPhase section */
-		74B617F82C1B0F010099BF75 /* Embed Frameworks */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 10;
-			files = (
-				74B617F72C1B0F010099BF75 /* Pods_PianoTranscriber.framework in Embed Frameworks */,
-			);
-			name = "Embed Frameworks";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXCopyFilesBuildPhase section */
-
 /* Begin PBXFileReference section */
-		03134EB649542C1BDCFAB008 /* Pods-PianoTranscriber.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PianoTranscriber.debug.xcconfig"; path = "Target Support Files/Pods-PianoTranscriber/Pods-PianoTranscriber.debug.xcconfig"; sourceTree = "<group>"; };
-		6D8CDC0E0C848156F36733F1 /* Pods_PianoTranscriber.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_PianoTranscriber.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		7414BDBA2BF50753003E242C /* PianoTranscriber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PianoTranscriber.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoTranscriberApp.swift; sourceTree = "<group>"; };
 		7414BDBF2BF50753003E242C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -73,8 +62,8 @@
 		7414BDD42BF50755003E242C /* PianoTranscriberUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PianoTranscriberUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7414BDD82BF50755003E242C /* PianoTranscriberUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoTranscriberUITests.swift; sourceTree = "<group>"; };
 		7414BDDA2BF50755003E242C /* PianoTranscriberUITestsLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoTranscriberUITestsLaunchTests.swift; sourceTree = "<group>"; };
-		746820B72BF5097D00CB4015 /* ModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManager.swift; sourceTree = "<group>"; };
-		746820C02BF647C600CB4015 /* ModelUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelUtils.swift; sourceTree = "<group>"; };
+		746820B72BF5097D00CB4015 /* Transcriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcriber.swift; sourceTree = "<group>"; };
+		746820C02BF647C600CB4015 /* MidiDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiDecoder.swift; sourceTree = "<group>"; };
 		746820D92BF67DD800CB4015 /* PianoTranscriber-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "PianoTranscriber-Bridging-Header.h"; sourceTree = "<group>"; };
 		746820E02BFCE79600CB4015 /* AudioFilePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioFilePicker.swift; sourceTree = "<group>"; };
 		746821082C0493F100CB4015 /* InferenceProgressView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InferenceProgressView.swift; sourceTree = "<group>"; };
@@ -86,7 +75,14 @@
 		74E3C7352C17353A007FD68C /* FileExporterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileExporterView.swift; sourceTree = "<group>"; };
 		74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Audio2Midi.mlpackage; sourceTree = "<group>"; };
 		74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */ = {isa = PBXFileReference; lastKnownFileType = file; path = PianoSamples.sf2; sourceTree = "<group>"; };
-		A01138D705FC6425CBB9A2B5 /* Pods-PianoTranscriber.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PianoTranscriber.release.xcconfig"; path = "Target Support Files/Pods-PianoTranscriber/Pods-PianoTranscriber.release.xcconfig"; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000001 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000003 /* WindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayout.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000005 /* AudioLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLoader.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000007 /* MidiFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiFile.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000009 /* ModelUtil.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ModelUtil.xcframework; path = model_utils/ModelUtil.xcframework; sourceTree = "<group>"; };
+		C0DEC0DE000000000000000B /* ModelUtil.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ModelUtil.h; path = model_utils/Headers/ModelUtil.h; sourceTree = "<group>"; };
+		C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionPipelineTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000000E /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,7 +90,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				74B617F62C1B0F010099BF75 /* Pods_PianoTranscriber.framework in Frameworks */,
+				C0DEC0DE000000000000000A /* ModelUtil.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -115,15 +111,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		59B1A52DAA142E8884E43E70 /* Pods */ = {
-			isa = PBXGroup;
-			children = (
-				03134EB649542C1BDCFAB008 /* Pods-PianoTranscriber.debug.xcconfig */,
-				A01138D705FC6425CBB9A2B5 /* Pods-PianoTranscriber.release.xcconfig */,
-			);
-			path = Pods;
-			sourceTree = "<group>";
-		};
 		7414BDB12BF50753003E242C = {
 			isa = PBXGroup;
 			children = (
@@ -131,7 +118,6 @@
 				7414BDCD2BF50755003E242C /* PianoTranscriberTests */,
 				7414BDD72BF50755003E242C /* PianoTranscriberUITests */,
 				7414BDBB2BF50753003E242C /* Products */,
-				59B1A52DAA142E8884E43E70 /* Pods */,
 				A794B1AB51607FFF5D7EA15B /* Frameworks */,
 			);
 			sourceTree = "<group>";
@@ -154,11 +140,14 @@
 				746820BB2BF61F2500CB4015 /* Resources */,
 				7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */,
 				7414BDBF2BF50753003E242C /* ContentView.swift */,
+				C0DEC0DE0000000000000001 /* Transcription.swift */,
+				C0DEC0DE0000000000000003 /* WindowLayout.swift */,
+				C0DEC0DE0000000000000005 /* AudioLoader.swift */,
 				7414BDC12BF50755003E242C /* Assets.xcassets */,
 				7414BDC32BF50755003E242C /* Preview Content */,
-				746820B72BF5097D00CB4015 /* ModelManager.swift */,
+				746820B72BF5097D00CB4015 /* Transcriber.swift */,
 				746820D92BF67DD800CB4015 /* PianoTranscriber-Bridging-Header.h */,
-				746820C02BF647C600CB4015 /* ModelUtils.swift */,
+				746820C02BF647C600CB4015 /* MidiDecoder.swift */,
 				746820E02BFCE79600CB4015 /* AudioFilePicker.swift */,
 				746821082C0493F100CB4015 /* InferenceProgressView.swift */,
 				74E3C7352C17353A007FD68C /* FileExporterView.swift */,
@@ -178,6 +167,8 @@
 			isa = PBXGroup;
 			children = (
 				7414BDCE2BF50755003E242C /* PianoTranscriberTests.swift */,
+				C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */,
+				C0DEC0DE000000000000000E /* Fixtures */,
 			);
 			path = PianoTranscriberTests;
 			sourceTree = "<group>";
@@ -207,6 +198,7 @@
 				7468210F2C06095F00CB4015 /* PianoRollView.swift */,
 				74B617F32C19E6E00099BF75 /* PianoRollViewModel.swift */,
 				746821112C076D8B00CB4015 /* AudioManager.swift */,
+				C0DEC0DE0000000000000007 /* MidiFile.swift */,
 			);
 			path = PianoRoll;
 			sourceTree = "<group>";
@@ -214,7 +206,8 @@
 		A794B1AB51607FFF5D7EA15B /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				6D8CDC0E0C848156F36733F1 /* Pods_PianoTranscriber.framework */,
+				C0DEC0DE000000000000000B /* ModelUtil.h */,
+				C0DEC0DE0000000000000009 /* ModelUtil.xcframework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -226,12 +219,9 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7414BDDE2BF50755003E242C /* Build configuration list for PBXNativeTarget "PianoTranscriber" */;
 			buildPhases = (
-				979F2CF2908F713707AD3D31 /* [CP] Check Pods Manifest.lock */,
 				7414BDB62BF50753003E242C /* Sources */,
 				7414BDB72BF50753003E242C /* Frameworks */,
 				7414BDB82BF50753003E242C /* Resources */,
-				5F02BCA7DCE7A3DA7A539476 /* [CP] Embed Pods Frameworks */,
-				74B617F82C1B0F010099BF75 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -337,6 +327,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0DEC0DE000000000000000F /* Fixtures in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -349,55 +340,17 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		5F02BCA7DCE7A3DA7A539476 /* [CP] Embed Pods Frameworks */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-PianoTranscriber/Pods-PianoTranscriber-frameworks-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Embed Pods Frameworks";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-PianoTranscriber/Pods-PianoTranscriber-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-PianoTranscriber/Pods-PianoTranscriber-frameworks.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		979F2CF2908F713707AD3D31 /* [CP] Check Pods Manifest.lock */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
-				"${PODS_ROOT}/Manifest.lock",
-			);
-			name = "[CP] Check Pods Manifest.lock";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/Pods-PianoTranscriber-checkManifestLockResult.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
-			showEnvVarsInLog = 0;
-		};
-/* End PBXShellScriptBuildPhase section */
-
 /* Begin PBXSourcesBuildPhase section */
 		7414BDB62BF50753003E242C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				7414BDC02BF50753003E242C /* ContentView.swift in Sources */,
-				746820C12BF647C600CB4015 /* ModelUtils.swift in Sources */,
+				C0DEC0DE0000000000000002 /* Transcription.swift in Sources */,
+				C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */,
+				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
+				C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */,
+				746820C12BF647C600CB4015 /* MidiDecoder.swift in Sources */,
 				7468210E2C06018900CB4015 /* PianoRollScene.swift in Sources */,
 				7414BDBE2BF50753003E242C /* PianoTranscriberApp.swift in Sources */,
 				746820E12BFCE79600CB4015 /* AudioFilePicker.swift in Sources */,
@@ -405,7 +358,7 @@
 				746821092C0493F100CB4015 /* InferenceProgressView.swift in Sources */,
 				74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */,
 				746821122C076D8B00CB4015 /* AudioManager.swift in Sources */,
-				746820B82BF5097D00CB4015 /* ModelManager.swift in Sources */,
+				746820B82BF5097D00CB4015 /* Transcriber.swift in Sources */,
 				74E3C7362C17353A007FD68C /* FileExporterView.swift in Sources */,
 				74B617F42C19E6E00099BF75 /* PianoRollViewModel.swift in Sources */,
 			);
@@ -416,6 +369,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7414BDCF2BF50755003E242C /* PianoTranscriberTests.swift in Sources */,
+				C0DEC0DE000000000000000D /* TranscriptionPipelineTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -496,7 +450,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -553,7 +507,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -565,7 +519,6 @@
 		};
 		7414BDDF2BF50755003E242C /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 03134EB649542C1BDCFAB008 /* Pods-PianoTranscriber.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -575,6 +528,8 @@
 				DEVELOPMENT_ASSET_PATHS = "\"PianoTranscriber/Preview Content\"";
 				DEVELOPMENT_TEAM = CTUVWBX944;
 				ENABLE_PREVIEWS = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
@@ -586,10 +541,6 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
-				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)",
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kappertech.PianoTranscriber;
@@ -597,14 +548,13 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "PianoTranscriber/PianoTranscriber-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
 		7414BDE02BF50755003E242C /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = A01138D705FC6425CBB9A2B5 /* Pods-PianoTranscriber.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -614,7 +564,8 @@
 				DEVELOPMENT_ASSET_PATHS = "\"PianoTranscriber/Preview Content\"";
 				DEVELOPMENT_TEAM = CTUVWBX944;
 				ENABLE_PREVIEWS = YES;
-				EXCLUDED_ARCHS = "";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
@@ -627,16 +578,12 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)",
-				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kappertech.PianoTranscriber;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "PianoTranscriber/PianoTranscriber-Bridging-Header.h";
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -649,13 +596,15 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = CTUVWBX944;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.knielsen.PianoTranscriberTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PianoTranscriber.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PianoTranscriber";
 			};
@@ -669,13 +618,15 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = CTUVWBX944;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.knielsen.PianoTranscriberTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PianoTranscriber.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PianoTranscriber";
 			};

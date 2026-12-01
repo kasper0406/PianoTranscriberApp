@@ -10,17 +10,16 @@ import SpriteKit
 
 struct PianoRollView: View {
     
-    let events: [MidiEvent]
-    let audioFileUrl: URL
+    let transcription: Transcription
     let audioManager: AudioManager
     @ObservedObject var scene: PianoRollScene
     
     // TODO: Consider if I can get rid of this
     @State var audioSelect: AudioSelector = AudioSelector.midi
+    @State private var setupErrorMessage: String?
     
-    init(events: [MidiEvent], audioFileUrl: URL, audioManager: AudioManager, scene: PianoRollScene) {
-        self.events = events
-        self.audioFileUrl = audioFileUrl
+    init(transcription: Transcription, audioManager: AudioManager, scene: PianoRollScene) {
+        self.transcription = transcription
         self.audioManager = audioManager
         self.scene = scene
     }
@@ -44,7 +43,7 @@ struct PianoRollView: View {
                 SpriteView(scene: scene)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .ignoresSafeArea(.container)
-                    .onChange(of: events) { setupScene(size: geo.size) }
+                    .onChange(of: transcription.id) { setupScene(size: geo.size) }
                     .onAppear {
                         setupScene(size: geo.size)
                     }
@@ -105,6 +104,12 @@ struct PianoRollView: View {
                 }
             }
         }
+        .alert(
+            "Playback unavailable",
+            isPresented: Binding(get: { setupErrorMessage != nil }, set: { if !$0 { setupErrorMessage = nil } }),
+            actions: { Button("OK") {} },
+            message: { Text(setupErrorMessage ?? "") }
+        )
     }
     
     func pause() {
@@ -120,9 +125,9 @@ struct PianoRollView: View {
     private func setupScene(size: CGSize) {
         scene.size = size
         do {
-            try scene.setup(events, audioFileUrl, audioManager)
+            try scene.setup(transcription, audioManager)
         } catch {
-            print("Failed to set up piano roll! :(")
+            setupErrorMessage = error.localizedDescription
         }
     }
 }

@@ -7,20 +7,19 @@
 
 import Foundation
 import SpriteKit
-import Algorithms
 
 enum PianoKeyType {
     case white
     case black
 }
 
-private func findMidiEventJustAfter(_ events: [MidiEvent], _ time: Double) -> Int? {
+private func findMidiEventJustAfter(_ events: [TranscribedNote], _ time: Double) -> Int? {
     var low = 0
     var high = events.count
 
     while low < high {
         let mid = low + (high - low) / 2
-        if events[mid].attackTime < time {
+        if events[mid].onset < time {
             low = mid + 1
         } else {
             high = mid
@@ -37,8 +36,8 @@ class PianoRollScene: SKScene, ObservableObject {
     
     private var audioManager: AudioManager?
     
-    private var events: [MidiEvent] = []
-    private var eventToNode: [MidiEvent:SKSpriteNode] = [:]
+    private var events: [TranscribedNote] = []
+    private var eventToNode: [TranscribedNote:SKSpriteNode] = [:]
     private var keyToNode: [Int:(PianoKeyType, SKSpriteNode)] = [:]
     private var nextEventIdx: Int? = nil
     
@@ -64,15 +63,15 @@ class PianoRollScene: SKScene, ObservableObject {
     let keyColorWhite: UIColor = UIColor(red: 0.99, green: 0.96, blue: 0.94, alpha: 1.0)
     let keyColorBlack: UIColor = .black
     
-    func setup(_ events: [MidiEvent], _ audioFileUrl: URL, _ audioManager: AudioManager) throws {
-        print("Setting up scene")
-
+    func setup(_ transcription: Transcription, _ audioManager: AudioManager) throws {
         pause()
         
+        // Only notes on the 88-key piano can be drawn; the decoder never produces others.
+        let events = transcription.notes.filter { (0..<numKeys).contains($0.pianoKeyIndex) }
         self.events = events
         self.audioManager = audioManager
-        self.audioManager!.stageEvents(events: events, originalAudioFileUrl: audioFileUrl)
-        self.duration = self.audioManager!.originalAudioDuration
+        try audioManager.stage(transcription)
+        self.duration = audioManager.originalAudioDuration
         
         nextEventIdx = events.isEmpty ? nil : 0
         internalPlaybackTime = 0
@@ -84,7 +83,6 @@ class PianoRollScene: SKScene, ObservableObject {
     }
     
     func play() {
-        print("Playing at position \(internalPlaybackTime)")
         audioManager?.setPlaybackTime(internalPlaybackTime) // This is kind of hacky, but it is to make sure user editing time works
         isPlaying = true
         
@@ -95,12 +93,11 @@ class PianoRollScene: SKScene, ObservableObject {
         do {
             try audioManager?.play()
         } catch {
-            print("Failed to play")
+            isPlaying = false
         }
     }
     
     func pause() {
-        print("Pause called")
         audioManager?.pause()
         isPlaying = false
     }
@@ -130,11 +127,11 @@ class PianoRollScene: SKScene, ObservableObject {
 
             while let eventIdx = possibleEventsToActivateIdx,
                   eventIdx < self.events.count,
-                  self.events[eventIdx].attackTime < self.internalPlaybackTime {
+                  self.events[eventIdx].onset < self.internalPlaybackTime {
                 // The event was just activated - animate it!
                 let event = self.events[eventIdx]
                 let eventNode = eventToNode[event]!
-                let (keyType, keyNode) = keyToNode[event.note]!
+                let (keyType, keyNode) = keyToNode[event.pianoKeyIndex]!
 
                 let fadeInTime = 0.01
                 let fadeOutTime = 0.01
@@ -195,7 +192,7 @@ class PianoRollScene: SKScene, ObservableObject {
         // Update the nextEventId
         while let eventIdx = self.nextEventIdx,
               eventIdx < self.events.count,
-              self.events[eventIdx].attackTime < time {
+              self.events[eventIdx].onset < time {
             let nextIdx = eventIdx + 1
             self.nextEventIdx = nextIdx < self.events.count ? nextIdx : nil
         }
@@ -209,11 +206,11 @@ class PianoRollScene: SKScene, ObservableObject {
         addChild(eventNode!)
 
         for midiEvent in events {
-            let (startY, endY) = noteLines[midiEvent.note]
+            let (startY, endY) = noteLines[midiEvent.pianoKeyIndex]
             let height = CGFloat(endY - startY)
             
-            let startX = midiEvent.attackTime * timeScaleFactor
-            let endX = (midiEvent.attackTime + midiEvent.duration) * timeScaleFactor
+            let startX = midiEvent.onset * timeScaleFactor
+            let endX = midiEvent.offset * timeScaleFactor
             let width = CGFloat(endX - startX)
             
             let event = SKSpriteNode(color: eventColor, size: CGSize(width: width, height: height))

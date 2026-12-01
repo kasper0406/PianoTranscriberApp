@@ -1,0 +1,508 @@
+//
+//  TranscriptionPipelineTests.swift
+//  PianoTranscriberTests
+//
+
+import XCTest
+import AVFoundation
+import CoreML
+@testable import PianoTranscriber
+
+@MainActor
+final class TranscriptionPipelineTests: XCTestCase {
+
+    private var tempDir: URL!
+
+    override func setUp() async throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscriptionPipelineTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        if let tempDir {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+    }
+
+    // MARK: - Windowing / stitching maths
+
+    private let modelLayout = WindowLayout(windowSamples: 80_000, overlapSamples: 8_000, framesPerWindow: 250, sampleRate: 16_000)
+
+    func testWindowLayoutMatchesReferenceSlicing() {
+        let layout = modelLayout
+        XCTAssertEqual(layout.stepSamples, 72_000)
+        XCTAssertEqual(layout.hopSamples, 320)
+        XCTAssertEqual(layout.windowDuration, 5.0)
+        XCTAssertEqual(layout.overlapDuration, 0.5)
+        XCTAssertEqual(layout.secondsPerFrame, 0.02, accuracy: 1e-12)
+        XCTAssertEqual((0..<4).map(layout.windowStartSample), [0, 72_000, 144_000, 216_000])
+        XCTAssertEqual((0..<4).map(layout.windowStartFrame), [0, 225, 450, 675])
+
+        // audio_to_midi_dataset.py: n_windows = max(1, ceil((n - overlap) / step))
+        let windowCases: [(Int, Int)] = [(0, 1), (1, 1), (8_000, 1), (80_000, 1), (80_001, 2), (152_000, 2), (152_001, 3), (320_000, 5)]
+        for (samples, expected) in windowCases {
+            XCTAssertEqual(layout.numberOfWindows(totalSamples: samples), expected, "samples=\(samples)")
+        }
+
+        // infer.py compute_stitch_layout: valid_frames = max(1, round_half_up(valid_samples / 320)), 0 for empty
+        let frameCases: [(Int, Int)] = [(0, 0), (1, 1), (159, 1), (160, 1), (479, 1), (480, 2), (80_000, 250), (320_000, 1000)]
+        for (samples, expected) in frameCases {
+            XCTAssertEqual(layout.validFrames(validSamples: samples), expected, "samples=\(samples)")
+        }
+    }
+
+    func testWindowsCoverAllValidFramesAndEveryWindowHasAudio() {
+        let layout = modelLayout
+        for samples in stride(from: 1, to: 2_000_000, by: 7_919) {
+            let windows = layout.numberOfWindows(totalSamples: samples)
+            let stitchedFrames = layout.windowStartFrame(windows - 1) + layout.framesPerWindow
+            XCTAssertGreaterThanOrEqual(stitchedFrames, layout.validFrames(validSamples: samples), "samples=\(samples)")
+            XCTAssertLessThan(layout.windowStartSample(windows - 1), samples, "samples=\(samples)")
+        }
+    }
+
+    // MARK: - Time base
+
+    func testMidiTimeBaseSecondsToBeats() {
+        let timeBase = MidiTimeBase()
+        XCTAssertEqual(timeBase.beatsPerMinute, 120)
+        XCTAssertEqual(timeBase.beats(fromSeconds: 1.0), 2.0)
+        XCTAssertEqual(timeBase.beats(fromSeconds: 0.25), 0.5)
+        XCTAssertEqual(timeBase.seconds(fromBeats: 3.0), 1.5)
+        XCTAssertEqual(timeBase.ticks(fromSeconds: 1.0), 960)
+        XCTAssertEqual(timeBase.ticks(fromSeconds: 0.0201), 19)
+        XCTAssertEqual(timeBase.ticks(fromSeconds: -1.0), 0)
+        XCTAssertEqual(timeBase.microsecondsPerQuarterNote, 500_000)
+
+        let slow = MidiTimeBase(beatsPerMinute: 90, ticksPerQuarterNote: 960)
+        XCTAssertEqual(slow.beats(fromSeconds: 2.0), 3.0, accuracy: 1e-12)
+        XCTAssertEqual(slow.seconds(fromBeats: slow.beats(fromSeconds: 7.3)), 7.3, accuracy: 1e-12)
+        XCTAssertEqual(slow.microsecondsPerQuarterNote, 666_667)
+    }
+
+    // MARK: - MIDI file (export + playback data)
+
+    func testStandardMidiFileHeaderTempoVelocitiesAndSustain() throws {
+        let notes = [
+            TranscribedNote(onset: 0.5, offset: 1.0, key: 60, velocity: 100),
+            // Re-attack of the same key before the first one ends: the first is cut at the re-attack.
+            TranscribedNote(onset: 0.75, offset: 1.25, key: 60, velocity: 33),
+        ]
+        let pedals = [
+            SustainPedalEvent(onset: 0.25, offset: 1.0),
+            SustainPedalEvent(onset: 0.9, offset: 1.5), // overlaps → merged into 0.25–1.5
+        ]
+        let bytes = [UInt8](StandardMidiFile.data(notes: notes, pedals: pedals))
+
+        XCTAssertEqual(Array(bytes[0..<4]), Array("MThd".utf8))
+        XCTAssertEqual(Array(bytes[8..<14]), [0x00, 0x00, 0x00, 0x01, 0x01, 0xE0]) // format 0, 1 track, 480 ppq
+        XCTAssertEqual(Array(bytes[14..<18]), Array("MTrk".utf8))
+
+        let events = try parseTrack(Array(bytes[22...]))
+        XCTAssertTrue(events.contains { $0.tick == 0 && $0.bytes == [0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20] }, "120 bpm tempo meta event")
+        let channelEvents = events.filter { $0.bytes[0] < 0xF0 }.map { [$0.tick] + $0.bytes.map(Int.init) }
+        XCTAssertEqual(channelEvents, [
+            [240, 0xB0, 64, 127],  // pedal down at 0.25 s
+            [480, 0x90, 60, 100],  // note on at 0.5 s with its velocity
+            [720, 0x80, 60, 0],    // first note released at the re-attack (note off before note on)
+            [720, 0x90, 60, 33],
+            [1200, 0x80, 60, 0],   // 1.25 s
+            [1440, 0xB0, 64, 0],   // pedal up at 1.5 s
+        ])
+        XCTAssertEqual(Array(events.last!.bytes), [0xFF, 0x2F, 0x00])
+
+        XCTAssertEqual(StandardMidiFile.variableLengthQuantity(0), [0x00])
+        XCTAssertEqual(StandardMidiFile.variableLengthQuantity(127), [0x7F])
+        XCTAssertEqual(StandardMidiFile.variableLengthQuantity(128), [0x81, 0x00])
+        XCTAssertEqual(StandardMidiFile.variableLengthQuantity(0x3FFF), [0xFF, 0x7F])
+    }
+
+    func testSequencerPlaysMidiAtSecondsConvertedToBeats() throws {
+        let notes = [
+            TranscribedNote(onset: 0.5, offset: 1.25, key: 60, velocity: 100),
+            TranscribedNote(onset: 1.5, offset: 2.0, key: 64, velocity: 23),
+        ]
+        let pedals = [SustainPedalEvent(onset: 0.25, offset: 1.75)]
+        let data = StandardMidiFile.data(notes: notes, pedals: pedals)
+
+        let engine = AVAudioEngine()
+        let sampler = AVAudioUnitSampler()
+        engine.attach(sampler)
+        engine.connect(sampler, to: engine.mainMixerNode, format: nil)
+        let sequencer = AVAudioSequencer(audioEngine: engine)
+        try sequencer.load(from: data, options: [])
+        XCTAssertEqual(sequencer.tracks.count, 1)
+
+        final class Collected {
+            var notes: [(beat: Double, key: UInt32, velocity: UInt32, duration: Double)] = []
+            var controls: [(beat: Double, controller: UInt32, value: UInt32)] = []
+        }
+        let collected = Collected()
+        sequencer.tracks[0].enumerateEvents(in: AVBeatRange(start: 0, length: AVMusicTimeStampEndOfTrack)) { event, timeStamp, _ in
+            if let note = event as? AVMIDINoteEvent {
+                collected.notes.append((timeStamp.pointee, note.key, note.velocity, note.duration))
+            } else if let control = event as? AVMIDIControlChangeEvent {
+                collected.controls.append((timeStamp.pointee, UInt32(control.messageType.rawValue), control.value))
+            }
+        }
+
+        let timeBase = MidiTimeBase()
+        XCTAssertEqual(collected.notes.count, 2)
+        for (event, note) in zip(collected.notes, notes) {
+            XCTAssertEqual(event.beat, timeBase.beats(fromSeconds: note.onset), accuracy: 1e-6)
+            XCTAssertEqual(event.duration, timeBase.beats(fromSeconds: note.duration), accuracy: 1e-6)
+            XCTAssertEqual(Int(event.key), note.key)
+            XCTAssertEqual(Int(event.velocity), note.velocity)
+        }
+        XCTAssertEqual(collected.controls.map(\.controller), [64, 64])
+        XCTAssertEqual(collected.controls.map(\.value), [127, 0])
+        XCTAssertEqual(collected.controls[0].beat, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(collected.controls[1].beat, 3.5, accuracy: 1e-6)
+
+        // The sequencer's own seconds ↔ beats conversion uses the tempo from the file.
+        XCTAssertEqual(sequencer.seconds(forBeats: 3.0), 1.5, accuracy: 1e-6)
+        XCTAssertEqual(sequencer.beats(forSeconds: 1.5), 3.0, accuracy: 1e-6)
+    }
+
+    // MARK: - Audio preprocessing (matches rust-plugins/src/python.rs normalize_stereo_samples)
+
+    func testNormalizationGainMatchesReference() {
+        // mean of squares over both channels = (9 + 16 + 0 + 0) / 4 = 6.25 → gain 1 / 2.5
+        XCTAssertEqual(AudioLoader.normalizationGain(left: [3, 4], right: [0, 0]), 0.4, accuracy: 1e-12)
+        // peak <= 0.05 → untouched
+        XCTAssertEqual(AudioLoader.normalizationGain(left: [0.01, -0.02], right: [0.05, 0.0]), 1)
+        XCTAssertEqual(AudioLoader.normalizationGain(left: [], right: []), 1)
+    }
+
+    func testLoaderDuplicatesMonoResamplesAndNormalisesToUnitRMS() throws {
+        let url = try writeWav("mono48.wav", sampleRate: 48_000, channels: [sine(440, amplitude: 0.5, sampleRate: 48_000, seconds: 1.0)])
+        let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+        XCTAssertNil(audio.right)
+        XCTAssertEqual(Double(audio.sampleCount), 16_000, accuracy: 2)
+        XCTAssertEqual(estimateFrequency(audio.left, sampleRate: 16_000), 440, accuracy: 2)
+
+        let rms = (audio.left.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(audio.sampleCount)).squareRoot()
+        XCTAssertEqual(rms * audio.gain, 1.0, accuracy: 1e-3)
+        XCTAssertEqual(audio.gain, 2.0.squareRoot() / 0.5, accuracy: 0.01)
+    }
+
+    func testLoaderKeepsStereoChannelsWithoutResamplingAt16kHz() throws {
+        let left = sine(220, amplitude: 0.3, sampleRate: 16_000, seconds: 0.5)
+        let right = [Float](repeating: 0, count: left.count)
+        let url = try writeWav("stereo16.wav", sampleRate: 16_000, channels: [left, right])
+        let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+        XCTAssertEqual(audio.left, left)
+        XCTAssertEqual(audio.right, right)
+        let meanSquare = left.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(2 * left.count)
+        XCTAssertEqual(audio.gain, 1 / meanSquare.squareRoot(), accuracy: 1e-6)
+    }
+
+    func testLoaderDownmixesMultichannelToMeanAndLeavesQuietAudioUnscaled() throws {
+        let base = sine(330, amplitude: 1.0, sampleRate: 16_000, seconds: 0.25)
+        let channels: [[Float]] = [0.12, 0.06, 0.0, -0.06].map { scale in base.map { $0 * Float(scale) } }
+        let url = try writeWav("quad.wav", sampleRate: 16_000, channels: channels)
+        let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+        XCTAssertNil(audio.right, "More than two channels are downmixed and duplicated")
+        XCTAssertEqual(audio.sampleCount, base.count)
+        for (mixed, original) in zip(audio.left, base) {
+            XCTAssertEqual(mixed, original * 0.03, accuracy: 1e-6)
+        }
+        XCTAssertEqual(audio.gain, 1, "Peak 0.03 <= 0.05 → no normalisation")
+    }
+
+    func testWriteWindowAppliesGainStrideAndZeroPadding() {
+        let audio = PreparedAudio(left: [3, 4, 0, 0], right: [0, 0, 0, 1], sampleRate: 16_000)
+        XCTAssertEqual(audio.gain, (8.0 / 26.0).squareRoot(), accuracy: 1e-12)
+        var buffer = [Float16](repeating: 99, count: 8)
+        buffer.withUnsafeMutableBufferPointer { pointer in
+            audio.writeWindow(channel: 1, start: 2, count: 4, to: pointer.baseAddress!, stride: 2)
+        }
+        let gain = Float16(audio.gain)
+        XCTAssertEqual(buffer, [0, 99, gain, 99, 0, 99, 0, 99])
+    }
+
+    // MARK: - Rust decoder (C API v3)
+
+    func testDecoderAPIVersion() throws {
+        XCTAssertEqual(modelutil_api_version(), 3)
+        XCTAssertNoThrow(try MidiDecoder.checkAPIVersion())
+    }
+
+    func testDecoderStitchesWindowsMapsKeysAndTrimsPaddedTail() throws {
+        let layout = modelLayout
+        var heads = ModelOutputHeads(numWindows: 2, framesPerWindow: 250, pedalChannels: 3)
+        func setNote(window: Int, keyIndex: Int, frames: Range<Int>, velocity: Float16) {
+            let base = window * 250 * 88
+            heads.onset[base + frames.lowerBound * 88 + keyIndex] = 0.95
+            for t in frames {
+                heads.frame[base + t * 88 + keyIndex] = 0.9
+                heads.velocity[base + t * 88 + keyIndex] = velocity
+            }
+        }
+        // Window 0, key index 39 (MIDI 60) from frame 10 (0.2 s).
+        setNote(window: 0, keyIndex: 39, frames: 10..<30, velocity: 0.8)
+        // Window 1 starts at stitched frame 225; local frame 100 → stitched 325 (6.5 s), key index 50 (MIDI 71).
+        setNote(window: 1, keyIndex: 50, frames: 100..<120, velocity: 0.5)
+        // Phantom note in the zero-padded tail (stitched 465) must be trimmed by valid_frames.
+        setNote(window: 1, keyIndex: 20, frames: 240..<248, velocity: 0.5)
+        // Sustain pedal in window 0 from frame 5 to frame 50.
+        heads.pedal[5 * 3 + 0] = 0.95
+        heads.pedal[50 * 3 + 1] = 0.95
+        for t in 5..<50 { heads.pedal[t * 3 + 2] = 0.9 }
+
+        let validSamples = 400 * 320 // 8 s of real audio
+        let decoded = try MidiDecoder.decode(
+            heads,
+            overlap: layout.overlapDuration,
+            secondsPerFrame: layout.secondsPerFrame,
+            validFrames: layout.validFrames(validSamples: validSamples)
+        )
+        let notes = decoded.notes.sorted { $0.onset < $1.onset }
+        XCTAssertEqual(notes.map(\.key), [60, 71])
+        XCTAssertEqual(notes[0].onset, 0.2, accuracy: 0.021)
+        XCTAssertEqual(notes[0].offset, 0.6, accuracy: 0.041)
+        XCTAssertEqual(notes[0].velocity, 102) // round(0.8 * 127)
+        XCTAssertEqual(notes[1].onset, 6.5, accuracy: 0.021)
+        XCTAssertEqual(notes[1].velocity, 64)  // round(0.5 * 127)
+        XCTAssertEqual(decoded.pedals.count, 1)
+        XCTAssertEqual(decoded.pedals.first?.onset ?? -1, 0.1, accuracy: 0.021)
+        XCTAssertEqual(decoded.pedals.first?.offset ?? -1, 1.0, accuracy: 0.041)
+    }
+
+    // MARK: - Full pipeline on the reference fixture
+
+    func testFixtureTranscriptionMatchesPythonReference() async throws {
+        let bundle = Bundle(for: Self.self)
+        guard let audioUrl = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures"),
+              let referenceUrl = bundle.url(forResource: "reference_events", withExtension: "json", subdirectory: "Fixtures") else {
+            throw XCTSkip("Fixtures/fixture.wav and Fixtures/reference_events.json are not in the test bundle")
+        }
+        let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: referenceUrl))
+
+        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+        let start = Date()
+        let transcription = try await engine.transcribe(audioUrl) { _ in }
+        let elapsed = Date().timeIntervalSince(start)
+
+        let referenceNotes = reference.notes.map {
+            TranscribedNote(onset: $0.onset_sec, offset: $0.offset_sec, key: $0.key + pianoLowestMidiKey, velocity: $0.midi_velocity)
+        }
+        for (note, raw) in zip(referenceNotes, reference.notes) {
+            XCTAssertEqual(note.key, raw.midi_note, "reference key + 21 must equal its midi_note")
+        }
+
+        let match = matchNotes(predicted: transcription.notes, reference: referenceNotes, onsetTolerance: 0.05)
+        let precision = transcription.notes.isEmpty ? 0 : Double(match.pairs.count) / Double(transcription.notes.count)
+        let recall = referenceNotes.isEmpty ? 1 : Double(match.pairs.count) / Double(referenceNotes.count)
+        let meanOnsetError = match.pairs.map { abs($0.0.onset - $0.1.onset) }.reduce(0, +) / Double(max(1, match.pairs.count))
+        let meanVelocityError = Double(match.pairs.map { abs($0.0.velocity - $0.1.velocity) }.reduce(0, +)) / Double(max(1, match.pairs.count))
+        let offsetWithin50ms = match.pairs.filter { abs($0.0.offset - $0.1.offset) <= 0.05 }.count
+
+        print(String(
+            format: "[fixture] predicted=%d reference=%d matched=%d precision=%.4f recall=%.4f meanOnsetErr=%.4fs meanVelErr=%.2f offsetsWithin50ms=%d/%d pedals predicted=%d reference=%d time=%.2fs",
+            transcription.notes.count, referenceNotes.count, match.pairs.count, precision, recall,
+            meanOnsetError, meanVelocityError, offsetWithin50ms, match.pairs.count,
+            transcription.pedals.count, reference.pedals.count, elapsed
+        ))
+        XCTAssertGreaterThanOrEqual(precision, 0.9)
+        XCTAssertGreaterThanOrEqual(recall, 0.9)
+    }
+
+    /// 3 × the fixture (60 s) upsampled to 44.1 kHz: exercises resampling, several prediction batches
+    /// (14 windows > batch size 8) and stitching across many windows.
+    func testLongResampledInputMatchesRepeatedReference() async throws {
+        let bundle = Bundle(for: Self.self)
+        guard let audioUrl = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures"),
+              let referenceUrl = bundle.url(forResource: "reference_events", withExtension: "json", subdirectory: "Fixtures") else {
+            throw XCTSkip("Fixtures are not in the test bundle")
+        }
+        let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: referenceUrl))
+        let fixture = try AudioLoader.load(url: audioUrl, sampleRate: 16_000)
+        let fixtureRight = try XCTUnwrap(fixture.right)
+        let repeats = 3
+        let fixtureDuration = Double(fixture.sampleCount) / 16_000
+
+        // Upsample 16 kHz → 44.1 kHz.
+        let inputFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2)!
+        let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+        let converter = try XCTUnwrap(AVAudioConverter(from: inputFormat, to: outputFormat))
+        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        let chunk = 16_000
+        var chunkIndex = 0
+        let totalChunks = repeats * fixture.sampleCount / chunk
+        let inputBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(chunk)))
+        var left: [Float] = [], right: [Float] = []
+        try AudioLoader.convert(using: converter, nextInput: {
+            guard chunkIndex < totalChunks else { return nil }
+            let start = (chunkIndex * chunk) % fixture.sampleCount
+            for i in 0..<chunk {
+                inputBuffer.floatChannelData![0][i] = fixture.left[start + i]
+                inputBuffer.floatChannelData![1][i] = fixtureRight[start + i]
+            }
+            inputBuffer.frameLength = AVAudioFrameCount(chunk)
+            chunkIndex += 1
+            return inputBuffer
+        }, consume: { buffer in
+            left.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+            right.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![1], count: Int(buffer.frameLength)))
+        })
+        let longUrl = try writeWav("long44k.wav", sampleRate: 44_100, channels: [left, right])
+
+        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+        final class ProgressLog { var values: [Double] = [] }
+        let progressLog = ProgressLog()
+        let transcription = try await engine.transcribe(longUrl) { progress in
+            if case .inferring(let fraction) = progress { progressLog.values.append(fraction) }
+        }
+        XCTAssertEqual(progressLog.values.last, 1.0)
+        XCTAssertGreaterThan(progressLog.values.count, 2, "Expected more than one prediction batch")
+
+        let referenceNotes = (0..<repeats).flatMap { repeatIndex in
+            reference.notes.map {
+                TranscribedNote(onset: $0.onset_sec + Double(repeatIndex) * fixtureDuration,
+                                offset: $0.offset_sec + Double(repeatIndex) * fixtureDuration,
+                                key: $0.key + pianoLowestMidiKey, velocity: $0.midi_velocity)
+            }
+        }
+        let match = matchNotes(predicted: transcription.notes, reference: referenceNotes, onsetTolerance: 0.05)
+        let precision = Double(match.pairs.count) / Double(max(1, transcription.notes.count))
+        let recall = Double(match.pairs.count) / Double(referenceNotes.count)
+        print(String(format: "[long44k] predicted=%d reference=%d matched=%d precision=%.4f recall=%.4f pedals=%d",
+                     transcription.notes.count, referenceNotes.count, match.pairs.count, precision, recall, transcription.pedals.count))
+        XCTAssertGreaterThanOrEqual(precision, 0.9)
+        XCTAssertGreaterThanOrEqual(recall, 0.9)
+    }
+
+    func testCancellationStopsTranscription() async throws {
+        let bundle = Bundle(for: Self.self)
+        guard let audioUrl = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures") else {
+            throw XCTSkip("Fixtures are not in the test bundle")
+        }
+        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+        let task = Task { try await engine.transcribe(audioUrl) { _ in } }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {
+            // expected
+        }
+    }
+
+    // MARK: - Helpers
+
+    private struct ReferenceEvents: Decodable {
+        struct Note: Decodable {
+            let onset_sec: Double
+            let offset_sec: Double
+            let key: Int
+            let midi_note: Int
+            let midi_velocity: Int
+        }
+        struct Pedal: Decodable {
+            let onset_sec: Double
+            let offset_sec: Double
+        }
+        let notes: [Note]
+        let pedals: [Pedal]
+    }
+
+    /// Greedy one-to-one matching: same key, onset within `onsetTolerance`, closest onset first.
+    private func matchNotes(predicted: [TranscribedNote], reference: [TranscribedNote], onsetTolerance: Double)
+        -> (pairs: [(TranscribedNote, TranscribedNote)], unmatched: [TranscribedNote]) {
+        var candidates: [(distance: Double, predicted: Int, reference: Int)] = []
+        for (p, prediction) in predicted.enumerated() {
+            for (r, ref) in reference.enumerated() where ref.key == prediction.key {
+                let distance = abs(ref.onset - prediction.onset)
+                if distance <= onsetTolerance {
+                    candidates.append((distance, p, r))
+                }
+            }
+        }
+        candidates.sort { $0.distance < $1.distance }
+        var usedPredicted = Set<Int>(), usedReference = Set<Int>()
+        var pairs: [(TranscribedNote, TranscribedNote)] = []
+        for candidate in candidates where !usedPredicted.contains(candidate.predicted) && !usedReference.contains(candidate.reference) {
+            usedPredicted.insert(candidate.predicted)
+            usedReference.insert(candidate.reference)
+            pairs.append((predicted[candidate.predicted], reference[candidate.reference]))
+        }
+        let unmatched = reference.enumerated().filter { !usedReference.contains($0.offset) }.map(\.element)
+        return (pairs, unmatched)
+    }
+
+    private struct ParsedEvent {
+        let tick: Int
+        let bytes: [UInt8]
+    }
+
+    /// Minimal parser for the track chunk written by `StandardMidiFile` (no running status).
+    private func parseTrack(_ data: [UInt8]) throws -> [ParsedEvent] {
+        var events: [ParsedEvent] = []
+        var index = 0
+        var tick = 0
+        func readVLQ() -> Int {
+            var value = 0
+            while true {
+                let byte = data[index]
+                index += 1
+                value = (value << 7) | Int(byte & 0x7F)
+                if byte & 0x80 == 0 { return value }
+            }
+        }
+        while index < data.count {
+            tick += readVLQ()
+            let status = data[index]
+            let length: Int
+            if status == 0xFF {
+                length = 3 + Int(data[index + 2])
+            } else {
+                length = 3
+            }
+            guard index + length <= data.count else { throw XCTSkip("truncated track") }
+            events.append(ParsedEvent(tick: tick, bytes: Array(data[index..<(index + length)])))
+            index += length
+        }
+        return events
+    }
+
+    private func sine(_ frequency: Double, amplitude: Double, sampleRate: Double, seconds: Double) -> [Float] {
+        (0..<Int(sampleRate * seconds)).map { Float(amplitude * sin(2 * Double.pi * frequency * Double($0) / sampleRate)) }
+    }
+
+    private func writeWav(_ name: String, sampleRate: Double, channels: [[Float]]) throws -> URL {
+        let url = tempDir.appendingPathComponent(name)
+        let channelCount = AVAudioChannelCount(channels.count)
+        let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channelCount)!
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: layout)
+        let frames = AVAudioFrameCount(channels[0].count)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        for (c, samples) in channels.enumerated() {
+            for (i, sample) in samples.enumerated() {
+                buffer.floatChannelData![c][i] = sample
+            }
+        }
+        var settings = format.settings
+        settings[AVFormatIDKey] = kAudioFormatLinearPCM
+        settings[AVLinearPCMBitDepthKey] = 32
+        settings[AVLinearPCMIsFloatKey] = true
+        settings[AVLinearPCMIsBigEndianKey] = false
+        settings[AVLinearPCMIsNonInterleaved] = false
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+        return url
+    }
+
+    private func estimateFrequency(_ samples: [Float], sampleRate: Double) -> Double {
+        var crossings: [Int] = []
+        for i in (samples.count / 4)..<((samples.count * 3) / 4 - 1) where samples[i] <= 0 && samples[i + 1] > 0 {
+            crossings.append(i)
+        }
+        guard crossings.count >= 2 else { return 0 }
+        return Double(crossings.count - 1) * sampleRate / Double(crossings.last! - crossings.first!)
+    }
+}
