@@ -6,118 +6,75 @@
 //
 
 import SwiftUI
-import SpriteKit
 
+/// The piano roll in the user's chosen design, full-bleed under floating glass controls.
+///
+/// The roll owns the whole screen: it runs under the status bar, the (transparent) navigation bar
+/// with its floating back / share / rename buttons, and the transport. The transport floats as a
+/// glass capsule above the home indicator, or (landscape iPhone, where height is scarce) as a
+/// slim capsule in the navigation bar row. The space the chrome covers reaches the design as
+/// `RollFrame.occupiedInsets`, so it keeps its keyboard and locator clear of it while notes may
+/// pass behind. Rotation only changes the canvas size; the position lives in `playback`.
+///
+/// Stages `transcription` on the shared audio manager through `playback` (once per transcription).
 struct PianoRollView: View {
-    
     let transcription: Transcription
+    let title: String
     let audioManager: AudioManager
-    @ObservedObject var scene: PianoRollScene
-    
-    // TODO: Consider if I can get rid of this
-    @State var audioSelect: AudioSelector
+    let playback: RollPlayback
+
+    @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var designs = RollDesignStore()
+    @State private var audioSelect: AudioSelector
     @State private var setupErrorMessage: String?
-    /// The transcription currently staged on the scene, so re-appearing does not restage it.
+    /// The window's bottom safe area (home indicator), measured outside the transport's inset.
+    @State private var homeIndicatorInset: CGFloat = 0
+    /// The transcription currently staged, so re-appearing does not restage it.
     @State private var stagedTranscriptionID: UUID?
-    
-    init(transcription: Transcription, audioManager: AudioManager, scene: PianoRollScene) {
+
+    init(transcription: Transcription, title: String, audioManager: AudioManager, playback: RollPlayback) {
         self.transcription = transcription
+        self.title = title
         self.audioManager = audioManager
-        self.scene = scene
+        self.playback = playback
         // The audio manager is shared between players, so start from its current selection.
         _audioSelect = State(initialValue: audioManager.audioSelector)
     }
 
-    @State var _wasPlaying = false
-    private func userChangingTimeAction(_ isEditing: Bool) {
-        if isEditing {
-            self._wasPlaying = self.scene.isPlaying
-            self.scene.pause()
-        }
-        if !isEditing {
-            if _wasPlaying {
-                self.scene.play()
-            }
-        }
-    }
-    
     var body: some View {
-        VStack {
-            GeometryReader { geo in
-                SpriteView(scene: scene)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .onChange(of: transcription.id) { setupScene(size: geo.size) }
-                    .onAppear {
-                        setupScene(size: geo.size)
-                    }
-            }
-            
-            // The piano roll runs edge to edge; the controls keep a comfortable margin.
-            VStack(spacing: 8) {
-            HStack {
-                Text("\(formatTime(time: 0))")  // Start time
-                    .accessibilityHidden(true)
-                Spacer()
-                Text("\(formatTime(time: self.scene.playbackTime))")  // Current time
-                    .accessibilityLabel("Elapsed")
-                    .accessibilityValue(formatTime(time: self.scene.playbackTime))
-                Spacer()
-                Text("\(formatTime(time: self.scene.duration))")  // End time
-                    .accessibilityLabel("Duration")
-                    .accessibilityValue(formatTime(time: self.scene.duration))
-            }
-            .monospacedDigit()
-            Slider(
-                value: Binding(
-                    get: {
-                        self.scene.playbackTime
-                    },
-                    set: {(newValue) in
-                        self.scene.setEventsOnlyPlaybackTime(newValue)
-                    }
-                ),
-                in: 0...self.scene.duration,
-                onEditingChanged: userChangingTimeAction
-            )
-            .accessibilityLabel("Playback position")
-            
-            HStack(spacing: 16) {
-                Button(action: {
-                    scene.setPlaybackTime(0.0)
-                }) {
-                    Image(systemName: "backward.end")
-                }
-                .disabled(scene.playbackTime == 0.0)
-                .accessibilityLabel("Back to start")
-
-                Button(action: {
-                    if scene.isPlaying {
-                        scene.pause()
-                    } else {
-                        scene.play()
-                    }
-                }) {
-                    if scene.isPlaying {
-                        Image(systemName: "pause")
-                    } else {
-                        Image(systemName: "play")
-                    }
-                }
-                .accessibilityLabel(scene.isPlaying ? "Pause" : "Play")
-                
-                Picker("Audio", selection: $audioSelect) {
-                    Text("Midi").tag(AudioSelector.midi)
-                    Text("Original").tag(AudioSelector.original)
-                    Text("Mix").tag(AudioSelector.mix)
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: audioSelect) {
-                    self.audioManager.selectAudio(audioSelect)
+        let design = designs.design(for: RollDesignID.resolved(storedDesign), playback: playback)
+        let isLandscapePhone = verticalSizeClass == .compact
+        RollCanvasView(playback: playback, design: design)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !isLandscapePhone {
+                    transport(design: design, slim: false)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, Self.transportBottomPadding(homeIndicatorInset: homeIndicatorInset))
                 }
             }
+            .toolbar {
+                // Our principal item draws its own glass; keep iOS 26 from adding a shared one behind it.
+                if #available(iOS 26.0, *) {
+                    principalItem(design: design, slim: isLandscapePhone)
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    principalItem(design: design, slim: isLandscapePhone)
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+            .toolbarBackground(.hidden, for: .navigationBar)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicatorInset = $0 }
+        .onAppear {
+            #if DEBUG
+            if let design = DebugLaunchOptions.consumeLaunchDesign() {
+                storedDesign = design
+            }
+            #endif
+            stage()
+        }
+        .onChange(of: transcription.id) { stage() }
+        .onChange(of: audioSelect) {
+            audioManager.selectAudio(audioSelect)
         }
         .alert(
             "Playback unavailable",
@@ -125,22 +82,117 @@ struct PianoRollView: View {
             actions: { Button("OK") {} },
             message: { Text(setupErrorMessage ?? "") }
         )
+        .alert(
+            "Playback unavailable",
+            isPresented: Binding(get: { playback.playbackError != nil }, set: { if !$0 { playback.playbackError = nil } }),
+            actions: { Button("OK") {} },
+            message: { Text(playback.playbackError ?? "") }
+        )
     }
-    
-    private func formatTime(time: TimeInterval) -> String {
-        let minutes = Int(time) / 60
-        let seconds = Int(time) % 60
-        return String(format: "%02d:%02d", minutes, seconds)
+
+    /// The title in a small glass capsule, or (landscape iPhone) the slim transport.
+    private func principalItem(design: any RollDesign, slim: Bool) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            if slim {
+                transport(design: design, slim: true)
+            } else {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 36)
+                    .floatingGlass(in: Capsule())
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
     }
-    
-    private func setupScene(size: CGSize) {
+
+    /// Like a floating tab bar, the capsule sits partly in the home indicator's safe area, a
+    /// normal 22 pt above the screen edge, rather than on top of the whole inset. A negative
+    /// padding keeps the inset (what the roll treats as covered) equal to the capsule's top.
+    static func transportBottomPadding(homeIndicatorInset: CGFloat) -> CGFloat {
+        homeIndicatorInset > 22 ? -(homeIndicatorInset - 22) : max(0, 12 - homeIndicatorInset)
+    }
+
+    private func transport(design: any RollDesign, slim: Bool) -> some View {
+        RollTransportBar(playback: playback, design: design, audioSelection: $audioSelect,
+                         designSelection: $storedDesign, isSlim: slim)
+    }
+
+    private func stage() {
         guard stagedTranscriptionID != transcription.id else { return }
         stagedTranscriptionID = transcription.id
-        scene.size = size
         do {
-            try scene.setup(transcription, audioManager)
+            try playback.load(transcription, on: audioManager)
         } catch {
             setupErrorMessage = error.localizedDescription
         }
+        #if DEBUG
+        DebugLaunchOptions.applyAfterStaging(playback)
+        #endif
     }
 }
+
+#if DEBUG
+/// Launch arguments for looking at the player without touch input (simulator screenshots):
+/// `-PTOpenFirstTranscription YES` opens the newest transcription, `-PTRollPosition <seconds>`
+/// seeks there, `-PTAutoplay YES` starts playback, `-PTOrientation landscape|portrait` rotates
+/// the window, `-PTRotateAfter <seconds>` rotates to landscape after a delay (live re-layout)
+/// and `-PTDesign waterfall|editor|ribbon` picks the design (stored, like the user's choice).
+enum DebugLaunchOptions {
+    private static var defaults: UserDefaults { .standard }
+
+    @MainActor private static var didApplyDesign = false
+
+    /// The design named by `-PTDesign`, once per launch.
+    @MainActor
+    static func consumeLaunchDesign() -> RollDesignID? {
+        guard !didApplyDesign, let name = defaults.string(forKey: "PTDesign"), let design = RollDesignID(rawValue: name) else { return nil }
+        didApplyDesign = true
+        return design
+    }
+
+    @MainActor private static var didOpenFirstTranscription = false
+
+    /// True once per launch when `-PTOpenFirstTranscription YES` was passed.
+    @MainActor
+    static func consumeOpenFirstTranscription() -> Bool {
+        guard !didOpenFirstTranscription, defaults.bool(forKey: "PTOpenFirstTranscription") else { return false }
+        didOpenFirstTranscription = true
+        return true
+    }
+
+    @MainActor
+    static func applyAfterStaging(_ playback: RollPlayback) {
+        if defaults.object(forKey: "PTRollPosition") != nil {
+            playback.seek(to: defaults.double(forKey: "PTRollPosition"))
+        }
+        if defaults.bool(forKey: "PTAutoplay") {
+            playback.play()
+        }
+        let delay = defaults.double(forKey: "PTRotateAfter")
+        if delay > 0 {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                rotate(to: .landscapeRight)
+            }
+        }
+    }
+
+    /// `-PTOrientation landscape|portrait`, applied once when the library first appears.
+    @MainActor
+    static func applyLaunchOrientation() {
+        guard !didApplyOrientation, let orientation = defaults.string(forKey: "PTOrientation") else { return }
+        didApplyOrientation = true
+        rotate(to: orientation == "landscape" ? .landscapeRight : .portrait)
+    }
+
+    @MainActor private static var didApplyOrientation = false
+
+    @MainActor
+    private static func rotate(to orientations: UIInterfaceOrientationMask) {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations), errorHandler: nil)
+    }
+}
+#endif

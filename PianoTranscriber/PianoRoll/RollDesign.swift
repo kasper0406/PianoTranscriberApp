@@ -1,0 +1,251 @@
+//
+//  RollDesign.swift
+//  PianoTranscriber
+//
+//  The seam between the shared roll engine and a visual design. A design draws one frame into a
+//  `GraphicsContext`, interprets the gestures the host recognises, and contributes options to the
+//  transport. The host (`RollCanvasView`) owns the timeline, gesture recognition, safe areas and
+//  accessibility; `RollPlayback` owns time. A design is a `RollDesign` class listed in
+//  `RollDesignID.available`: Waterfall, Editor and Ribbon.
+//
+
+import SwiftUI
+
+/// The piano roll designs. The user's choice is stored under `storageKey`.
+enum RollDesignID: String, CaseIterable, Identifiable, Sendable {
+    /// Notes fall onto a keyboard. For watching a piece being played.
+    case waterfall
+    /// Fixed playhead, pitch gutter, velocity and pedal lanes. For checking and fixing.
+    case editor
+    /// Notes drawn as their sound (attack and decay). For hearing the shape of the music.
+    case ribbon
+
+    static let storageKey = "pianoRoll.design"
+    static let `default` = RollDesignID.waterfall
+
+    /// Designs this build implements; the design picker is shown once there is more than one.
+    static let available: [RollDesignID] = [.waterfall, .editor, .ribbon]
+
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .waterfall: "Waterfall"
+        case .editor: "Editor"
+        case .ribbon: "Ribbon"
+        }
+    }
+
+    var isAvailable: Bool { Self.available.contains(self) }
+
+    /// The stored choice, or the default if it names a design this build does not have.
+    static func resolved(_ stored: RollDesignID) -> RollDesignID {
+        stored.isAvailable ? stored : .default
+    }
+
+    @MainActor
+    func makeDesign(playback: RollPlayback) -> any RollDesign {
+        switch Self.resolved(self) {
+        case .waterfall: WaterfallDesign(playback: playback)
+        case .editor: EditorDesign(playback: playback)
+        case .ribbon: RibbonDesign(playback: playback)
+        }
+    }
+}
+
+/// Everything a design needs to draw one frame.
+struct RollFrame {
+    /// The canvas size: the whole screen area of the player (the roll is full-bleed).
+    var size: CGSize
+    /// What covers each edge of the canvas: safe areas (status bar, notch / Dynamic Island, home
+    /// indicator) plus the floating chrome (navigation buttons, transport capsule). Backgrounds and
+    /// moving content may run underneath; anything that must be read or tapped (a keyboard, a
+    /// playhead, a locator) belongs inside `unobstructedRect`.
+    var occupiedInsets: EdgeInsets
+    /// The roll position in seconds (from `RollPlayback.position`).
+    var position: Double
+    var isPlaying: Bool
+    /// Wall-clock time in seconds (`Date.timeIntervalSinceReferenceDate`), for animations that run
+    /// in real time rather than music time (zoom easing).
+    var time: TimeInterval
+    var palette: RollPalette
+    var reduceMotion: Bool
+    /// Point size of key labels (follows Dynamic Type, capped by the host).
+    var labelSize: CGFloat
+
+    /// The full height between the horizontal insets (notch / Dynamic Island in landscape).
+    var contentRect: CGRect {
+        CGRect(x: occupiedInsets.leading, y: 0,
+               width: max(1, size.width - occupiedInsets.leading - occupiedInsets.trailing),
+               height: size.height)
+    }
+
+    /// The part of the canvas no chrome or safe area covers.
+    var unobstructedRect: CGRect {
+        CGRect(x: occupiedInsets.leading, y: occupiedInsets.top,
+               width: max(1, size.width - occupiedInsets.leading - occupiedInsets.trailing),
+               height: max(1, size.height - occupiedInsets.top - occupiedInsets.bottom))
+    }
+}
+
+/// Follows one finger from touch-down (see `RollDesign.beginDrag`). A drag that never moves
+/// more than a few points is a tap: the design decides that in `ended`.
+@MainActor
+struct RollDragHandler {
+    var changed: @MainActor (CGPoint) -> Void = { _ in }
+    /// The finger lifted at a point, moving at a velocity in points per second.
+    var ended: @MainActor (CGPoint, CGVector) -> Void = { _, _ in }
+    /// The system took the touch, or a second finger turned it into a pinch.
+    var cancelled: @MainActor () -> Void = {}
+}
+
+/// A group of mutually exclusive options a design adds to the transport's ••• menu.
+struct RollAccessorySection: Identifiable {
+    struct Option: Identifiable {
+        let id: String
+        let title: LocalizedStringKey
+    }
+
+    let id: String
+    let title: LocalizedStringKey
+    let options: [Option]
+    /// The checked option, nil when none applies (e.g. a manual zoom).
+    let selectedID: String?
+    let select: @MainActor (String) -> Void
+}
+
+/// What the middle of the transport row shows.
+enum RollTransportMiddle {
+    /// The density scrubber with elapsed and remaining time (Waterfall).
+    case scrubber
+    /// The position to the hundredth of a second and the length (Editor; it scrubs on the roll).
+    case preciseTime
+    /// The current score dynamic and the time (Ribbon; it scrubs on its loudness strip).
+    case dynamic
+}
+
+/// Colours a design lends the shared transport.
+struct RollChromeStyle {
+    var accent: RollColor
+    var accentInk: RollColor
+    /// Colours the scrubber's density bars by loudness.
+    var densityRamp: VelocityRamp
+}
+
+/// A piano roll design. Implementations are `@Observable` classes: observed properties are the
+/// ones that change what the host shows when the music is not moving (`needsAnimationFrames`,
+/// menu state); per-frame drawing state stays `@ObservationIgnored`.
+@MainActor
+protocol RollDesign: AnyObject {
+    var id: RollDesignID { get }
+
+    /// True while the design animates on its own (zoom easing, a key still glowing from a tap,
+    /// a gesture in progress), so the host keeps the timeline running while paused.
+    var needsAnimationFrames: Bool { get }
+
+    /// Draws one frame. Called on every timeline tick; may advance the design's own animations.
+    func draw(in context: inout GraphicsContext, frame: RollFrame)
+
+    /// A finger touched down at `point` (canvas coordinates of the last frame). Returns how to
+    /// follow it, or nil to ignore the rest of the touch.
+    func beginDrag(at point: CGPoint) -> RollDragHandler?
+
+    /// A second finger landed: a pinch begins (see `RollPinch` for its direction).
+    func beginPinch(_ pinch: RollPinch)
+    /// Scales are relative to the start of the pinch.
+    func pinch(_ pinch: RollPinch)
+    func endPinch()
+
+    func chromeStyle(in palette: RollPalette) -> RollChromeStyle
+    var transportMiddle: RollTransportMiddle { get }
+    /// The design's options for the ••• menu.
+    var accessorySections: [RollAccessorySection] { get }
+    /// Spoken after the time and sounding notes (e.g. "Keys C2 to C6").
+    var accessibilitySummary: String? { get }
+
+    /// The note the design has selected, if it supports selection (the Editor).
+    var selectedNoteIndex: Int? { get }
+    /// Selects the note at `index` without playing it (VoiceOver's note navigation).
+    func selectNote(at index: Int)
+}
+
+extension RollDesign {
+    var selectedNoteIndex: Int? { nil }
+    func selectNote(at index: Int) {}
+}
+
+/// Keeps a design's timeline running for the frames it needs while the music is not moving: a
+/// change made while paused (a selection, a pan) asks for frames with `request()`, and each
+/// frame says with `publish(_:)` whether more are needed. Publishing happens after the frame,
+/// never while drawing, so observed state is not mutated mid-render.
+@MainActor
+@Observable
+final class RollAnimationGate {
+    private(set) var isRunning = true
+    @ObservationIgnored private var pending: Bool?
+
+    func request() {
+        pending = nil
+        isRunning = true
+    }
+
+    func publish(_ running: Bool) {
+        guard running != isRunning || pending != nil, pending != running else { return }
+        pending = running
+        Task { @MainActor [weak self] in
+            guard let self, self.pending == running else { return }
+            self.pending = nil
+            self.isRunning = running
+        }
+    }
+}
+
+/// Keeps one design instance per id for the life of a player, so switching back and forth
+/// keeps each design's zoom. Designs share the player's `RollPlayback`, so switching never
+/// changes the position or whether it plays.
+@MainActor
+final class RollDesignStore {
+    private var designs: [RollDesignID: any RollDesign] = [:]
+
+    func design(for id: RollDesignID, playback: RollPlayback) -> any RollDesign {
+        if let design = designs[id] { return design }
+        let design = id.makeDesign(playback: playback)
+        designs[id] = design
+        return design
+    }
+}
+
+/// `m:ss` (or `h:mm:ss`) for transport labels.
+enum RollTimeFormat {
+    static func short(_ seconds: Double) -> String {
+        let total = Int(max(0, seconds).rounded(.down))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
+    }
+
+    /// `m:ss.hh` (hundredths, truncated) for the Editor's readout.
+    static func precise(_ seconds: Double) -> String {
+        let hundredths = Int((max(0, seconds) * 100).rounded(.down))
+        let minutes = hundredths / 6000
+        let rest = hundredths % 6000
+        return String(format: "%d:%02d.%02d", minutes, rest / 100, rest % 100)
+    }
+
+    /// `m:ss.t` (tenths, truncated) for fine ruler labels.
+    static func tenths(_ seconds: Double) -> String {
+        let tenths = Int((max(0, seconds) * 10 + 1e-6).rounded(.down))
+        let minutes = tenths / 600
+        let rest = tenths % 600
+        return String(format: "%d:%02d.%d", minutes, rest / 10, rest % 10)
+    }
+
+    /// "1 minute, 5 seconds" for VoiceOver.
+    static func spoken(_ seconds: Double) -> String {
+        Duration.seconds(max(0, seconds).rounded(.down))
+            .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+    }
+}
