@@ -77,6 +77,12 @@ struct LibraryView: View {
         }
         .onAppear {
             isShowingStartupError = startupError != nil
+            #if DEBUG
+            DebugLaunchOptions.applyLaunchOrientation()
+            if DebugLaunchOptions.consumeOpenFirstTranscription(), let first = records.first {
+                path = [first]
+            }
+            #endif
         }
     }
 

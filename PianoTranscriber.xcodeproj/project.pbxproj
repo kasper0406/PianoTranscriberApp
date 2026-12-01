@@ -16,7 +16,6 @@
 		746820B82BF5097D00CB4015 /* Transcriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820B72BF5097D00CB4015 /* Transcriber.swift */; };
 		746820C12BF647C600CB4015 /* MidiDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746820C02BF647C600CB4015 /* MidiDecoder.swift */; };
 		746821092C0493F100CB4015 /* InferenceProgressView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746821082C0493F100CB4015 /* InferenceProgressView.swift */; };
-		7468210E2C06018900CB4015 /* PianoRollScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7468210D2C06018900CB4015 /* PianoRollScene.swift */; };
 		746821102C06095F00CB4015 /* PianoRollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7468210F2C06095F00CB4015 /* PianoRollView.swift */; };
 		746821122C076D8B00CB4015 /* AudioManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746821112C076D8B00CB4015 /* AudioManager.swift */; };
 		74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */; };
@@ -37,6 +36,21 @@
 		C0DEC0DE000000000000001D /* RenameAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000001C /* RenameAlert.swift */; };
 		C0DEC0DE000000000000001F /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000001E /* PlayerView.swift */; };
 		C0DEC0DE0000000000000021 /* TranscriptionLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */; };
+		C0DEC0DE0000000000000024 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000023 /* PlaybackClock.swift */; };
+		C0DEC0DE0000000000000026 /* RollPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000025 /* RollPlayback.swift */; };
+		C0DEC0DE0000000000000028 /* RollModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000027 /* RollModel.swift */; };
+		C0DEC0DE000000000000002A /* KeyboardGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000029 /* KeyboardGeometry.swift */; };
+		C0DEC0DE000000000000002C /* KeyRangeFitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000002B /* KeyRangeFitter.swift */; };
+		C0DEC0DE000000000000002E /* RollPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000002D /* RollPalette.swift */; };
+		C0DEC0DE0000000000000030 /* RollDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000002F /* RollDesign.swift */; };
+		C0DEC0DE0000000000000032 /* RollCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000031 /* RollCanvasView.swift */; };
+		C0DEC0DE0000000000000034 /* RollTransportBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000033 /* RollTransportBar.swift */; };
+		C0DEC0DE0000000000000036 /* WaterfallDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000035 /* WaterfallDesign.swift */; };
+		C0DEC0DE0000000000000038 /* PianoRollEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000037 /* PianoRollEngineTests.swift */; };
+		C0DEC0DE000000000000003A /* RollPinchGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000039 /* RollPinchGesture.swift */; };
+		C0DEC0DE000000000000003C /* EditorDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000003B /* EditorDesign.swift */; };
+		C0DEC0DE000000000000003E /* RibbonDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000003D /* RibbonDesign.swift */; };
+		C0DEC0DE0000000000000040 /* RollDesignsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000003F /* RollDesignsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,7 +84,6 @@
 		746820C02BF647C600CB4015 /* MidiDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiDecoder.swift; sourceTree = "<group>"; };
 		746820D92BF67DD800CB4015 /* PianoTranscriber-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "PianoTranscriber-Bridging-Header.h"; sourceTree = "<group>"; };
 		746821082C0493F100CB4015 /* InferenceProgressView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InferenceProgressView.swift; sourceTree = "<group>"; };
-		7468210D2C06018900CB4015 /* PianoRollScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoRollScene.swift; sourceTree = "<group>"; };
 		7468210F2C06095F00CB4015 /* PianoRollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoRollView.swift; sourceTree = "<group>"; };
 		746821112C076D8B00CB4015 /* AudioManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioManager.swift; sourceTree = "<group>"; };
 		74B617F52C19EFBA0099BF75 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -93,6 +106,21 @@
 		C0DEC0DE000000000000001C /* RenameAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameAlert.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000001E /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionLibraryTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000023 /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000025 /* RollPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollPlayback.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000027 /* RollModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollModel.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000029 /* KeyboardGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardGeometry.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000002B /* KeyRangeFitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyRangeFitter.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000002D /* RollPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollPalette.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000002F /* RollDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollDesign.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000031 /* RollCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollCanvasView.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000033 /* RollTransportBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollTransportBar.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000035 /* WaterfallDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaterfallDesign.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000037 /* PianoRollEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoRollEngineTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000039 /* RollPinchGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollPinchGesture.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000003B /* EditorDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorDesign.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000003D /* RibbonDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RibbonDesign.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000003F /* RollDesignsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollDesignsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -177,6 +205,8 @@
 				7414BDCE2BF50755003E242C /* PianoTranscriberTests.swift */,
 				C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */,
 				C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */,
+				C0DEC0DE0000000000000037 /* PianoRollEngineTests.swift */,
+				C0DEC0DE000000000000003F /* RollDesignsTests.swift */,
 				C0DEC0DE000000000000000E /* Fixtures */,
 			);
 			path = PianoTranscriberTests;
@@ -217,8 +247,20 @@
 		7468210A2C0600DD00CB4015 /* PianoRoll */ = {
 			isa = PBXGroup;
 			children = (
-				7468210D2C06018900CB4015 /* PianoRollScene.swift */,
 				7468210F2C06095F00CB4015 /* PianoRollView.swift */,
+				C0DEC0DE0000000000000023 /* PlaybackClock.swift */,
+				C0DEC0DE0000000000000025 /* RollPlayback.swift */,
+				C0DEC0DE0000000000000027 /* RollModel.swift */,
+				C0DEC0DE0000000000000029 /* KeyboardGeometry.swift */,
+				C0DEC0DE000000000000002B /* KeyRangeFitter.swift */,
+				C0DEC0DE000000000000002D /* RollPalette.swift */,
+				C0DEC0DE000000000000002F /* RollDesign.swift */,
+				C0DEC0DE0000000000000031 /* RollCanvasView.swift */,
+				C0DEC0DE0000000000000033 /* RollTransportBar.swift */,
+				C0DEC0DE0000000000000035 /* WaterfallDesign.swift */,
+				C0DEC0DE000000000000003D /* RibbonDesign.swift */,
+				C0DEC0DE000000000000003B /* EditorDesign.swift */,
+				C0DEC0DE0000000000000039 /* RollPinchGesture.swift */,
 				C0DEC0DE000000000000001E /* PlayerView.swift */,
 				746821112C076D8B00CB4015 /* AudioManager.swift */,
 				C0DEC0DE0000000000000007 /* MidiFile.swift */,
@@ -381,9 +423,21 @@
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
 				C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */,
 				746820C12BF647C600CB4015 /* MidiDecoder.swift in Sources */,
-				7468210E2C06018900CB4015 /* PianoRollScene.swift in Sources */,
 				7414BDBE2BF50753003E242C /* PianoTranscriberApp.swift in Sources */,
 				746821102C06095F00CB4015 /* PianoRollView.swift in Sources */,
+				C0DEC0DE0000000000000024 /* PlaybackClock.swift in Sources */,
+				C0DEC0DE0000000000000026 /* RollPlayback.swift in Sources */,
+				C0DEC0DE0000000000000028 /* RollModel.swift in Sources */,
+				C0DEC0DE000000000000002A /* KeyboardGeometry.swift in Sources */,
+				C0DEC0DE000000000000002C /* KeyRangeFitter.swift in Sources */,
+				C0DEC0DE000000000000002E /* RollPalette.swift in Sources */,
+				C0DEC0DE0000000000000030 /* RollDesign.swift in Sources */,
+				C0DEC0DE0000000000000032 /* RollCanvasView.swift in Sources */,
+				C0DEC0DE0000000000000034 /* RollTransportBar.swift in Sources */,
+				C0DEC0DE0000000000000036 /* WaterfallDesign.swift in Sources */,
+				C0DEC0DE000000000000003E /* RibbonDesign.swift in Sources */,
+				C0DEC0DE000000000000003C /* EditorDesign.swift in Sources */,
+				C0DEC0DE000000000000003A /* RollPinchGesture.swift in Sources */,
 				746821092C0493F100CB4015 /* InferenceProgressView.swift in Sources */,
 				74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */,
 				746821122C076D8B00CB4015 /* AudioManager.swift in Sources */,
@@ -398,6 +452,8 @@
 				7414BDCF2BF50755003E242C /* PianoTranscriberTests.swift in Sources */,
 				C0DEC0DE000000000000000D /* TranscriptionPipelineTests.swift in Sources */,
 				C0DEC0DE0000000000000021 /* TranscriptionLibraryTests.swift in Sources */,
+				C0DEC0DE0000000000000038 /* PianoRollEngineTests.swift in Sources */,
+				C0DEC0DE0000000000000040 /* RollDesignsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -564,7 +620,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -600,7 +656,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

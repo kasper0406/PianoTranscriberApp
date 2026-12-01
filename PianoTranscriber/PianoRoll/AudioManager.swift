@@ -45,15 +45,20 @@ private final class NotificationObservation {
     }
 }
 
-/// The owner of the playback state (play/pause and position), i.e. the piano roll scene.
+/// The owner of the playback state (play/pause and position), i.e. the player's `RollPlayback`.
 /// The audio manager routes system-initiated pauses and resumes through it so the visual
 /// and audio playback state cannot diverge.
 @MainActor
 protocol PlaybackTransport: AnyObject {
-    /// Pauses at the current position.
+    /// Pauses at the current position (also ends a scrub or coast and drops its pending resume).
     func pausePlayback()
     /// Resumes both audio sources from the transport's current position.
     func resumePlayback()
+    /// Playback is held by a scrub or a coast and would start again on its own when it ends,
+    /// although the audio is paused right now.
+    var hasPendingResume: Bool { get }
+    /// The output route changed (e.g. speaker to Bluetooth): its latency may have too.
+    func outputRouteChanged()
 }
 
 /// Plays the original audio and the transcribed MIDI in sync.
@@ -67,12 +72,13 @@ protocol PlaybackTransport: AnyObject {
 /// (`timeBase`, 120 bpm) and loaded into `AVAudioSequencer`, whose track positions are in beats.
 /// All public times on this type are in seconds; the sequencer converts via its tempo track.
 @MainActor
-final class AudioManager {
+final class AudioManager: PlaybackEngine {
     let sampleRate = 44100.0
     let timeBase = MidiTimeBase()
 
     // Audio library instances
     let engine: AVAudioEngine
+    /// Plays the sequenced transcription.
     let sampler: AVAudioUnitSampler
     /// Replaced on every `stage`, so a transcription never shares tracks with the previous one.
     private(set) var sequencer: AVAudioSequencer
@@ -187,6 +193,27 @@ final class AudioManager {
                 self?.handleAudioRouteChange(reasonValue: reasonValue)
             }
         }))
+        // A route with another sample rate or channel count stops the engine.
+        observations.append(NotificationObservation(center.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleEngineConfigurationChange()
+            }
+        }))
+    }
+
+    /// The engine was stopped by a hardware configuration change (e.g. a route with another sample
+    /// rate). Playback is paused through the transport so the transport and the sound agree, and
+    /// the engine is started again; the user (or a pending resume) starts playback from the held
+    /// position, which schedules both sources afresh.
+    func handleEngineConfigurationChange() {
+        guard isSetUp, !engine.isRunning else { return }
+        if isPlaying {
+            pauseForSystem()
+        }
+        try? engine.start()
+        transport?.outputRouteChanged()
     }
 
     func handleAudioSessionInterruption(typeValue: UInt?, optionsValue: UInt?) {
@@ -197,7 +224,10 @@ final class AudioManager {
         switch type {
         case .began:
             // Only playback that was active when the interruption began may be resumed afterwards.
-            if isPlaying {
+            // A scrub or coast that holds playback counts as active: it has paused the audio
+            // already but would restart it on its own, so it is ended here and the interruption's
+            // outcome decides whether playback resumes.
+            if isPlaying || transport?.hasPendingResume == true {
                 resumeAfterInterruption = true
                 pauseForSystem()
             }
@@ -225,14 +255,19 @@ final class AudioManager {
         }
     }
 
-    private func handleAudioRouteChange(reasonValue: UInt?) {
+    func handleAudioRouteChange(reasonValue: UInt?) {
         guard let reasonValue, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else {
             return
         }
         if reason == .oldDeviceUnavailable {
-            // The old device (e.g., headphones) became unavailable
+            // The old device (e.g., headphones) became unavailable: nothing may start again on
+            // the speaker by itself, e.g. a resume pending after an interruption (also one that
+            // began during a scrub).
+            resumeAfterInterruption = false
             pauseForSystem()
         }
+        // The new route may have a different output latency (speaker vs. Bluetooth).
+        transport?.outputRouteChanged()
     }
 
     /// Pauses through the transport (if any) so its playing state follows the audio.
@@ -334,6 +369,17 @@ final class AudioManager {
         engine.stop()
         isSetUp = false
         try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// The sequencer's position in seconds: the clock the piano roll follows while playing
+    /// (the sequencer runs in every audio mode; only the sampler's volume changes).
+    var playbackPosition: TimeInterval {
+        sequencer.currentPositionInSeconds
+    }
+
+    /// Output latency of the current route; the roll shows what is being heard, not what is rendered.
+    var outputLatency: TimeInterval {
+        isSetUp ? audioSession.outputLatency : 0
     }
 
     func setPlaybackTime(_ time: TimeInterval) {

@@ -9,7 +9,7 @@ import SwiftUI
 /// The detail screen of a saved transcription: the piano roll with its transport controls.
 ///
 /// Ownership: the app-wide `AudioManager` is shared by all players (one engine, one set of piano
-/// samples, one audio session); each player owns its `PianoRollScene`, which stages the
+/// samples, one audio session); each player owns its `RollPlayback`, which stages the
 /// transcription on the shared manager and registers itself as the manager's transport.
 /// Leaving the screen stops playback and releases the audio engine and session.
 struct PlayerView: View {
@@ -17,12 +17,11 @@ struct PlayerView: View {
     let library: TranscriptionLibrary
     let audioManager: AudioManager
 
-    @StateObject private var scene = PianoRollScene()
+    @State private var playback = RollPlayback()
     @State private var transcription: Transcription?
     @State private var loadError: String?
     @State private var playbackError: String?
     @State private var renaming: TranscriptionRecord?
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
 
     /// False once the record has been deleted (e.g. a swipe-delete racing the push to this
@@ -44,7 +43,7 @@ struct PlayerView: View {
     private var content: some View {
         Group {
             if let transcription {
-                PianoRollView(transcription: transcription, audioManager: audioManager, scene: scene)
+                PianoRollView(transcription: transcription, title: record.title, audioManager: audioManager, playback: playback)
             } else if let loadError {
                 ContentUnavailableView("Can't Open Transcription", systemImage: "exclamationmark.triangle", description: Text(loadError))
             } else {
@@ -77,31 +76,29 @@ struct PlayerView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             if !isRecordAvailable {
-                scene.pause()
+                playback.pause()
                 audioManager.releaseResources()
                 dismiss()
             }
-        }
-        .onChange(of: colorScheme, initial: true) {
-            scene.backgroundColor = UIColor.systemBackground.resolvedColor(
-                with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-            )
         }
         .onAppear {
             restageIfReleased()
         }
         .onDisappear {
-            scene.pause()
+            playback.pause()
             audioManager.releaseResources()
         }
     }
 
     /// Coming back to a player whose audio was released (e.g. after a cover was shown over it).
+    /// The roll keeps its position.
     private func restageIfReleased() {
         guard let transcription, audioManager.originalAudioFile == nil else { return }
+        let position = playback.position
         do {
             try audioManager.setupIfNeeded()
-            try scene.setup(transcription, audioManager)
+            try playback.load(transcription, on: audioManager)
+            playback.seek(to: position)
         } catch {
             playbackError = error.localizedDescription
         }
