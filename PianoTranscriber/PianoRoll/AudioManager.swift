@@ -32,23 +32,6 @@ enum AudioManagerError: LocalizedError {
     }
 }
 
-/// Keeps a security-scoped URL accessible for as long as the token is alive.
-private final class SecurityScopedAccess {
-    let url: URL
-    private let isAccessing: Bool
-
-    init(_ url: URL) {
-        self.url = url
-        isAccessing = url.startAccessingSecurityScopedResource()
-    }
-
-    deinit {
-        if isAccessing {
-            url.stopAccessingSecurityScopedResource()
-        }
-    }
-}
-
 /// Removes a block-based notification observer when released.
 private final class NotificationObservation {
     private let token: NSObjectProtocol
@@ -75,6 +58,11 @@ protocol PlaybackTransport: AnyObject {
 
 /// Plays the original audio and the transcribed MIDI in sync.
 ///
+/// The app owns a single instance (see `PianoTranscriberApp`): the engine, the loaded piano
+/// samples and the audio session are process-wide resources, and only one player screen is
+/// visible at a time. Each player stages its transcription (atomically replacing the previous
+/// one) and stops playback when it goes away.
+///
 /// Time base: the transcription is rendered to a Standard MIDI File with an explicit tempo
 /// (`timeBase`, 120 bpm) and loaded into `AVAudioSequencer`, whose track positions are in beats.
 /// All public times on this type are in seconds; the sequencer converts via its tempo track.
@@ -92,7 +80,6 @@ final class AudioManager {
     let audioSession: AVAudioSession
 
     private(set) var originalAudioFile: AVAudioFile?
-    private var originalAudioAccess: SecurityScopedAccess?
     private(set) var originalAudioDuration: Double = 0.0
 
     private(set) var audioSelector = AudioSelector.midi
@@ -108,6 +95,9 @@ final class AudioManager {
     weak var transport: PlaybackTransport?
 
     private var observations: [NotificationObservation] = []
+    /// The engine is running and the audio session active (see `setupIfNeeded` / `releaseResources`).
+    private var isSetUp = false
+    private var isInstrumentLoaded = false
 
     init() {
         // Set up formats and export settings
@@ -157,14 +147,25 @@ final class AudioManager {
     func setup() throws {
         try engine.start()
 
-        // Load the instrument
-        guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
-            throw AudioManagerError.pianoSamplesMissing
+        // Load the instrument (it stays loaded when the engine is stopped and restarted)
+        if !isInstrumentLoaded {
+            guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
+                throw AudioManagerError.pianoSamplesMissing
+            }
+            try sampler.loadInstrument(at: pianoSamplesUrl)
+            isInstrumentLoaded = true
         }
-        try sampler.loadInstrument(at: pianoSamplesUrl)
 
         try audioSession.setCategory(.playback, mode: .default)
         try audioSession.setActive(true)
+        isSetUp = true
+    }
+
+    /// Runs `setup()` the first time playback is needed (not at launch, so merely opening the
+    /// app does not interrupt other apps' audio). Later calls do nothing once it has succeeded.
+    func setupIfNeeded() throws {
+        guard !isSetUp else { return }
+        try setup()
     }
 
     private func observeAudioSession() {
@@ -235,7 +236,8 @@ final class AudioManager {
     }
 
     /// Pauses through the transport (if any) so its playing state follows the audio.
-    private func pauseForSystem() {
+    /// Also used when another task takes over (e.g. an import starts while a player is open).
+    func pauseForSystem() {
         if let transport {
             transport.pausePlayback()
         } else {
@@ -251,7 +253,6 @@ final class AudioManager {
         pause()
         resumeAfterInterruption = false
 
-        let access = SecurityScopedAccess(transcription.audioFileUrl)
         let audioFile: AVAudioFile
         let newSequencer = AVAudioSequencer(audioEngine: engine)
         // Set up the sequencer from the same MIDI data that is exported
@@ -272,7 +273,6 @@ final class AudioManager {
             throw error
         }
 
-        originalAudioAccess = access
         originalAudioFile = audioFile
         originalAudioDuration = Double(audioFile.length) / audioFile.fileFormat.sampleRate
         scheduleOriginalAudio(from: 0)
@@ -287,7 +287,6 @@ final class AudioManager {
     private func unstage() {
         player.stop()
         originalAudioFile = nil
-        originalAudioAccess = nil
         originalAudioDuration = 0
         sequencer = AVAudioSequencer(audioEngine: engine)
         midiData = nil
@@ -296,6 +295,10 @@ final class AudioManager {
 
     /// Starts both sources from the sequencer's current position.
     func play() throws {
+        // The engine is stopped while no player screen is open (see `releaseResources`).
+        if !engine.isRunning {
+            try setup()
+        }
         // An explicit play supersedes a pending resume, so a later pause by the user sticks.
         resumeAfterInterruption = false
         // pause() drops the scheduled original audio, so schedule it from the current position again.
@@ -313,6 +316,24 @@ final class AudioManager {
         player.stop()
         silenceSampler()
         isPlaying = false
+    }
+
+    /// Pauses for good: unlike `pause()`, a pending resume after an interruption is dropped too,
+    /// so audio cannot start again once the player that owned it has gone away.
+    func stop() {
+        pause()
+        resumeAfterInterruption = false
+    }
+
+    /// Called when the player screen goes away: stops playback, drops the staged transcription
+    /// (and with it the open audio file), stops the engine and deactivates the audio session so
+    /// other apps' audio can resume. `setupIfNeeded()` (also done by `play()`) brings it back.
+    func releaseResources() {
+        stop()
+        unstage()
+        engine.stop()
+        isSetUp = false
+        try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func setPlaybackTime(_ time: TimeInterval) {

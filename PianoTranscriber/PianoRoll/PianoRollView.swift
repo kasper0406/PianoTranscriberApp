@@ -15,13 +15,17 @@ struct PianoRollView: View {
     @ObservedObject var scene: PianoRollScene
     
     // TODO: Consider if I can get rid of this
-    @State var audioSelect: AudioSelector = AudioSelector.midi
+    @State var audioSelect: AudioSelector
     @State private var setupErrorMessage: String?
+    /// The transcription currently staged on the scene, so re-appearing does not restage it.
+    @State private var stagedTranscriptionID: UUID?
     
     init(transcription: Transcription, audioManager: AudioManager, scene: PianoRollScene) {
         self.transcription = transcription
         self.audioManager = audioManager
         self.scene = scene
+        // The audio manager is shared between players, so start from its current selection.
+        _audioSelect = State(initialValue: audioManager.audioSelector)
     }
 
     @State var _wasPlaying = false
@@ -42,21 +46,27 @@ struct PianoRollView: View {
             GeometryReader { geo in
                 SpriteView(scene: scene)
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .ignoresSafeArea(.container)
                     .onChange(of: transcription.id) { setupScene(size: geo.size) }
                     .onAppear {
                         setupScene(size: geo.size)
                     }
             }
             
+            // The piano roll runs edge to edge; the controls keep a comfortable margin.
+            VStack(spacing: 8) {
             HStack {
                 Text("\(formatTime(time: 0))")  // Start time
+                    .accessibilityHidden(true)
                 Spacer()
                 Text("\(formatTime(time: self.scene.playbackTime))")  // Current time
+                    .accessibilityLabel("Elapsed")
+                    .accessibilityValue(formatTime(time: self.scene.playbackTime))
                 Spacer()
                 Text("\(formatTime(time: self.scene.duration))")  // End time
+                    .accessibilityLabel("Duration")
+                    .accessibilityValue(formatTime(time: self.scene.duration))
             }
-            .padding(.horizontal)
+            .monospacedDigit()
             Slider(
                 value: Binding(
                     get: {
@@ -69,14 +79,16 @@ struct PianoRollView: View {
                 in: 0...self.scene.duration,
                 onEditingChanged: userChangingTimeAction
             )
-            .padding(.horizontal)
+            .accessibilityLabel("Playback position")
             
-            HStack {
+            HStack(spacing: 16) {
                 Button(action: {
                     scene.setPlaybackTime(0.0)
                 }) {
                     Image(systemName: "backward.end")
-                }.disabled(scene.playbackTime == 0.0)
+                }
+                .disabled(scene.playbackTime == 0.0)
+                .accessibilityLabel("Back to start")
 
                 Button(action: {
                     if scene.isPlaying {
@@ -91,6 +103,7 @@ struct PianoRollView: View {
                         Image(systemName: "play")
                     }
                 }
+                .accessibilityLabel(scene.isPlaying ? "Pause" : "Play")
                 
                 Picker("Audio", selection: $audioSelect) {
                     Text("Midi").tag(AudioSelector.midi)
@@ -98,11 +111,13 @@ struct PianoRollView: View {
                     Text("Mix").tag(AudioSelector.mix)
                 }
                 .pickerStyle(.segmented)
-                .padding()
                 .onChange(of: audioSelect) {
                     self.audioManager.selectAudio(audioSelect)
                 }
             }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
         }
         .alert(
             "Playback unavailable",
@@ -112,10 +127,6 @@ struct PianoRollView: View {
         )
     }
     
-    func pause() {
-        self.scene.pause()
-    }
-    
     private func formatTime(time: TimeInterval) -> String {
         let minutes = Int(time) / 60
         let seconds = Int(time) % 60
@@ -123,6 +134,8 @@ struct PianoRollView: View {
     }
     
     private func setupScene(size: CGSize) {
+        guard stagedTranscriptionID != transcription.id else { return }
+        stagedTranscriptionID = transcription.id
         scene.size = size
         do {
             try scene.setup(transcription, audioManager)

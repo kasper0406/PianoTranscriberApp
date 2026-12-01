@@ -443,6 +443,59 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertFalse(audioManager.sequencer.isPlaying)
     }
 
+    func testStopDropsAPendingResumeAfterInterruption() throws {
+        let url = try makeSineWav(filename: "interrupt_stop.wav", sampleRate: 44100, channels: 2, duration: 2.0)
+        let audioManager = AudioManager()
+        try audioManager.engine.start()
+        defer { audioManager.engine.stop() }
+        let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
+        try scene.setup(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 1.5, key: 60, velocity: 100)]), audioManager)
+
+        scene.play()
+        interruption(.began, on: audioManager)
+        XCTAssertFalse(audioManager.isPlaying)
+
+        // The player screen goes away during the interruption: nothing may resume afterwards,
+        // even while the scene is still registered as the transport.
+        scene.pause()
+        audioManager.stop()
+        interruption(.ended, .shouldResume, on: audioManager)
+        XCTAssertFalse(audioManager.isPlaying)
+        XCTAssertFalse(audioManager.sequencer.isPlaying)
+        XCTAssertFalse(audioManager.player.isPlaying)
+        XCTAssertFalse(scene.isPlaying)
+    }
+
+    func testReleaseResourcesStopsTheEngineAndPlaybackWorksAgainAfterwards() throws {
+        let url = try makeSineWav(filename: "release.wav", sampleRate: 44100, channels: 2, duration: 2.0)
+        let transcription = Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 1.5, key: 60, velocity: 100)])
+        let audioManager = AudioManager()
+        defer { audioManager.engine.stop() }
+        try audioManager.setupIfNeeded()
+        try audioManager.stage(transcription)
+        try audioManager.play()
+        XCTAssertTrue(audioManager.engine.isRunning)
+
+        audioManager.releaseResources()
+        XCTAssertFalse(audioManager.engine.isRunning)
+        XCTAssertFalse(audioManager.isPlaying)
+        XCTAssertNil(audioManager.originalAudioFile)
+        XCTAssertNil(audioManager.midiData)
+
+        try audioManager.setupIfNeeded()
+        XCTAssertTrue(audioManager.engine.isRunning)
+        try audioManager.stage(transcription)
+        try audioManager.play()
+        XCTAssertTrue(audioManager.isPlaying)
+
+        // play() alone also restarts a stopped engine.
+        audioManager.releaseResources()
+        try audioManager.stage(transcription)
+        try audioManager.play()
+        XCTAssertTrue(audioManager.engine.isRunning)
+        XCTAssertTrue(audioManager.isPlaying)
+    }
+
     func testAudioManagerStagesEmptyAudioFileWithoutException() throws {
         let url = tempDir.appendingPathComponent("empty.wav")
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44100, channels: 2, interleaved: false)!
