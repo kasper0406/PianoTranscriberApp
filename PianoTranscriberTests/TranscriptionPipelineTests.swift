@@ -211,6 +211,38 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(audio.gain, 1, "Peak 0.03 <= 0.05 → no normalisation")
     }
 
+    func testLoaderDownmixesAndResamplesMultichannelInput() throws {
+        // > 2 channels at a rate that needs resampling: AVAudioFormat cannot describe a > 2-channel
+        // output without a layout, so the loader must downmix before converting.
+        let base = sine(330, amplitude: 1.0, sampleRate: 48_000, seconds: 0.5)
+        let channels: [[Float]] = [0.12, 0.06, 0.0, -0.06].map { scale in base.map { $0 * Float(scale) } }
+        let url = try writeWav("quad48.wav", sampleRate: 48_000, channels: channels)
+        let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+        XCTAssertNil(audio.right, "More than two channels are downmixed and duplicated")
+        XCTAssertEqual(Double(audio.sampleCount), 8_000, accuracy: 2)
+        XCTAssertEqual(estimateFrequency(audio.left, sampleRate: 16_000), 330, accuracy: 2)
+        let middle = audio.left[(audio.sampleCount / 4)..<(audio.sampleCount * 3 / 4)]
+        XCTAssertEqual(Double(middle.map(abs).max() ?? 0), 0.03, accuracy: 0.002, "Mean of the four channels")
+        XCTAssertEqual(audio.gain, 1, "Peak 0.03 <= 0.05 → no normalisation")
+    }
+
+    func testLoaderRejectsAudioLongerThanTheLimit() throws {
+        XCTAssertEqual(AudioLoader.maximumDuration, 60 * 60)
+        let url = try writeWav("two_seconds.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 2)])
+        XCTAssertThrowsError(try AudioLoader.load(url: url, sampleRate: 16_000, maximumDuration: 1.5)) { error in
+            guard case TranscriptionError.audioTooLong(let duration, let limit) = error else {
+                XCTFail("Expected TranscriptionError.audioTooLong, got \(error)")
+                return
+            }
+            XCTAssertEqual(duration, 2, accuracy: 1e-6)
+            XCTAssertEqual(limit, 1.5)
+        }
+        XCTAssertNoThrow(try AudioLoader.load(url: url, sampleRate: 16_000, maximumDuration: 2))
+
+        let message = TranscriptionError.audioTooLong(duration: 2 * 3600 + 30, limit: AudioLoader.maximumDuration).errorDescription
+        XCTAssertEqual(message, "The recording is 121 minutes long. Recordings of up to 60 minutes can be transcribed; please trim it and try again.")
+    }
+
     func testWriteWindowAppliesGainStrideAndZeroPadding() {
         let audio = PreparedAudio(left: [3, 4, 0, 0], right: [0, 0, 0, 1], sampleRate: 16_000)
         XCTAssertEqual(audio.gain, (8.0 / 26.0).squareRoot(), accuracy: 1e-12)

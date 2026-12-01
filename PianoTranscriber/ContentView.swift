@@ -150,6 +150,8 @@ struct ContentView: View {
         transcriptionTask = Task {
             do {
                 let transcription = try await transcriber.transcribe(audioFileUrl)
+                // Cancelled (or superseded) after the engine finished: don't publish the result.
+                try Task.checkCancellation()
                 inferenceResult = transcription
                 pianoRollModel.show(transcription, audioManager)
             } catch is CancellationError {

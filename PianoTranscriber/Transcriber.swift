@@ -66,6 +66,8 @@ actor TranscriptionEngine {
             secondsPerFrame: layout.secondsPerFrame,
             validFrames: layout.validFrames(validSamples: audio.sampleCount)
         )
+        // Decoding is synchronous and not interruptible; honour a cancel that arrived meanwhile.
+        try Task.checkCancellation()
         return Transcription(audioFileUrl: audioFileUrl, notes: decoded.notes, pedals: decoded.pedals)
     }
 
@@ -193,14 +195,17 @@ private struct LoadedModel {
     }
 
     /// Writes the window's normalised samples into the input array through raw pointers.
+    /// Uses the strides passed to `withUnsafeMutableBytes`: they describe the actual backing
+    /// buffer, which can differ from `array.strides`.
     private func fill(_ array: MLMultiArray, audio: PreparedAudio, start: Int) {
-        let strides = array.strides.map(\.intValue)
-        let channelStride = strides[strides.count - 2]
-        let sampleStride = strides[strides.count - 1]
         let count = windowSamples
+        func channelAndSampleStride(_ strides: [Int]) -> (channel: Int, sample: Int) {
+            (strides[strides.count - 2], strides[strides.count - 1])
+        }
         switch array.dataType {
         case .float16:
-            array.withUnsafeMutableBytes { raw, _ in
+            array.withUnsafeMutableBytes { raw, strides in
+                let (channelStride, sampleStride) = channelAndSampleStride(strides)
                 let base = raw.bindMemory(to: Float16.self).baseAddress!
                 for channel in 0..<2 {
                     audio.writeWindow(channel: channel, start: start, count: count,
@@ -210,7 +215,8 @@ private struct LoadedModel {
         default:
             // Float32 input: stage through a Float16 buffer to keep identical rounding.
             var staging = [Float16](repeating: 0, count: count)
-            array.withUnsafeMutableBytes { raw, _ in
+            array.withUnsafeMutableBytes { raw, strides in
+                let (channelStride, sampleStride) = channelAndSampleStride(strides)
                 let base = raw.bindMemory(to: Float32.self).baseAddress!
                 for channel in 0..<2 {
                     staging.withUnsafeMutableBufferPointer { buffer in

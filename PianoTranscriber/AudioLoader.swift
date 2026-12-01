@@ -53,8 +53,10 @@ struct PreparedAudio: Sendable {
 enum AudioLoader {
     /// Frames read from the source file per conversion step; bounds the memory used at the source sample rate.
     static let chunkFrames: AVAudioFrameCount = 32_768
+    /// Longest input accepted (60 minutes); longer files would need several GB at the model rate.
+    static let maximumDuration: TimeInterval = 60 * 60
 
-    static func load(url: URL, sampleRate targetSampleRate: Double) throws -> PreparedAudio {
+    static func load(url: URL, sampleRate targetSampleRate: Double, maximumDuration: TimeInterval = AudioLoader.maximumDuration) throws -> PreparedAudio {
         let file: AVAudioFile
         do {
             file = try AVAudioFile(forReading: url)
@@ -66,6 +68,19 @@ enum AudioLoader {
         guard channelCount > 0, file.length > 0 else {
             throw TranscriptionError.emptyAudio
         }
+        // Preflight from the header, before anything is allocated for the samples.
+        let duration = Double(file.length) / inputFormat.sampleRate
+        guard duration <= maximumDuration else {
+            throw TranscriptionError.audioTooLong(duration: duration, limit: maximumDuration)
+        }
+
+        // > 2 channels are downmixed to mono before any conversion (AVAudioFormat cannot describe a
+        // > 2-channel converter output without a channel layout).
+        let downmix = channelCount > 2
+        guard let monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputFormat.sampleRate, channels: 1, interleaved: false) else {
+            throw TranscriptionError.resamplingFailed(nil)
+        }
+        let modelInputFormat = downmix ? monoFormat : inputFormat
 
         var left: [Float] = []
         var right: [Float] = []
@@ -76,10 +91,11 @@ enum AudioLoader {
         }
 
         let consume = { (buffer: AVAudioPCMBuffer) in
-            appendChannels(of: buffer, channelCount: channelCount, left: &left, right: &right)
+            appendChannels(of: buffer, left: &left, right: &right)
         }
 
-        guard let readBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: chunkFrames) else {
+        guard let readBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: chunkFrames),
+              let downmixBuffer = downmix ? AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: chunkFrames) : readBuffer else {
             throw TranscriptionError.resamplingFailed(nil)
         }
         let nextInput = { () throws -> AVAudioPCMBuffer? in
@@ -89,7 +105,12 @@ enum AudioLoader {
             } catch {
                 throw TranscriptionError.audioReadFailed(error)
             }
-            return readBuffer.frameLength > 0 ? readBuffer : nil
+            guard readBuffer.frameLength > 0 else { return nil }
+            if downmix {
+                downmixToMono(readBuffer, into: downmixBuffer)
+                return downmixBuffer
+            }
+            return readBuffer
         }
 
         if inputFormat.sampleRate == targetSampleRate {
@@ -101,9 +122,9 @@ enum AudioLoader {
             guard let outputFormat = AVAudioFormat(
                     commonFormat: .pcmFormatFloat32,
                     sampleRate: targetSampleRate,
-                    channels: inputFormat.channelCount,
+                    channels: modelInputFormat.channelCount,
                     interleaved: false),
-                  let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+                  let converter = AVAudioConverter(from: modelInputFormat, to: outputFormat) else {
                 throw TranscriptionError.resamplingFailed(nil)
             }
             // Windowed-sinc quality, comparable to the reference resampler (distractor.rs `resample_1d_rate`).
@@ -167,30 +188,36 @@ enum AudioLoader {
         }
     }
 
-    /// Appends one chunk to the model channels: mono → left only, stereo → left/right,
-    /// more than two channels → mean of all channels into left (distractor.rs `read_plain_wav`).
-    /// Non-finite samples become 0, as in `read_plain_wav`.
-    private static func appendChannels(of buffer: AVAudioPCMBuffer, channelCount: Int, left: inout [Float], right: inout [Float]) {
+    private static func sanitized(_ value: Float) -> Float { value.isFinite ? value : 0 }
+
+    /// Appends one chunk to the model channels: mono → left only, stereo → left/right.
+    /// (More than two channels were already downmixed by `downmixToMono`.)
+    /// Non-finite samples become 0, as in distractor.rs `read_plain_wav`.
+    private static func appendChannels(of buffer: AVAudioPCMBuffer, left: inout [Float], right: inout [Float]) {
         guard let data = buffer.floatChannelData else { return }
         let frames = Int(buffer.frameLength)
-        func sanitized(_ value: Float) -> Float { value.isFinite ? value : 0 }
-
-        switch channelCount {
-        case 1:
-            left.append(contentsOf: UnsafeBufferPointer(start: data[0], count: frames).lazy.map(sanitized))
-        case 2:
-            left.append(contentsOf: UnsafeBufferPointer(start: data[0], count: frames).lazy.map(sanitized))
+        left.append(contentsOf: UnsafeBufferPointer(start: data[0], count: frames).lazy.map(sanitized))
+        if buffer.format.channelCount == 2 {
             right.append(contentsOf: UnsafeBufferPointer(start: data[1], count: frames).lazy.map(sanitized))
-        default:
-            let scale = 1 / Float(channelCount)
-            for frame in 0..<frames {
-                var sum: Float = 0
-                for channel in 0..<channelCount {
-                    sum += sanitized(data[channel][frame])
-                }
-                left.append(sum * scale)
-            }
         }
+    }
+
+    /// Writes the mean of all channels of `source` into the mono buffer `destination`
+    /// (distractor.rs `read_plain_wav`), with non-finite samples counted as 0.
+    /// Note: a plain mean, unlike ffmpeg's layout-aware downmix (e.g. LFE handling) in the reference.
+    private static func downmixToMono(_ source: AVAudioPCMBuffer, into destination: AVAudioPCMBuffer) {
+        guard let data = source.floatChannelData, let mono = destination.floatChannelData?[0] else { return }
+        let channelCount = Int(source.format.channelCount)
+        let frames = Int(min(source.frameLength, destination.frameCapacity))
+        let scale = 1 / Float(channelCount)
+        for frame in 0..<frames {
+            var sum: Float = 0
+            for channel in 0..<channelCount {
+                sum += sanitized(data[channel][frame])
+            }
+            mono[frame] = sum * scale
+        }
+        destination.frameLength = AVAudioFrameCount(frames)
     }
 
     /// Whole-clip normalisation gain from `normalize_stereo_samples` (rust-plugins/src/python.rs):

@@ -54,6 +54,7 @@ enum TranscriptionError: LocalizedError {
     case audioReadFailed(Error)
     case resamplingFailed(Error?)
     case emptyAudio
+    case audioTooLong(duration: TimeInterval, limit: TimeInterval)
     case predictionFailed(Error)
     case decodingFailed
 
@@ -71,6 +72,8 @@ enum TranscriptionError: LocalizedError {
             "The audio could not be converted for transcription\(error.map { ": \($0.localizedDescription)" } ?? ".")"
         case .emptyAudio:
             "The audio file does not contain any audio."
+        case .audioTooLong(let duration, let limit):
+            "The recording is \(Int((duration / 60).rounded(.up))) minutes long. Recordings of up to \(Int(limit / 60)) minutes can be transcribed; please trim it and try again."
         case .predictionFailed(let error):
             "The transcription model failed: \(error.localizedDescription)"
         case .decodingFailed:

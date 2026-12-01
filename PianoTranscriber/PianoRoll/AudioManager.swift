@@ -62,6 +62,17 @@ private final class NotificationObservation {
     }
 }
 
+/// The owner of the playback state (play/pause and position), i.e. the piano roll scene.
+/// The audio manager routes system-initiated pauses and resumes through it so the visual
+/// and audio playback state cannot diverge.
+@MainActor
+protocol PlaybackTransport: AnyObject {
+    /// Pauses at the current position.
+    func pausePlayback()
+    /// Resumes both audio sources from the transport's current position.
+    func resumePlayback()
+}
+
 /// Plays the original audio and the transcribed MIDI in sync.
 ///
 /// Time base: the transcription is rendered to a Standard MIDI File with an explicit tempo
@@ -75,7 +86,8 @@ final class AudioManager {
     // Audio library instances
     let engine: AVAudioEngine
     let sampler: AVAudioUnitSampler
-    let sequencer: AVAudioSequencer
+    /// Replaced on every `stage`, so a transcription never shares tracks with the previous one.
+    private(set) var sequencer: AVAudioSequencer
     let player: AVAudioPlayerNode
     let audioSession: AVAudioSession
 
@@ -88,6 +100,12 @@ final class AudioManager {
     /// The Standard MIDI File currently loaded into the sequencer (also what gets exported).
     private(set) var midiData: Data?
     private var pedals: [SustainPedalEvent] = []
+
+    /// Whether `play()` started playback that has not been paused since.
+    private(set) var isPlaying = false
+    /// Set when an audio session interruption paused active playback; cleared when it ends.
+    private var resumeAfterInterruption = false
+    weak var transport: PlaybackTransport?
 
     private var observations: [NotificationObservation] = []
 
@@ -170,23 +188,36 @@ final class AudioManager {
         }))
     }
 
-    private func handleAudioSessionInterruption(typeValue: UInt?, optionsValue: UInt?) {
+    func handleAudioSessionInterruption(typeValue: UInt?, optionsValue: UInt?) {
         guard let typeValue, let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
             return
         }
 
         switch type {
         case .began:
-            // Interruption began, pause audio
-            self.pause()
+            // Only playback that was active when the interruption began may be resumed afterwards.
+            if isPlaying {
+                resumeAfterInterruption = true
+                pauseForSystem()
+            }
 
         case .ended:
-            if let optionsValue {
-                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                if options.contains(.shouldResume) {
-                    // Interruption ended. Resume playback, if appropriate
-                    try? self.play()
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue ?? 0)
+            let shouldResume = resumeAfterInterruption && options.contains(.shouldResume)
+            resumeAfterInterruption = false
+            guard shouldResume else { return }
+            do {
+                try audioSession.setActive(true)
+                if !engine.isRunning {
+                    try engine.start()
                 }
+            } catch {
+                return
+            }
+            if let transport {
+                transport.resumePlayback()
+            } else {
+                try? play()
             }
         @unknown default:
             break
@@ -199,61 +230,89 @@ final class AudioManager {
         }
         if reason == .oldDeviceUnavailable {
             // The old device (e.g., headphones) became unavailable
-            self.pause()
+            pauseForSystem()
+        }
+    }
+
+    /// Pauses through the transport (if any) so its playing state follows the audio.
+    private func pauseForSystem() {
+        if let transport {
+            transport.pausePlayback()
+        } else {
+            pause()
         }
     }
 
     /// Loads the original audio and the transcribed notes/pedal for playback from time 0.
+    ///
+    /// Atomic: everything is prepared first and published only on success. On failure the
+    /// previous transcription is unstaged too, so nothing of it can be played or exported.
     func stage(_ transcription: Transcription) throws {
         pause()
+        resumeAfterInterruption = false
 
-        // Set up the original audio player
-        player.stop()
-        originalAudioFile = nil
-        originalAudioDuration = 0
         let access = SecurityScopedAccess(transcription.audioFileUrl)
         let audioFile: AVAudioFile
-        do {
-            audioFile = try AVAudioFile(forReading: transcription.audioFileUrl)
-        } catch {
-            throw AudioManagerError.originalAudioUnreadable(error)
-        }
-        originalAudioAccess = access
-        originalAudioFile = audioFile
-        originalAudioDuration = Double(audioFile.length) / audioFile.fileFormat.sampleRate
-        // scheduleSegment raises an NSException for a zero frame count (empty audio file)
-        if audioFile.length > 0 {
-            player.scheduleSegment(audioFile,
-                                   startingFrame: AVAudioFramePosition(0),
-                                   frameCount: AVAudioFrameCount(audioFile.length),
-                                   at: nil)
-        }
-
+        let newSequencer = AVAudioSequencer(audioEngine: engine)
         // Set up the sequencer from the same MIDI data that is exported
         let data = StandardMidiFile.data(notes: transcription.notes, pedals: transcription.pedals, timeBase: timeBase)
         do {
-            try sequencer.load(from: data, options: [])
+            do {
+                audioFile = try AVAudioFile(forReading: transcription.audioFileUrl)
+            } catch {
+                throw AudioManagerError.originalAudioUnreadable(error)
+            }
+            do {
+                try newSequencer.load(from: data, options: [])
+            } catch {
+                throw AudioManagerError.midiLoadFailed(error)
+            }
         } catch {
-            midiData = nil
-            throw AudioManagerError.midiLoadFailed(error)
+            unstage()
+            throw error
         }
+
+        originalAudioAccess = access
+        originalAudioFile = audioFile
+        originalAudioDuration = Double(audioFile.length) / audioFile.fileFormat.sampleRate
+        scheduleOriginalAudio(from: 0)
+
+        sequencer = newSequencer
         midiData = data
         pedals = StandardMidiFile.mergedPedals(transcription.pedals)
         sequencer.currentPositionInSeconds = 0.0
         sequencer.prepareToPlay()
     }
 
+    private func unstage() {
+        player.stop()
+        originalAudioFile = nil
+        originalAudioAccess = nil
+        originalAudioDuration = 0
+        sequencer = AVAudioSequencer(audioEngine: engine)
+        midiData = nil
+        pedals = []
+    }
+
+    /// Starts both sources from the sequencer's current position.
     func play() throws {
+        // An explicit play supersedes a pending resume, so a later pause by the user sticks.
+        resumeAfterInterruption = false
+        // pause() drops the scheduled original audio, so schedule it from the current position again.
+        let position = sequencer.currentPositionInSeconds
+        scheduleOriginalAudio(from: position)
         // The sequencer only emits CC64 at pedal boundaries, so restore the state at the start position.
-        applyPedalState(at: sequencer.currentPositionInSeconds)
+        applyPedalState(at: position)
         try sequencer.start()
         player.play()
+        isPlaying = true
     }
 
     func pause() {
         sequencer.stop()
         player.stop()
         silenceSampler()
+        isPlaying = false
     }
 
     func setPlaybackTime(_ time: TimeInterval) {
@@ -265,24 +324,30 @@ final class AudioManager {
             applyPedalState(at: time)
         }
 
-        if let audioFile = self.originalAudioFile {
-            // scheduleSegment(at: nil) appends after anything already queued, so drop the
-            // previously scheduled audio first; otherwise seeking while playing has no effect.
-            let wasPlaying = player.isPlaying
-            player.stop()
+        let wasPlayerPlaying = player.isPlaying
+        scheduleOriginalAudio(from: time)
+        if wasPlayerPlaying {
+            player.play()
+        }
+    }
 
-            let requestedFrame = AVAudioFramePosition(audioFile.fileFormat.sampleRate * time)
-            let playerStartFrame = min(max(requestedFrame, 0), audioFile.length)
-            let remainingFrames = audioFile.length - playerStartFrame
-            if remainingFrames > 0 {
-                player.scheduleSegment(audioFile,
-                                       startingFrame: playerStartFrame,
-                                       frameCount: AVAudioFrameCount(remainingFrames),
-                                       at: nil)
-            }
-            if wasPlaying {
-                player.play()
-            }
+    /// Replaces whatever original audio is queued on the player with the file from `time` to its end.
+    /// Stops the player; the caller restarts it if needed.
+    private func scheduleOriginalAudio(from time: TimeInterval) {
+        // scheduleSegment(at: nil) appends after anything already queued, so drop the
+        // previously scheduled audio first; otherwise seeking while playing has no effect.
+        player.stop()
+        guard let audioFile = originalAudioFile else { return }
+
+        let requestedFrame = AVAudioFramePosition(audioFile.fileFormat.sampleRate * time)
+        let playerStartFrame = min(max(requestedFrame, 0), audioFile.length)
+        let remainingFrames = audioFile.length - playerStartFrame
+        // scheduleSegment raises an NSException for a zero frame count (empty audio file / past the end)
+        if remainingFrames > 0 {
+            player.scheduleSegment(audioFile,
+                                   startingFrame: playerStartFrame,
+                                   frameCount: AVAudioFrameCount(remainingFrames),
+                                   at: nil)
         }
     }
 
