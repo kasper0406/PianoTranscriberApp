@@ -198,6 +198,26 @@ Before shipping:
 2. Rebuild in Icon Composer from `layers/`. Remove my baked glows, shadows and highlights where the system's Liquid Glass adds its own.
 3. Check the tinted and dark modes on a device.
 
+## 7. Light and dark pairing (shipped icon)
+
+Owner feedback: on a light home screen the navy tile looked very dark next to everything else. iOS picks the icon by appearance (the default image in light mode, the `luminosity: dark` image in dark mode), so the Night roll now ships as a pair:
+
+| Appearance | Source | Installed as |
+|---|---|---|
+| Light (default) | `candidate-3-night-roll-light.svg`, layers `candidate-3-night-roll-light-layer-{bg,mid,fg}.svg` | `AppIcon.png` |
+| Dark | `candidate-3-night-roll-dark.svg`, layers `candidate-3-night-roll-dark-layer-{bg,mid,fg}.svg` | `AppIcon-Dark.png` |
+| Tinted | luminance of the dark `mid` + `fg` layers on black | `AppIcon-Tinted.png` |
+
+- **Dark = the former navy default** (#18204a → #080b1c, halo and lane lines). The earlier near-black dark variant (#0b0f24 → #020309) almost merged with a dark wallpaper and lost the halo, so it was dropped; it is in git history (commit 2b71ca8). The old unsuffixed `candidate-3-night-roll(-layer-*).svg` files are now the `-dark` set, unchanged.
+- **Light** uses the same cat, geometry and placement; only colours and weights change:
+  - Background: warm off-white at the top to pale periwinkle at the bottom (#f8f5ee → #d9e0f1), with a soft periwinkle halo behind the cat and lane lines in navy at 5% opacity. It reads as a light tile without being pure white, and keeps a hint of the navy family.
+  - Cat: fur one step darker (#cdd2dc → #8f98ab) and the same 8 px contour in navy (#1b2246), so the grey silhouette stays crisp on pale. The drop shadow is navy instead of black. Pink inner ears, happy eyes, W-mouth and whiskers are unchanged.
+  - Keys: a darker key bed (#5c6482) frames the ivory keys so they don't merge into the background.
+  - Accents: deeper, more saturated amber (#e8860a), rose (#d9396a) and gold (#f0ad16) for the wave, note bars and lit keys. Glows are cut to 28% (a strong glow looks like a smudge on light), and the wave stroke is 16 px instead of 13 to keep its weight without the glow.
+- Tinted is unchanged: it comes from the dark artwork, which did not change.
+- Checked at 180, 120, 80 and 58 px, masked, light variant on a light wallpaper-like backdrop and dark on a dark one. The cat, the keys and the two lit keys read at all sizes; at 58 px the wave and notes are small colour marks, as before.
+- If the icon is rebuilt in Icon Composer, use the `-light-layer-*` set for the default appearance and the `-dark-layer-*` set for dark.
+
 ## Files
 
 - `candidate-1..6-*.svg` + `.png`: the vector candidates.
@@ -215,3 +235,6 @@ Before shipping:
 - The tinted previews are approximations.
 - I cannot confirm which image model agy's `image-generator` uses.
 - Nothing was written to the app repository.
+
+- Keyboard is now exactly one octave: 7 white keys and 5 black keys (2 + 3 grouping), balancing better under the cat; case size/position unchanged, white keys slightly wider.
+- Lit keys: rose = 2nd white key, amber = 5th white key (not adjacent). Regenerated light/dark SVGs, layers, and AppIcon / AppIcon-Dark / AppIcon-Tinted PNGs.
