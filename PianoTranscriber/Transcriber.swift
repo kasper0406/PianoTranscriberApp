@@ -11,6 +11,9 @@ import Observation
 actor TranscriptionEngine {
     /// Model sample rate (not stored in the CoreML package; contract of the audio-to-midi export).
     static let sampleRate = 16_000.0
+    /// Identifies the bundled model (Phase 22, step 55k EMA export). Stored with every saved
+    /// transcription so results can be found and re-transcribed after a model update.
+    static let modelIdentifier = "phase22-55k"
     /// Overlap between consecutive 5 s windows.
     static let overlapSeconds = 0.5
     /// Windows per CoreML batch prediction; bounds input/output memory per step.
@@ -71,13 +74,9 @@ actor TranscriptionEngine {
         return Transcription(audioFileUrl: audioFileUrl, notes: decoded.notes, pedals: decoded.pedals)
     }
 
+    /// `url` must be readable without security-scoped access: the library always transcribes
+    /// its own copy of the audio inside the app container.
     private static func loadAudio(_ url: URL) throws -> PreparedAudio {
-        let didStartAccessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccessing {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
         let audio = try AudioLoader.load(url: url, sampleRate: sampleRate)
         guard audio.sampleCount > 0 else { throw TranscriptionError.emptyAudio }
         return audio

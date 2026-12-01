@@ -32,6 +32,41 @@ struct SustainPedalEvent: Hashable, Sendable {
     func contains(_ time: Double) -> Bool { onset <= time && time < offset }
 }
 
+// Notes and pedals are persisted as compact unkeyed tuples (`[onset, offset, key, velocity]` /
+// `[onset, offset]`) instead of keyed objects, so a long transcription does not repeat the
+// field names for every event. Doubles are stored as-is and round-trip exactly.
+extension TranscribedNote: Codable {
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        onset = try container.decode(Double.self)
+        offset = try container.decode(Double.self)
+        key = try container.decode(Int.self)
+        velocity = try container.decode(Int.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.unkeyedContainer()
+        try container.encode(onset)
+        try container.encode(offset)
+        try container.encode(key)
+        try container.encode(velocity)
+    }
+}
+
+extension SustainPedalEvent: Codable {
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        onset = try container.decode(Double.self)
+        offset = try container.decode(Double.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.unkeyedContainer()
+        try container.encode(onset)
+        try container.encode(offset)
+    }
+}
+
 struct Transcription: Identifiable, Sendable {
     let id = UUID()
     let audioFileUrl: URL

@@ -124,7 +124,9 @@ class PianoRollScene: SKScene, ObservableObject, PlaybackTransport {
     }
 
     override func didMove(to view: SKView) {
-        backgroundColor = .systemBackground
+        // SpriteKit does not re-resolve dynamic colours, so resolve against the view's appearance
+        // (the player updates it again when the colour scheme changes).
+        backgroundColor = UIColor.systemBackground.resolvedColor(with: view.traitCollection)
         view.ignoresSiblingOrder = true
         redrawAll()
     }
