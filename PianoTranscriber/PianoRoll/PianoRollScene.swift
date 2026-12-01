@@ -7,20 +7,19 @@
 
 import Foundation
 import SpriteKit
-import Algorithms
 
 enum PianoKeyType {
     case white
     case black
 }
 
-private func findMidiEventJustAfter(_ events: [MidiEvent], _ time: Double) -> Int? {
+private func findMidiEventJustAfter(_ events: [TranscribedNote], _ time: Double) -> Int? {
     var low = 0
     var high = events.count
 
     while low < high {
         let mid = low + (high - low) / 2
-        if events[mid].attackTime < time {
+        if events[mid].onset < time {
             low = mid + 1
         } else {
             high = mid
@@ -33,12 +32,12 @@ private func findMidiEventJustAfter(_ events: [MidiEvent], _ time: Double) -> In
     return low
 }
 
-class PianoRollScene: SKScene, ObservableObject {
+class PianoRollScene: SKScene, ObservableObject, PlaybackTransport {
     
     private var audioManager: AudioManager?
     
-    private var events: [MidiEvent] = []
-    private var eventToNode: [MidiEvent:SKSpriteNode] = [:]
+    private var events: [TranscribedNote] = []
+    private var eventToNode: [TranscribedNote:SKSpriteNode] = [:]
     private var keyToNode: [Int:(PianoKeyType, SKSpriteNode)] = [:]
     private var nextEventIdx: Int? = nil
     
@@ -64,27 +63,37 @@ class PianoRollScene: SKScene, ObservableObject {
     let keyColorWhite: UIColor = UIColor(red: 0.99, green: 0.96, blue: 0.94, alpha: 1.0)
     let keyColorBlack: UIColor = .black
     
-    func setup(_ events: [MidiEvent], _ audioFileUrl: URL, _ audioManager: AudioManager) throws {
-        print("Setting up scene")
-
+    /// Shows `transcription` and stages it for playback. If staging fails the scene is cleared
+    /// (as is the audio manager), so the notes, node map and audio always describe the same song.
+    func setup(_ transcription: Transcription, _ audioManager: AudioManager) throws {
         pause()
-        
-        self.events = events
         self.audioManager = audioManager
-        self.audioManager!.stageEvents(events: events, originalAudioFileUrl: audioFileUrl)
-        self.duration = self.audioManager!.originalAudioDuration
-        
+        audioManager.transport = self
+
+        // Only notes on the 88-key piano can be drawn; the decoder never produces others.
+        var stagingError: Error?
+        do {
+            try audioManager.stage(transcription)
+            events = transcription.notes.filter { (0..<numKeys).contains($0.pianoKeyIndex) }
+        } catch {
+            events = []
+            stagingError = error
+        }
+        duration = audioManager.originalAudioDuration
+
         nextEventIdx = events.isEmpty ? nil : 0
         internalPlaybackTime = 0
         lastUpdateTime = 0
         isPlaying = false
         playbackTime = 0.0
-        
+
         redrawAll()
+        if let stagingError {
+            throw stagingError
+        }
     }
     
     func play() {
-        print("Playing at position \(internalPlaybackTime)")
         audioManager?.setPlaybackTime(internalPlaybackTime) // This is kind of hacky, but it is to make sure user editing time works
         isPlaying = true
         
@@ -95,14 +104,23 @@ class PianoRollScene: SKScene, ObservableObject {
         do {
             try audioManager?.play()
         } catch {
-            print("Failed to play")
+            isPlaying = false
         }
     }
     
     func pause() {
-        print("Pause called")
         audioManager?.pause()
         isPlaying = false
+    }
+
+    // MARK: PlaybackTransport (audio session interruptions / route changes)
+
+    func pausePlayback() {
+        pause()
+    }
+
+    func resumePlayback() {
+        play()
     }
 
     override func didMove(to view: SKView) {
@@ -130,11 +148,15 @@ class PianoRollScene: SKScene, ObservableObject {
 
             while let eventIdx = possibleEventsToActivateIdx,
                   eventIdx < self.events.count,
-                  self.events[eventIdx].attackTime < self.internalPlaybackTime {
+                  self.events[eventIdx].onset < self.internalPlaybackTime {
                 // The event was just activated - animate it!
                 let event = self.events[eventIdx]
-                let eventNode = eventToNode[event]!
-                let (keyType, keyNode) = keyToNode[event.note]!
+                let nextIdx = eventIdx + 1
+                possibleEventsToActivateIdx = nextIdx < self.events.count ? nextIdx : nil
+                guard let eventNode = eventToNode[event], let key = keyToNode[event.pianoKeyIndex] else {
+                    continue
+                }
+                let (keyType, keyNode) = key
 
                 let fadeInTime = 0.01
                 let fadeOutTime = 0.01
@@ -153,9 +175,6 @@ class PianoRollScene: SKScene, ObservableObject {
                 let revertColorKey = SKAction.colorize(with: keyColor, colorBlendFactor: 1.0, duration: fadeOutTime)
                 let sequenceKey = SKAction.sequence([changeColor, keepColor, revertColorKey])
                 keyNode.run(sequenceKey)
-
-                let nextIdx = eventIdx + 1
-                possibleEventsToActivateIdx = nextIdx < self.events.count ? nextIdx : nil
             }
         }
         
@@ -173,13 +192,13 @@ class PianoRollScene: SKScene, ObservableObject {
     }
     
     private func updateEventsToPosition(_ time: TimeInterval) {
-        if self.eventNode == nil {
+        guard let eventNode = self.eventNode else {
             // Nothing to do
             return
         }
         
         let distance = (self.internalPlaybackTime - time) * timeScaleFactor
-        self.eventNode!.position.x += distance
+        eventNode.position.x += distance
         self.internalPlaybackTime = time
         
         // It is expensive to update the playbackTime variable, as it updates the SwiftUI view
@@ -187,7 +206,7 @@ class PianoRollScene: SKScene, ObservableObject {
         let playbackTimeLack = 0.2 // seconds
         if abs(self.internalPlaybackTime - self.playbackTime) > playbackTimeLack {
             self.playbackTime = self.internalPlaybackTime
-            if self.internalPlaybackTime >= audioManager!.originalAudioDuration {
+            if self.internalPlaybackTime >= duration {
                 pause()
             }
         }
@@ -195,7 +214,7 @@ class PianoRollScene: SKScene, ObservableObject {
         // Update the nextEventId
         while let eventIdx = self.nextEventIdx,
               eventIdx < self.events.count,
-              self.events[eventIdx].attackTime < time {
+              self.events[eventIdx].onset < time {
             let nextIdx = eventIdx + 1
             self.nextEventIdx = nextIdx < self.events.count ? nextIdx : nil
         }
@@ -209,11 +228,11 @@ class PianoRollScene: SKScene, ObservableObject {
         addChild(eventNode!)
 
         for midiEvent in events {
-            let (startY, endY) = noteLines[midiEvent.note]
+            let (startY, endY) = noteLines[midiEvent.pianoKeyIndex]
             let height = CGFloat(endY - startY)
             
-            let startX = midiEvent.attackTime * timeScaleFactor
-            let endX = (midiEvent.attackTime + midiEvent.duration) * timeScaleFactor
+            let startX = midiEvent.onset * timeScaleFactor
+            let endX = midiEvent.offset * timeScaleFactor
             let width = CGFloat(endX - startX)
             
             let event = SKSpriteNode(color: eventColor, size: CGSize(width: width, height: height))
@@ -235,8 +254,10 @@ class PianoRollScene: SKScene, ObservableObject {
             return endX >= currentPosition && startX <= lastVisiblePosition
         }
         
+        guard let container = self.eventNode else { return }
+
         // Detach all events that we not on the screen
-        for node in self.eventNode!.children {
+        for node in container.children {
             if let eventNode = node as? SKSpriteNode {
                 if !isVisible(eventNode) {
                     eventNode.removeFromParent()
@@ -250,12 +271,15 @@ class PianoRollScene: SKScene, ObservableObject {
         var onScreenIdx = if let idx = self.nextEventIdx {
             min(idx, self.events.count)
         } else { self.events.count }
-        while onScreenIdx > 0 && isVisible(self.eventToNode[self.events[onScreenIdx - 1]]!) {
+        while onScreenIdx > 0, let node = self.eventToNode[self.events[onScreenIdx - 1]], isVisible(node) {
             onScreenIdx -= 1
         }
         
         while onScreenIdx < self.events.count {
-            let eventNode = self.eventToNode[self.events[onScreenIdx]]!
+            guard let eventNode = self.eventToNode[self.events[onScreenIdx]] else {
+                onScreenIdx += 1
+                continue
+            }
             // The node is already displayed
             if eventNode.parent != nil {
                 onScreenIdx += 1
@@ -264,7 +288,7 @@ class PianoRollScene: SKScene, ObservableObject {
             
             // The node should now be displayed
             if isVisible(eventNode) {
-                self.eventNode!.addChild(eventNode)
+                container.addChild(eventNode)
                 onScreenIdx += 1
                 continue
             }

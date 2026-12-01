@@ -17,7 +17,8 @@ enum InferenceProgress {
 
 struct InferenceProgressView: View {
     let progress: InferenceProgress
-    
+    var onCancel: (() -> Void)? = nil
+
     var body: some View {
         VStack {
             Spacer()
@@ -40,6 +41,10 @@ struct InferenceProgressView: View {
                 Image("SmileWithEars")
                     .resizable()
                     .scaledToFit()
+                    .padding()
+            }
+            if let onCancel {
+                Button("Cancel", action: onCancel)
                     .padding()
             }
             Spacer()

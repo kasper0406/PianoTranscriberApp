@@ -10,17 +10,18 @@ import AVFoundation
 import SpriteKit
 @testable import PianoTranscriber
 
+@MainActor
 final class PianoTranscriberTests: XCTestCase {
 
     private var tempDir: URL!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("PianoTranscriberTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         if let tempDir {
             try? FileManager.default.removeItem(at: tempDir)
         }
@@ -90,7 +91,7 @@ final class PianoTranscriberTests: XCTestCase {
         let audioManager = AudioManager()
         let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
 
-        try scene.setup([], audioUrl, audioManager)
+        try scene.setup(Transcription(audioFileUrl: audioUrl, notes: []), audioManager)
         XCTAssertEqual(scene.duration, 1.0, accuracy: 0.01)
 
         // Previously crashed with index-out-of-range on update(_:) when events was empty
@@ -107,12 +108,13 @@ final class PianoTranscriberTests: XCTestCase {
         let audioUrl = try makeSineWav(filename: "with_events.wav", sampleRate: 44100, channels: 2, duration: 1.0)
         let audioManager = AudioManager()
         let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
-        let events = [
-            MidiEvent(attackTime: 0.1, duration: 0.2, note: 40, velocity: 8),
-            MidiEvent(attackTime: 0.4, duration: 0.2, note: 44, velocity: 7)
+        let notes = [
+            TranscribedNote(onset: 0.1, offset: 0.3, key: 61, velocity: 100),
+            TranscribedNote(onset: 0.4, offset: 0.6, key: 65, velocity: 90)
         ]
+        let pedals = [SustainPedalEvent(onset: 0.05, offset: 0.5)]
 
-        try scene.setup(events, audioUrl, audioManager)
+        try scene.setup(Transcription(audioFileUrl: audioUrl, notes: notes, pedals: pedals), audioManager)
         scene.play()
         scene.update(0.0)
         scene.update(0.2)
@@ -124,16 +126,21 @@ final class PianoTranscriberTests: XCTestCase {
 
     func testResamplerSurfacesConversionError() throws {
         let inputFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
-        let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 2)!
+        let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 2)!
         let converter = try XCTUnwrap(AVAudioConverter(from: inputFormat, to: outputFormat))
 
         let mismatchedFormat = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
         let mismatchedBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: mismatchedFormat, frameCapacity: 256))
         mismatchedBuffer.frameLength = 256
 
-        XCTAssertThrowsError(try ModelManager.convertBuffer(mismatchedBuffer, using: converter)) { error in
-            guard case Audio2MidiModelErrors.resamplingFailed(let underlyingError) = error else {
-                XCTFail("Expected Audio2MidiModelErrors.resamplingFailed, got \(error)")
+        var provided = false
+        let nextInput = { () -> AVAudioPCMBuffer? in
+            defer { provided = true }
+            return provided ? nil : mismatchedBuffer
+        }
+        XCTAssertThrowsError(try AudioLoader.convert(using: converter, nextInput: nextInput, consume: { _ in })) { error in
+            guard case TranscriptionError.resamplingFailed(let underlyingError) = error else {
+                XCTFail("Expected TranscriptionError.resamplingFailed, got \(error)")
                 return
             }
             XCTAssertNotNil(underlyingError, "Expected underlying NSError from AVAudioConverter to be surfaced")
@@ -144,18 +151,16 @@ final class PianoTranscriberTests: XCTestCase {
         let mono48Url = try makeSineWav(filename: "mono48.wav", sampleRate: 48000, channels: 1, duration: 0.5)
         let stereo44Url = try makeSineWav(filename: "stereo44.wav", sampleRate: 44100, channels: 2, duration: 0.5)
 
-        let modelManager = ModelManager()
+        let mono = try AudioLoader.load(url: mono48Url, sampleRate: 16000)
+        XCTAssertNil(mono.right, "Mono input is duplicated to both model channels")
+        XCTAssertEqual(Double(mono.sampleCount), 8000.0, accuracy: 128.0)
+        XCTAssertGreaterThan(mono.left.map(abs).max() ?? 0, 0.1)
 
-        let (monoL, monoR) = try modelManager.extractSamples(mono48Url)
-        XCTAssertEqual(monoL.count, monoR.count)
-        XCTAssertEqual(monoL, monoR)
-        XCTAssertEqual(Double(monoL.count), 4000.0, accuracy: 128.0)
-        XCTAssertGreaterThan(monoL.map(abs).max() ?? 0, 0.1)
-
-        let (stereoL, stereoR) = try modelManager.extractSamples(stereo44Url)
-        XCTAssertEqual(stereoL.count, stereoR.count)
-        XCTAssertEqual(Double(stereoL.count), 4000.0, accuracy: 128.0)
-        XCTAssertGreaterThan(stereoL.map(abs).max() ?? 0, 0.1)
+        let stereo = try AudioLoader.load(url: stereo44Url, sampleRate: 16000)
+        let stereoR = try XCTUnwrap(stereo.right)
+        XCTAssertEqual(stereo.left.count, stereoR.count)
+        XCTAssertEqual(Double(stereo.sampleCount), 8000.0, accuracy: 128.0)
+        XCTAssertGreaterThan(stereo.left.map(abs).max() ?? 0, 0.1)
     }
 
     func testAudioManagerStagesMono48kHzAndStereo44_1kHzFiles() throws {
@@ -164,10 +169,10 @@ final class PianoTranscriberTests: XCTestCase {
 
         let audioManager = AudioManager()
 
-        audioManager.stageEvents(events: [], originalAudioFileUrl: mono48Url)
+        try audioManager.stage(Transcription(audioFileUrl: mono48Url, notes: []))
         XCTAssertEqual(audioManager.originalAudioDuration, 0.5, accuracy: 0.01)
 
-        audioManager.stageEvents(events: [], originalAudioFileUrl: stereo44Url)
+        try audioManager.stage(Transcription(audioFileUrl: stereo44Url, notes: []))
         XCTAssertEqual(audioManager.originalAudioDuration, 0.5, accuracy: 0.01)
     }
 
@@ -237,7 +242,7 @@ final class PianoTranscriberTests: XCTestCase {
 
         let audioManager = AudioManager()
         // Stage before switching to offline rendering (AVAudioSequencer cannot be prepared in that mode)
-        audioManager.stageEvents(events: [], originalAudioFileUrl: url)
+        try audioManager.stage(Transcription(audioFileUrl: url, notes: []))
         audioManager.selectAudio(.original)
         let engine = audioManager.engine
         let renderFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44100, channels: 2, interleaved: false)!
@@ -271,6 +276,173 @@ final class PianoTranscriberTests: XCTestCase {
         engine.stop()
     }
 
+    private struct SequencerContents {
+        var tracks = 0
+        var noteKeys: [UInt32] = []
+        var controlValues: [UInt32] = []
+    }
+
+    private func contents(of sequencer: AVAudioSequencer) -> SequencerContents {
+        final class Collected {
+            var noteKeys: [UInt32] = []
+            var controlValues: [UInt32] = []
+        }
+        let collected = Collected()
+        for track in sequencer.tracks {
+            track.enumerateEvents(in: AVBeatRange(start: 0, length: AVMusicTimeStampEndOfTrack)) { event, _, _ in
+                if let note = event as? AVMIDINoteEvent {
+                    collected.noteKeys.append(note.key)
+                } else if let control = event as? AVMIDIControlChangeEvent {
+                    collected.controlValues.append(control.value)
+                }
+            }
+        }
+        return SequencerContents(tracks: sequencer.tracks.count, noteKeys: collected.noteKeys, controlValues: collected.controlValues)
+    }
+
+    func testStagingAgainReplacesSequencedNotesAndPedal() throws {
+        let url = try makeSineWav(filename: "restage.wav", sampleRate: 44100, channels: 2, duration: 1.0)
+        let audioManager = AudioManager()
+
+        let first = Transcription(audioFileUrl: url, notes: [
+            TranscribedNote(onset: 0.1, offset: 0.3, key: 60, velocity: 100),
+            TranscribedNote(onset: 0.2, offset: 0.4, key: 62, velocity: 90),
+        ], pedals: [SustainPedalEvent(onset: 0.0, offset: 0.5)])
+        try audioManager.stage(first)
+        var staged = contents(of: audioManager.sequencer)
+        XCTAssertEqual(staged.tracks, 1)
+        XCTAssertEqual(staged.noteKeys, [60, 62])
+        XCTAssertEqual(staged.controlValues, [127, 0])
+
+        let second = Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.5, offset: 0.7, key: 72, velocity: 80)])
+        try audioManager.stage(second)
+        staged = contents(of: audioManager.sequencer)
+        XCTAssertEqual(staged.tracks, 1, "Staging must not append to the previous transcription's tracks")
+        XCTAssertEqual(staged.noteKeys, [72])
+        XCTAssertEqual(staged.controlValues, [], "The previous transcription's pedal must not be played")
+
+        try audioManager.stage(second)
+        XCTAssertEqual(contents(of: audioManager.sequencer).tracks, 1)
+    }
+
+    func testFailedStagingClearsThePreviousTranscription() throws {
+        let url = try makeSineWav(filename: "stage_ok.wav", sampleRate: 44100, channels: 2, duration: 1.0)
+        let audioManager = AudioManager()
+        try audioManager.stage(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 0.3, key: 60, velocity: 100)]))
+        XCTAssertNotNil(audioManager.midiData)
+
+        let missing = tempDir.appendingPathComponent("no_longer_there.wav")
+        XCTAssertThrowsError(try audioManager.stage(Transcription(audioFileUrl: missing, notes: [TranscribedNote(onset: 0.2, offset: 0.4, key: 70, velocity: 100)])))
+
+        // Nothing of the previous song may be exported or played under the new transcription.
+        XCTAssertNil(audioManager.midiData)
+        XCTAssertNil(audioManager.originalAudioFile)
+        XCTAssertEqual(audioManager.originalAudioDuration, 0)
+        XCTAssertEqual(contents(of: audioManager.sequencer).tracks, 0)
+        XCTAssertThrowsError(try audioManager.exportMidiFile("no_longer_there")) { error in
+            guard case AudioManagerError.nothingStaged = error else {
+                XCTFail("Expected AudioManagerError.nothingStaged, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testPianoRollSceneFailedSetupClearsNotesAndScrubbingStaysSafe() throws {
+        let url = try makeSineWav(filename: "scene_ok.wav", sampleRate: 44100, channels: 2, duration: 1.0)
+        let audioManager = AudioManager()
+        let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
+        try scene.setup(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 0.3, key: 60, velocity: 100)]), audioManager)
+
+        let otherNotes = [
+            TranscribedNote(onset: 0.05, offset: 0.2, key: 70, velocity: 100),
+            TranscribedNote(onset: 0.4, offset: 0.6, key: 72, velocity: 100),
+        ]
+        let missing = tempDir.appendingPathComponent("gone.wav")
+        XCTAssertThrowsError(try scene.setup(Transcription(audioFileUrl: missing, notes: otherNotes), audioManager))
+        XCTAssertEqual(scene.duration, 0)
+        XCTAssertFalse(scene.isPlaying)
+        XCTAssertNil(audioManager.midiData)
+
+        // Previously the new notes were adopted without rebuilding the node map → force-unwrap crash.
+        scene.setEventsOnlyPlaybackTime(0.3)
+        scene.setPlaybackTime(0.1)
+        scene.play()
+        scene.update(0.0)
+        scene.update(0.2)
+        scene.pause()
+
+        // The scene recovers on the next successful setup.
+        try scene.setup(Transcription(audioFileUrl: url, notes: otherNotes), audioManager)
+        XCTAssertEqual(scene.duration, 1.0, accuracy: 0.01)
+        scene.setEventsOnlyPlaybackTime(0.5)
+        scene.setEventsOnlyPlaybackTime(0.0)
+    }
+
+    private func interruption(_ type: AVAudioSession.InterruptionType, _ options: AVAudioSession.InterruptionOptions? = nil,
+                              on audioManager: AudioManager) {
+        audioManager.handleAudioSessionInterruption(typeValue: type.rawValue, optionsValue: options?.rawValue)
+    }
+
+    func testInterruptionPausesSceneAndResumesBothSourcesFromThePausedPosition() throws {
+        let url = try makeSineWav(filename: "interrupt.wav", sampleRate: 44100, channels: 2, duration: 2.0)
+        let audioManager = AudioManager()
+        try audioManager.engine.start()
+        defer { audioManager.engine.stop() }
+        let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
+        try scene.setup(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 1.5, key: 60, velocity: 100)]), audioManager)
+
+        scene.setPlaybackTime(0.5)
+        scene.play()
+        XCTAssertTrue(scene.isPlaying)
+        XCTAssertTrue(audioManager.isPlaying)
+
+        interruption(.began, on: audioManager)
+        XCTAssertFalse(scene.isPlaying, "The scene must stop advancing during the interruption")
+        XCTAssertFalse(audioManager.isPlaying)
+        XCTAssertFalse(audioManager.sequencer.isPlaying)
+        XCTAssertFalse(audioManager.player.isPlaying)
+        scene.update(1.0)
+        scene.update(2.0)
+        XCTAssertEqual(scene.playbackTime, 0.5, accuracy: 1e-9)
+
+        interruption(.ended, .shouldResume, on: audioManager)
+        XCTAssertTrue(scene.isPlaying)
+        XCTAssertTrue(audioManager.isPlaying)
+        XCTAssertTrue(audioManager.sequencer.isPlaying)
+        XCTAssertTrue(audioManager.player.isPlaying, "The original audio must be rescheduled and playing again")
+        XCTAssertEqual(audioManager.sequencer.currentPositionInSeconds, 0.5, accuracy: 0.1)
+        scene.pause()
+    }
+
+    func testInterruptionDoesNotResumePlaybackThatWasPausedOrNotAllowedToResume() throws {
+        let url = try makeSineWav(filename: "interrupt_paused.wav", sampleRate: 44100, channels: 2, duration: 2.0)
+        let audioManager = AudioManager()
+        try audioManager.engine.start()
+        defer { audioManager.engine.stop() }
+        let scene = PianoRollScene(size: CGSize(width: 400, height: 600))
+        try scene.setup(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 1.5, key: 60, velocity: 100)]), audioManager)
+
+        // Paused by the user before the interruption.
+        scene.play()
+        scene.pause()
+        interruption(.began, on: audioManager)
+        interruption(.ended, .shouldResume, on: audioManager)
+        XCTAssertFalse(scene.isPlaying)
+        XCTAssertFalse(audioManager.isPlaying)
+        XCTAssertFalse(audioManager.sequencer.isPlaying)
+        XCTAssertFalse(audioManager.player.isPlaying)
+
+        // Playing, but the system does not allow resuming; a later stray .ended must not resume either.
+        scene.play()
+        XCTAssertTrue(scene.isPlaying)
+        interruption(.began, on: audioManager)
+        interruption(.ended, on: audioManager)
+        XCTAssertFalse(scene.isPlaying)
+        interruption(.ended, .shouldResume, on: audioManager)
+        XCTAssertFalse(scene.isPlaying)
+        XCTAssertFalse(audioManager.sequencer.isPlaying)
+    }
+
     func testAudioManagerStagesEmptyAudioFileWithoutException() throws {
         let url = tempDir.appendingPathComponent("empty.wav")
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44100, channels: 2, interleaved: false)!
@@ -279,7 +451,7 @@ final class PianoTranscriberTests: XCTestCase {
         }
 
         let audioManager = AudioManager()
-        audioManager.stageEvents(events: [], originalAudioFileUrl: url)
+        try audioManager.stage(Transcription(audioFileUrl: url, notes: []))
         XCTAssertEqual(audioManager.originalAudioDuration, 0.0)
         audioManager.setPlaybackTime(0.0)
     }

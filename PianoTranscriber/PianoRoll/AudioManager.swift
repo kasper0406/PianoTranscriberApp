@@ -14,25 +14,101 @@ enum AudioSelector: Equatable {
     case midi
 }
 
-class AudioManager: ObservableObject {
+enum AudioManagerError: LocalizedError {
+    case pianoSamplesMissing
+    case originalAudioUnreadable(Error)
+    case midiLoadFailed(Error)
+    case nothingStaged
+    case midiExportFailed(Error)
+
+    var errorDescription: String? {
+        switch self {
+        case .pianoSamplesMissing: "The piano sound samples are missing from the app bundle."
+        case .originalAudioUnreadable(let error): "The original audio could not be opened: \(error.localizedDescription)"
+        case .midiLoadFailed(let error): "The transcribed notes could not be prepared for playback: \(error.localizedDescription)"
+        case .nothingStaged: "There is no transcription to export."
+        case .midiExportFailed(let error): "The MIDI file could not be written: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Keeps a security-scoped URL accessible for as long as the token is alive.
+private final class SecurityScopedAccess {
+    let url: URL
+    private let isAccessing: Bool
+
+    init(_ url: URL) {
+        self.url = url
+        isAccessing = url.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if isAccessing {
+            url.stopAccessingSecurityScopedResource()
+        }
+    }
+}
+
+/// Removes a block-based notification observer when released.
+private final class NotificationObservation {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
+    }
+}
+
+/// The owner of the playback state (play/pause and position), i.e. the piano roll scene.
+/// The audio manager routes system-initiated pauses and resumes through it so the visual
+/// and audio playback state cannot diverge.
+@MainActor
+protocol PlaybackTransport: AnyObject {
+    /// Pauses at the current position.
+    func pausePlayback()
+    /// Resumes both audio sources from the transport's current position.
+    func resumePlayback()
+}
+
+/// Plays the original audio and the transcribed MIDI in sync.
+///
+/// Time base: the transcription is rendered to a Standard MIDI File with an explicit tempo
+/// (`timeBase`, 120 bpm) and loaded into `AVAudioSequencer`, whose track positions are in beats.
+/// All public times on this type are in seconds; the sequencer converts via its tempo track.
+@MainActor
+final class AudioManager {
     let sampleRate = 44100.0
-    
-    // We add a small internal delay to midi events, to attempt a
-    // best effort sync of the original audio and the midi events
-    let internalDelayInSeconds: Double = 0.1
-    
+    let timeBase = MidiTimeBase()
+
     // Audio library instances
     let engine: AVAudioEngine
     let sampler: AVAudioUnitSampler
-    let sequencer: AVAudioSequencer
+    /// Replaced on every `stage`, so a transcription never shares tracks with the previous one.
+    private(set) var sequencer: AVAudioSequencer
     let player: AVAudioPlayerNode
     let audioSession: AVAudioSession
-    
-    var originalAudioFile: AVAudioFile?
-    @Published var originalAudioDuration: Double = 0.0
-    
-    @Published var audioSelector = AudioSelector.midi
-    
+
+    private(set) var originalAudioFile: AVAudioFile?
+    private var originalAudioAccess: SecurityScopedAccess?
+    private(set) var originalAudioDuration: Double = 0.0
+
+    private(set) var audioSelector = AudioSelector.midi
+
+    /// The Standard MIDI File currently loaded into the sequencer (also what gets exported).
+    private(set) var midiData: Data?
+    private var pedals: [SustainPedalEvent] = []
+
+    /// Whether `play()` started playback that has not been paused since.
+    private(set) var isPlaying = false
+    /// Set when an audio session interruption paused active playback; cleared when it ends.
+    private var resumeAfterInterruption = false
+    weak var transport: PlaybackTransport?
+
+    private var observations: [NotificationObservation] = []
+
     init() {
         // Set up formats and export settings
         let format = AVAudioFormat(
@@ -56,19 +132,13 @@ class AudioManager: ObservableObject {
 
         // Setup the sequencer
         sequencer = AVAudioSequencer(audioEngine: engine)
-        
+
         audioSession = AVAudioSession.sharedInstance()
-        handleNotificationInterruptions()
-        
+        observeAudioSession()
+
         selectAudio(self.audioSelector)
     }
-    
-    deinit {
-        if let audioFile = self.originalAudioFile?.url {
-            audioFile.stopAccessingSecurityScopedResource()
-        }
-    }
-    
+
     func selectAudio(_ audioSelector: AudioSelector) {
         self.audioSelector = audioSelector
         switch audioSelector {
@@ -83,178 +153,228 @@ class AudioManager: ObservableObject {
             sampler.volume = 0.6
         }
     }
-    
+
     func setup() throws {
         try engine.start()
-        
+
         // Load the instrument
         guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
-            fatalError("Piano samples not found!")
+            throw AudioManagerError.pianoSamplesMissing
         }
         try sampler.loadInstrument(at: pianoSamplesUrl)
-        
+
         try audioSession.setCategory(.playback, mode: .default)
         try audioSession.setActive(true)
     }
-    
-    private func handleNotificationInterruptions() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAudioSessionInterruption),
-            name: AVAudioSession.interruptionNotification,
-            object: audioSession
-        )
 
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAudioRouteChange),
-            name: AVAudioSession.routeChangeNotification,
-            object: audioSession
-        )
+    private func observeAudioSession() {
+        let center = NotificationCenter.default
+        observations.append(NotificationObservation(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: audioSession, queue: .main
+        ) { [weak self] notification in
+            let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsValue = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            MainActor.assumeIsolated {
+                self?.handleAudioSessionInterruption(typeValue: typeValue, optionsValue: optionsValue)
+            }
+        }))
+        observations.append(NotificationObservation(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: audioSession, queue: .main
+        ) { [weak self] notification in
+            let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            MainActor.assumeIsolated {
+                self?.handleAudioRouteChange(reasonValue: reasonValue)
+            }
+        }))
     }
-    
-    @objc private func handleAudioSessionInterruption(notification: Notification) {
-        // Handle interruptions (e.g., pause, resume audio)
-        guard let userInfo = notification.userInfo,
-              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+
+    func handleAudioSessionInterruption(typeValue: UInt?, optionsValue: UInt?) {
+        guard let typeValue, let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
             return
         }
 
         switch type {
         case .began:
-            // Interruption began, pause audio
-            self.pause()
-            
+            // Only playback that was active when the interruption began may be resumed afterwards.
+            if isPlaying {
+                resumeAfterInterruption = true
+                pauseForSystem()
+            }
+
         case .ended:
-            if let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
-                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                if options.contains(.shouldResume) {
-                    // Interruption ended. Resume playback, if appropriate
-                    do {
-                        try self.play()
-                    } catch {
-                        print("Failed to resume playing")
-                    }
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue ?? 0)
+            let shouldResume = resumeAfterInterruption && options.contains(.shouldResume)
+            resumeAfterInterruption = false
+            guard shouldResume else { return }
+            do {
+                try audioSession.setActive(true)
+                if !engine.isRunning {
+                    try engine.start()
                 }
+            } catch {
+                return
+            }
+            if let transport {
+                transport.resumePlayback()
+            } else {
+                try? play()
             }
         @unknown default:
-            print("A new type of audio session interruption was added that is not handled")
+            break
         }
     }
 
-    @objc private func handleAudioRouteChange(notification: Notification) {
-        guard let userInfo = notification.userInfo,
-              let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
-              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else {
+    private func handleAudioRouteChange(reasonValue: UInt?) {
+        guard let reasonValue, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else {
             return
         }
-
-        switch reason {
-        case .newDeviceAvailable:
-            return
-            
-        case .oldDeviceUnavailable:
+        if reason == .oldDeviceUnavailable {
             // The old device (e.g., headphones) became unavailable
-            // This is a good spot to pause the audio if the headphones are unplugged
-            self.pause()
-
-        case .categoryChange:
-            return
-            
-        default:
-            print("Audio route has changed for some other reason.")
+            pauseForSystem()
         }
     }
-    
-    func stageEvents(events: [MidiEvent], originalAudioFileUrl: URL) {
-        // Set up the original audio player
-        if let oldFile = self.originalAudioFile?.url {
-            oldFile.stopAccessingSecurityScopedResource()
+
+    /// Pauses through the transport (if any) so its playing state follows the audio.
+    private func pauseForSystem() {
+        if let transport {
+            transport.pausePlayback()
+        } else {
+            pause()
         }
+    }
+
+    /// Loads the original audio and the transcribed notes/pedal for playback from time 0.
+    ///
+    /// Atomic: everything is prepared first and published only on success. On failure the
+    /// previous transcription is unstaged too, so nothing of it can be played or exported.
+    func stage(_ transcription: Transcription) throws {
+        pause()
+        resumeAfterInterruption = false
+
+        let access = SecurityScopedAccess(transcription.audioFileUrl)
+        let audioFile: AVAudioFile
+        let newSequencer = AVAudioSequencer(audioEngine: engine)
+        // Set up the sequencer from the same MIDI data that is exported
+        let data = StandardMidiFile.data(notes: transcription.notes, pedals: transcription.pedals, timeBase: timeBase)
         do {
-            originalAudioFileUrl.startAccessingSecurityScopedResource()
-            self.originalAudioFile = try AVAudioFile(forReading: originalAudioFileUrl)
-            self.originalAudioDuration = Double(self.originalAudioFile!.length) / self.originalAudioFile!.fileFormat.sampleRate
-            // scheduleSegment raises an NSException for a zero frame count (empty audio file)
-            if self.originalAudioFile!.length > 0 {
-                player.scheduleSegment(originalAudioFile!,
-                                       startingFrame: AVAudioFramePosition(0),
-                                       frameCount: AVAudioFrameCount(originalAudioFile!.length),
-                                       at: nil)
+            do {
+                audioFile = try AVAudioFile(forReading: transcription.audioFileUrl)
+            } catch {
+                throw AudioManagerError.originalAudioUnreadable(error)
+            }
+            do {
+                try newSequencer.load(from: data, options: [])
+            } catch {
+                throw AudioManagerError.midiLoadFailed(error)
             }
         } catch {
-            originalAudioFileUrl.stopAccessingSecurityScopedResource()
-            print("Failed to play original audio!")
+            unstage()
+            throw error
         }
 
-        // Setup the sequencer
+        originalAudioAccess = access
+        originalAudioFile = audioFile
+        originalAudioDuration = Double(audioFile.length) / audioFile.fileFormat.sampleRate
+        scheduleOriginalAudio(from: 0)
+
+        sequencer = newSequencer
+        midiData = data
+        pedals = StandardMidiFile.mergedPedals(transcription.pedals)
         sequencer.currentPositionInSeconds = 0.0
-        sequencer.tracks.forEach { sequencer.removeTrack($0) }
-        if sequencer.tracks.isEmpty {
-            sequencer.createAndAppendTrack()
-        }
-        let track = sequencer.tracks[0]
-
-        for event in events {
-            let noteMidiEvent = AVMIDINoteEvent(
-                channel: 0,
-                key: UInt32(event.note + 21),
-                velocity: UInt32(Double(127) * Double(event.velocity) / Double(10)),
-                duration: event.duration * 2)
-            track.addEvent(noteMidiEvent, at: event.attackTime * 2 + internalDelayInSeconds)
-        }
         sequencer.prepareToPlay()
     }
-    
+
+    private func unstage() {
+        player.stop()
+        originalAudioFile = nil
+        originalAudioAccess = nil
+        originalAudioDuration = 0
+        sequencer = AVAudioSequencer(audioEngine: engine)
+        midiData = nil
+        pedals = []
+    }
+
+    /// Starts both sources from the sequencer's current position.
     func play() throws {
+        // An explicit play supersedes a pending resume, so a later pause by the user sticks.
+        resumeAfterInterruption = false
+        // pause() drops the scheduled original audio, so schedule it from the current position again.
+        let position = sequencer.currentPositionInSeconds
+        scheduleOriginalAudio(from: position)
+        // The sequencer only emits CC64 at pedal boundaries, so restore the state at the start position.
+        applyPedalState(at: position)
         try sequencer.start()
         player.play()
+        isPlaying = true
     }
-    
+
     func pause() {
         sequencer.stop()
         player.stop()
+        silenceSampler()
+        isPlaying = false
     }
-    
+
     func setPlaybackTime(_ time: TimeInterval) {
-        print("Setting audio playback time to \(time)")
-        sequencer.currentPositionInSeconds = time
-        
-        if let audioFile = self.originalAudioFile {
-            // scheduleSegment(at: nil) appends after anything already queued, so drop the
-            // previously scheduled audio first; otherwise seeking while playing has no effect.
-            let wasPlaying = player.isPlaying
-            player.stop()
+        let wasPlaying = sequencer.isPlaying
+        sequencer.currentPositionInSeconds = max(0, time)
+        // Notes sounding at the old position would otherwise never receive their note-off.
+        silenceSampler()
+        if wasPlaying {
+            applyPedalState(at: time)
+        }
 
-            let requestedFrame = AVAudioFramePosition(audioFile.fileFormat.sampleRate * time)
-            let playerStartFrame = min(max(requestedFrame, 0), audioFile.length)
-            let remainingFrames = audioFile.length - playerStartFrame
-            if remainingFrames > 0 {
-                player.scheduleSegment(audioFile,
-                                       startingFrame: playerStartFrame,
-                                       frameCount: AVAudioFrameCount(remainingFrames),
-                                       at: nil)
-            }
-            if wasPlaying {
-                player.play()
-            }
+        let wasPlayerPlaying = player.isPlaying
+        scheduleOriginalAudio(from: time)
+        if wasPlayerPlaying {
+            player.play()
         }
     }
-    
-    func exportMidiFile(_ fileName: String) -> URL? {
-        do {
-            let fileManager = FileManager.default
-            let tempDir = NSTemporaryDirectory()
-            let filePath = tempDir.appending("\(fileName).mid")
-            let midiFileURL = URL(fileURLWithPath: filePath)
 
-            midiFileURL.startAccessingSecurityScopedResource()
-            try sequencer.write(to: midiFileURL, smpteResolution: 0, replaceExisting: true)
-            return midiFileURL
-        } catch {
-            print("Failed to export Midi")
-            return nil
+    /// Replaces whatever original audio is queued on the player with the file from `time` to its end.
+    /// Stops the player; the caller restarts it if needed.
+    private func scheduleOriginalAudio(from time: TimeInterval) {
+        // scheduleSegment(at: nil) appends after anything already queued, so drop the
+        // previously scheduled audio first; otherwise seeking while playing has no effect.
+        player.stop()
+        guard let audioFile = originalAudioFile else { return }
+
+        let requestedFrame = AVAudioFramePosition(audioFile.fileFormat.sampleRate * time)
+        let playerStartFrame = min(max(requestedFrame, 0), audioFile.length)
+        let remainingFrames = audioFile.length - playerStartFrame
+        // scheduleSegment raises an NSException for a zero frame count (empty audio file / past the end)
+        if remainingFrames > 0 {
+            player.scheduleSegment(audioFile,
+                                   startingFrame: playerStartFrame,
+                                   frameCount: AVAudioFrameCount(remainingFrames),
+                                   at: nil)
         }
+    }
+
+    /// Releases the sustain pedal and stops all sounding notes on the sampler.
+    private func silenceSampler() {
+        let channel: UInt8 = 0
+        sampler.sendController(StandardMidiFile.sustainController, withValue: 0, onChannel: channel)
+        sampler.sendController(123, withValue: 0, onChannel: channel) // All notes off
+        for key in pianoLowestMidiKey..<(pianoLowestMidiKey + pianoKeyCount) {
+            sampler.stopNote(UInt8(key), onChannel: channel)
+        }
+    }
+
+    private func applyPedalState(at time: TimeInterval) {
+        let isDown = pedals.contains { $0.contains(time) }
+        sampler.sendController(StandardMidiFile.sustainController, withValue: isDown ? 127 : 0, onChannel: 0)
+    }
+
+    /// Writes the staged MIDI (notes with velocities, sustain pedal as CC64) to a temporary `.mid` file.
+    func exportMidiFile(_ fileName: String) throws -> URL {
+        guard let midiData else { throw AudioManagerError.nothingStaged }
+        let midiFileURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(fileName).mid")
+        do {
+            try midiData.write(to: midiFileURL, options: .atomic)
+        } catch {
+            throw AudioManagerError.midiExportFailed(error)
+        }
+        return midiFileURL
     }
 }
