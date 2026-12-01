@@ -540,6 +540,41 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertTrue(audioManager.isPlaying)
     }
 
+    func testOpeningAndSeekingDoNotStartTheEngineButPlayDoes() throws {
+        let url = try makeSineWav(filename: "lazy.wav", sampleRate: 44100, channels: 2, duration: 2.0)
+        let audioManager = AudioManager()
+        defer { audioManager.releaseResources() }
+        let playback = RollPlayback()
+
+        // What the player screen does when it opens: stage only.
+        try playback.load(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 1.5, key: 60, velocity: 100)]), on: audioManager)
+        XCTAssertFalse(audioManager.engine.isRunning, "Opening the player must not take the audio session")
+        XCTAssertEqual(audioManager.outputLatency, 0)
+        playback.seek(to: 0.5)
+        playback.skip(by: 0.2)
+        XCTAssertFalse(audioManager.engine.isRunning, "Seeking while paused needs no engine")
+
+        playback.play()
+        XCTAssertTrue(playback.isPlaying)
+        XCTAssertTrue(audioManager.engine.isRunning, "The first Play activates and starts it")
+        XCTAssertTrue(audioManager.player.isPlaying)
+        XCTAssertEqual(audioManager.sequencer.currentPositionInSeconds, 0.7, accuracy: 0.1)
+
+        playback.seek(to: 0.2)
+        XCTAssertTrue(audioManager.player.isPlaying, "Seeking while playing keeps playing")
+
+        // Back from a cover: released, restaged, and again nothing runs until Play.
+        playback.pause()
+        audioManager.releaseResources()
+        try playback.load(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.2, offset: 0.9, key: 64, velocity: 90)]), on: audioManager)
+        XCTAssertFalse(audioManager.engine.isRunning)
+        playback.play()
+        XCTAssertNil(playback.playbackError)
+        XCTAssertTrue(audioManager.engine.isRunning)
+        XCTAssertTrue(audioManager.isPlaying)
+        playback.pause()
+    }
+
     func testHeadphonesUnplugDropsAResumePendingFromAnInterruptionDuringAScrub() throws {
         let url = try makeSineWav(filename: "unplug.wav", sampleRate: 44100, channels: 2, duration: 2.0)
         let audioManager = AudioManager()

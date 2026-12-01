@@ -6,10 +6,8 @@
 import Foundation
 import Observation
 
-/// Runs imports one at a time (file picker, "Open in…" from other apps) and publishes the state
-/// the transcribing screen and navigation follow.
-///
-/// A future "Record" action feeds its finished recording into the same queue.
+/// Runs transcriptions one at a time (files from the picker or "Open in…" from other apps, and
+/// saved recordings) and publishes the state the transcribing screen and navigation follow.
 @MainActor
 @Observable
 final class ImportController {
@@ -17,7 +15,8 @@ final class ImportController {
 
     /// An import is queued or running.
     private(set) var isImporting = false
-    /// The record saved by the most recent successful import; the library navigates to it.
+    /// The record saved (or transcribed) by the most recent successful run; the library
+    /// navigates to it.
     private(set) var importedRecord: TranscriptionRecord?
     /// The first failure of the current run, shown to the user (set to nil to dismiss).
     var failureMessage: String?
@@ -30,10 +29,12 @@ final class ImportController {
     @ObservationIgnored private var queue: [Request] = []
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    private struct Request {
-        let url: URL
-        /// Remove `url` afterwards (a copy the system placed in Documents/Inbox for us).
-        let removeSourceAfterImport: Bool
+    private enum Request {
+        /// Copy into the library and transcribe; `removeSource` removes `url` afterwards (a copy
+        /// the system placed in Documents/Inbox for us).
+        case file(URL, removeSource: Bool)
+        /// Transcribe a saved record that is not transcribed yet (a recording), in place.
+        case record(TranscriptionRecord)
     }
 
     init(library: TranscriptionLibrary) {
@@ -41,7 +42,17 @@ final class ImportController {
     }
 
     func importFile(at url: URL, removeSourceAfterImport: Bool = false) {
-        queue.append(Request(url: url, removeSourceAfterImport: removeSourceAfterImport))
+        enqueue(.file(url, removeSource: removeSourceAfterImport))
+    }
+
+    /// Transcribes a saved record that is not transcribed yet (a recording) and updates it in
+    /// place. If that fails or is cancelled, the record and its audio stay in the library.
+    func transcribe(_ record: TranscriptionRecord) {
+        enqueue(.record(record))
+    }
+
+    private func enqueue(_ request: Request) {
+        queue.append(request)
         isImporting = true
         if task == nil {
             startProcessing()
@@ -53,7 +64,7 @@ final class ImportController {
     func cancel() {
         let dropped = queue
         queue.removeAll()
-        dropped.forEach(Self.cleanUp)
+        dropped.forEach(cleanUp)
         task?.cancel()
         isImporting = false
     }
@@ -95,17 +106,31 @@ final class ImportController {
     private func processQueue() async {
         while !Task.isCancelled, !queue.isEmpty {
             let request = queue.removeFirst()
-            defer { Self.cleanUp(request) }
+            defer { cleanUp(request) }
             do {
-                importedRecord = try await library.importAudio(from: request.url) { [transcriber] audioURL in
+                let transcribe: TranscriptionLibrary.Transcribe = { [transcriber] audioURL in
                     try await transcriber.transcribe(audioURL)
                 }
+                switch request {
+                case .file(let url, _):
+                    importedRecord = try await library.importAudio(from: url, transcribe: transcribe)
+                case .record(let record):
+                    // Deleted while it waited in the queue.
+                    guard !record.isDeleted, record.modelContext != nil else { continue }
+                    try await library.transcribe(record, transcribe: transcribe)
+                    importedRecord = record
+                }
             } catch is CancellationError {
-                // Cancelled by the user; the library has already cleaned up.
+                // Cancelled by the user: an import's copy has been removed by the library, a
+                // recording stays in it, not transcribed.
             } catch {
                 // An error caused by the cancellation itself (e.g. an interrupted copy) is not a failure.
                 if failureMessage == nil, !Task.isCancelled {
-                    failureMessage = error.localizedDescription
+                    if case .record = request {
+                        failureMessage = String(localized: "\(error.localizedDescription) The recording is kept in your library; tap it there to try again.")
+                    } else {
+                        failureMessage = error.localizedDescription
+                    }
                 }
             }
         }
@@ -118,9 +143,10 @@ final class ImportController {
         }
     }
 
-    private static func cleanUp(_ request: Request) {
-        if request.removeSourceAfterImport {
-            try? FileManager.default.removeItem(at: request.url)
+    /// Removes an Inbox copy once it has been imported (or dropped). Records are never touched.
+    private func cleanUp(_ request: Request) {
+        if case .file(let url, removeSource: true) = request {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

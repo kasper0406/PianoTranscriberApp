@@ -6,8 +6,13 @@
 import SwiftUI
 
 /// A library row: thumbnail, title and details, with swipe-to-delete and a context menu.
+///
+/// A transcribed record opens the player. A recording that is saved but not transcribed yet
+/// says so in its details, and tapping it starts the transcription instead.
 struct TranscriptionRow: View {
     let record: TranscriptionRecord
+    /// Called when a record that is not transcribed is tapped.
+    let onTranscribe: () -> Void
     let onRename: () -> Void
     /// Called after the user confirmed the deletion.
     let onDelete: () -> Void
@@ -16,25 +21,19 @@ struct TranscriptionRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        NavigationLink(value: record) {
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                NotesThumbnail(id: record.id, eventsData: record.eventsData)
-                    .frame(width: 72, height: 48)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(record.title)
-                        .font(.headline)
-                        .lineLimit(2)
-                    details
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        Group {
+            if record.isTranscribed {
+                NavigationLink(value: record) {
+                    content
                 }
+            } else {
+                Button(action: onTranscribe) {
+                    content
+                }
+                // Not tinted like a link: it reads as a row, the details say what tapping does.
+                .buttonStyle(.plain)
+                .accessibilityHint("Transcribes the recording")
             }
-            .padding(.vertical, 2)
-            .accessibilityElement(children: .combine)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
@@ -48,8 +47,10 @@ struct TranscriptionRow: View {
             Button(action: onRename) {
                 Label("Rename", systemImage: "pencil")
             }
-            ShareLink(item: MidiExport(record: record), preview: SharePreview(record.title)) {
-                Label("Share MIDI", systemImage: "square.and.arrow.up")
+            if record.isTranscribed {
+                ShareLink(item: MidiExport(record: record), preview: SharePreview(record.title)) {
+                    Label("Share MIDI", systemImage: "square.and.arrow.up")
+                }
             }
             Divider()
             Button(role: .destructive) {
@@ -65,29 +66,86 @@ struct TranscriptionRow: View {
         ) {
             Button("Delete", role: .destructive, action: onDelete)
         } message: {
-            Text("The transcription and its audio will be deleted. This can't be undone.")
+            Text(record.isTranscribed
+                 ? "The transcription and its audio will be deleted. This can't be undone."
+                 : "The recording will be deleted. This can't be undone.")
         }
+    }
+
+    private var content: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            NotesThumbnail(id: record.id, eventsData: record.eventsData)
+                .frame(width: 72, height: 48)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(record.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                details
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var details: some View {
-        let date = Text(record.createdAt, format: .relative(presentation: .named))
-        let duration = Text(Self.formattedDuration(record.duration))
-            .accessibilityLabel(Duration.seconds(record.duration.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
-        let notes = Text("^[\(record.noteCount) note](inflect: true)")
+        let recorded = Label("Recorded", systemImage: "mic.fill")
+        // "3 hr. ago" rather than "3 hours ago", so the details usually fit on one line.
+        let date = Text(record.createdAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+        // Unknown (0) for a recording whose length could not be read before transcribing.
+        let duration: Text? = record.duration > 0 || record.isTranscribed
+            ? Text(Self.formattedDuration(record.duration))
+                .accessibilityLabel(Duration.seconds(record.duration.rounded()).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
+            : nil
+        let state = record.isTranscribed
+            ? Text("^[\(record.noteCount) note](inflect: true)")
+            : Text("Not transcribed")
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
+                if record.source == .recorded {
+                    recorded
+                }
                 date
                 duration
-                notes
+                state
             }
         } else {
-            HStack(spacing: 6) {
-                date
-                Text(verbatim: "·").accessibilityHidden(true)
-                duration.monospacedDigit()
-                Text(verbatim: "·").accessibilityHidden(true)
-                notes
+            let separator = Text(verbatim: "·").accessibilityHidden(true)
+            let glyph = recorded.labelStyle(.iconOnly).imageScale(.small)
+            // One line when it fits; otherwise the date and the rest on two lines, so nothing
+            // is truncated.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    if record.source == .recorded { glyph }
+                    date
+                    separator
+                    if let duration {
+                        duration.monospacedDigit()
+                        separator
+                    }
+                    state
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        if record.source == .recorded { glyph }
+                        date
+                    }
+                    HStack(spacing: 6) {
+                        if let duration {
+                            duration.monospacedDigit()
+                            separator
+                        }
+                        state
+                    }
+                }
             }
             .lineLimit(1)
         }
@@ -127,9 +185,15 @@ struct NotesThumbnail: View {
         }
         .background(.fill.tertiary, in: shape)
         .clipShape(shape)
-        .task(id: id) {
+        // Also redrawn when a recording is transcribed in place (same id, new events).
+        .task(id: ThumbnailKey(id: id, size: eventsData.count)) {
             thumbnail = await Thumbnail.make(from: eventsData)
         }
+    }
+
+    private struct ThumbnailKey: Hashable {
+        var id: UUID
+        var size: Int
     }
 
     /// Notes normalised to the unit square, at most `maximumNotes` of them.
