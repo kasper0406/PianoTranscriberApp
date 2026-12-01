@@ -18,6 +18,7 @@ struct PianoTranscriberApp: App {
         let container: ModelContainer
         let library: TranscriptionLibrary
         let importer: ImportController
+        let recorder: RecordingController
         /// Shared by every player screen; see `AudioManager`.
         let audioManager: AudioManager
         let startupError: String?
@@ -39,6 +40,7 @@ struct PianoTranscriberApp: App {
                 LibraryView(
                     library: services.library,
                     importer: services.importer,
+                    recorder: services.recorder,
                     audioManager: services.audioManager,
                     startupError: services.startupError
                 )
@@ -62,11 +64,11 @@ struct PianoTranscriberApp: App {
         do {
             let container = try ModelContainer(for: TranscriptionRecord.self)
             let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: TranscriptionLibrary.defaultAudioDirectory())
-            // No import can be running yet, so anything unreferenced is a leftover.
+            // No import or recording can be running yet, so anything unreferenced is a leftover
+            // (an abandoned recording that can still be read is recovered instead). Recordings
+            // that are saved but not transcribed are left for the user to transcribe.
             _ = try? library.removeOrphanedAudioFiles()
-            let importer = ImportController(library: library)
-            importer.removeStaleInboxFiles()
-            return .success(Services(container: container, library: library, importer: importer, audioManager: AudioManager(), startupError: nil))
+            return .success(services(container: container, library: library, startupError: nil))
         } catch {
             persistentError = error
         }
@@ -77,11 +79,25 @@ struct PianoTranscriberApp: App {
             let audioDirectory = FileManager.default.temporaryDirectory
                 .appending(path: "DisposableAudio-\(UUID().uuidString)", directoryHint: .isDirectory)
             let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: audioDirectory)
-            let importer = ImportController(library: library)
-            importer.removeStaleInboxFiles()
-            return .success(Services(container: container, library: library, importer: importer, audioManager: AudioManager(), startupError: message))
+            return .success(services(container: container, library: library, startupError: message))
         } catch {
             return .failure(StartupFailure(message: message + " " + error.localizedDescription))
         }
+    }
+
+    @MainActor
+    private static func services(container: ModelContainer, library: TranscriptionLibrary, startupError: String?) -> Services {
+        let importer = ImportController(library: library)
+        importer.removeStaleInboxFiles()
+        let audioManager = AudioManager()
+        let recorder = RecordingController(
+            recorder: SystemAudioRecorder(),
+            library: library,
+            // The player is closed while recording (the library is showing), but make sure its
+            // engine and session are released before the session is reconfigured.
+            releasePlayback: { audioManager.releaseResources() },
+            handOff: { record in importer.transcribe(record) }
+        )
+        return Services(container: container, library: library, importer: importer, recorder: recorder, audioManager: audioManager, startupError: startupError)
     }
 }

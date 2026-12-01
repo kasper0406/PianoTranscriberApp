@@ -11,6 +11,8 @@ import SwiftUI
 /// Ownership: the app-wide `AudioManager` is shared by all players (one engine, one set of piano
 /// samples, one audio session); each player owns its `RollPlayback`, which stages the
 /// transcription on the shared manager and registers itself as the manager's transport.
+/// Opening the screen only stages: the audio session is activated and the engine started by the
+/// first Play, so merely looking at a transcription does not interrupt other apps' audio.
 /// Leaving the screen stops playback and releases the audio engine and session.
 struct PlayerView: View {
     let record: TranscriptionRecord
@@ -96,7 +98,6 @@ struct PlayerView: View {
         guard let transcription, audioManager.originalAudioFile == nil else { return }
         let position = playback.position
         do {
-            try audioManager.setupIfNeeded()
             try playback.load(transcription, on: audioManager)
             playback.seek(to: position)
         } catch {
@@ -106,11 +107,6 @@ struct PlayerView: View {
 
     private func load() async {
         guard transcription == nil, loadError == nil else { return }
-        do {
-            try audioManager.setupIfNeeded()
-        } catch {
-            playbackError = error.localizedDescription
-        }
         do {
             transcription = try await library.transcription(for: record)
         } catch {

@@ -9,7 +9,7 @@ import SwiftData
 /// Where the audio of a saved transcription came from.
 enum TranscriptionSource: String, Codable, Sendable {
     case imported
-    /// Reserved for the recording feature.
+    /// Recorded with the microphone in the app; the library's file is the only copy.
     case recorded
 }
 
@@ -32,6 +32,11 @@ final class TranscriptionRecord {
     var modelIdentifier: String
     /// `TranscriptionEvents` encoded with `TranscriptionEvents.encoded()`.
     @Attribute(.externalStorage) var eventsData: Data
+    /// False for a recording that is saved but whose transcription has not succeeded yet (it was
+    /// cancelled, failed, or the app was closed meanwhile): it has no notes and no model, and the
+    /// library offers to transcribe it instead of opening the player. The default lets stores
+    /// written before this property existed open unchanged (all their records are transcribed).
+    var isTranscribed: Bool = true
 
     var source: TranscriptionSource {
         TranscriptionSource(rawValue: sourceRawValue) ?? .imported
@@ -46,7 +51,8 @@ final class TranscriptionRecord {
         audioFilename: String,
         noteCount: Int,
         modelIdentifier: String,
-        eventsData: Data
+        eventsData: Data,
+        isTranscribed: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -57,6 +63,7 @@ final class TranscriptionRecord {
         self.noteCount = noteCount
         self.modelIdentifier = modelIdentifier
         self.eventsData = eventsData
+        self.isTranscribed = isTranscribed
     }
 }
 

@@ -9,17 +9,23 @@ import SwiftData
 
 enum LibraryError: LocalizedError {
     case audioCopyFailed(Error)
+    case recordingNotMoved(Error)
     case saveFailed(Error)
     case eventsUnreadable(Error)
+    case audioUnreadable
 
     var errorDescription: String? {
         switch self {
         case .audioCopyFailed(let error):
             "The audio file could not be copied into the app: \(error.localizedDescription)"
+        case .recordingNotMoved(let error):
+            "The recording could not be added to the library: \(error.localizedDescription)"
         case .saveFailed(let error):
             "The library could not be saved: \(error.localizedDescription)"
         case .eventsUnreadable(let error):
             "The saved notes could not be read: \(error.localizedDescription)"
+        case .audioUnreadable:
+            "The audio file could not be read."
         }
     }
 }
@@ -27,8 +33,14 @@ enum LibraryError: LocalizedError {
 /// Saved transcriptions: the SwiftData records plus their audio files.
 ///
 /// Every audio file belongs to exactly one record and is stored under a UUID-based name in
-/// `audioDirectory`; records keep only that file name. Imports copy the source first and
-/// transcribe the copy, so security-scoped access is only needed while copying.
+/// `audioDirectory`; records keep only that file name.
+///
+/// Imports copy the source first, transcribe the copy and save a record only on success: the
+/// user still has the source, so a failed import leaves nothing behind. Recordings are the only
+/// copy of a performance, so they are saved first and transcribed second: the finished file is
+/// adopted in place and its record saved as not transcribed (`isTranscribed == false`), and
+/// `transcribe(_:transcribe:)` fills in the notes later. A failed, cancelled or interrupted
+/// transcription leaves the record and its audio as they were.
 @MainActor
 final class TranscriptionLibrary {
     /// Transcribes the audio at the given URL (the library's own copy). Throws
@@ -38,6 +50,10 @@ final class TranscriptionLibrary {
     let modelContext: ModelContext
     let audioDirectory: URL
     let modelIdentifier: String
+
+    /// Files in the audio directory that belong to work in progress (a recording, an import being
+    /// transcribed) and have no record yet; the orphan sweep leaves them alone.
+    private var filesInUse: Set<String> = []
 
     init(modelContext: ModelContext, audioDirectory: URL, modelIdentifier: String = TranscriptionEngine.modelIdentifier) throws {
         self.modelContext = modelContext
@@ -57,6 +73,116 @@ final class TranscriptionLibrary {
         audioDirectory.appending(path: record.audioFilename, directoryHint: .notDirectory)
     }
 
+    // MARK: - Recording
+
+    /// Recordings are AAC in an MPEG-4 container; `AVAudioRecorder` picks the container from this.
+    static let recordingExtension = "m4a"
+
+    /// Recordings shorter than this are not worth keeping (nothing useful to transcribe).
+    static let minimumRecordingDuration: TimeInterval = 1
+
+    private static let recordingSuffix = ".recording.\(recordingExtension)"
+
+    /// A new file for a recording in progress: hidden, in the audio directory (so adopting it is
+    /// a rename) and protected from `removeOrphanedAudioFiles` until it is saved or discarded.
+    /// One left behind by a killed app is recovered or swept at the next launch (see
+    /// `removeOrphanedAudioFiles`).
+    func makeRecordingURL() -> URL {
+        let name = ".\(UUID().uuidString)\(Self.recordingSuffix)"
+        filesInUse.insert(name)
+        return audioDirectory.appending(path: name, directoryHint: .notDirectory)
+    }
+
+    /// Removes a recording made with `makeRecordingURL()` that is not wanted.
+    func discardRecording(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        filesInUse.remove(url.lastPathComponent)
+    }
+
+    /// Adopts a finished recording made with `makeRecordingURL()` and saves it right away as a
+    /// record that is not transcribed yet (no notes), with the `recorded` source. Transcribe it
+    /// afterwards with `transcribe(_:transcribe:)`.
+    ///
+    /// - Parameter duration: The length in seconds, or nil if it could not be read (stored as 0
+    ///   until a transcription reads it again).
+    /// - Throws: If the file cannot be renamed or the record cannot be saved. The recording is
+    ///   then left under its own name and still protected from the sweep, which tries to recover
+    ///   it at the next launch; it is never deleted here.
+    func saveRecording(at recordingURL: URL, title: String, duration: Double?, createdAt: Date = .now) throws -> TranscriptionRecord {
+        let id = UUID()
+        let filename = "\(id.uuidString).\(Self.recordingExtension)"
+        let audioURL = audioDirectory.appending(path: filename, directoryHint: .notDirectory)
+        let fileManager = FileManager.default
+        do {
+            try fileManager.moveItem(at: recordingURL, to: audioURL)
+        } catch {
+            throw LibraryError.recordingNotMoved(error)
+        }
+        let record = TranscriptionRecord(
+            id: id,
+            title: title,
+            createdAt: createdAt,
+            duration: duration ?? 0,
+            source: .recorded,
+            audioFilename: filename,
+            noteCount: 0,
+            modelIdentifier: "",
+            eventsData: try TranscriptionEvents(notes: [], pedals: []).encoded(),
+            isTranscribed: false
+        )
+        modelContext.insert(record)
+        do {
+            try save()
+        } catch {
+            // Back under the recording's name, where the next launch's sweep recovers it.
+            try? fileManager.moveItem(at: audioURL, to: recordingURL)
+            throw error
+        }
+        filesInUse.remove(recordingURL.lastPathComponent)
+        return record
+    }
+
+    /// Transcribes a saved record's audio and stores the notes in the record, marking it
+    /// transcribed. Used for recordings saved with `saveRecording`, which are transcribed after
+    /// they are saved (and again whenever the user retries).
+    ///
+    /// If transcribing or saving fails, or the calling task is cancelled, the record and its
+    /// audio stay exactly as they were.
+    func transcribe(_ record: TranscriptionRecord, transcribe: Transcribe) async throws {
+        let audioURL = audioURL(for: record)
+        try Task.checkCancellation()
+        let transcription = try await transcribe(audioURL)
+        // Cancelled after the engine finished, or the record was deleted meanwhile.
+        try Task.checkCancellation()
+        guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
+
+        let eventsData = try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals).encoded()
+        let duration = try? await Self.duration(of: audioURL)
+        try Task.checkCancellation()
+        guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
+        record.eventsData = eventsData
+        record.noteCount = transcription.notes.count
+        record.modelIdentifier = modelIdentifier
+        if let duration {
+            record.duration = duration
+        }
+        record.isTranscribed = true
+        // On failure `save()` rolls back, so the record is not transcribed again.
+        try save()
+    }
+
+    /// "Recording 1 Dec, 20:15" ("Recording Dec 1, 8:15 PM" in the US): day, abbreviated month
+    /// and time in the user's format, without the year, so it fits on one line in the library.
+    /// Day and time are formatted separately because the combined format reads "1 Dec at 20:15".
+    static func recordingTitle(for date: Date, locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        var calendar = Calendar(identifier: locale.calendar.identifier)
+        calendar.timeZone = timeZone
+        let base = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+        let day = date.formatted(base.day().month(.abbreviated))
+        let time = date.formatted(base.hour().minute())
+        return String(localized: "Recording \(day), \(time)", comment: "Default title of a recording: day and month, then time")
+    }
+
     // MARK: - Import
 
     /// Copies `sourceURL` into the library, transcribes the copy and saves a record for it.
@@ -73,6 +199,8 @@ final class TranscriptionLibrary {
         let fileExtension = sourceURL.pathExtension.lowercased()
         let filename = fileExtension.isEmpty ? id.uuidString : "\(id.uuidString).\(fileExtension)"
         let audioURL = audioDirectory.appending(path: filename, directoryHint: .notDirectory)
+        filesInUse.insert(filename)
+        defer { filesInUse.remove(filename) }
 
         do {
             try await Self.copyAtomically(from: sourceURL, to: audioURL)
@@ -82,20 +210,34 @@ final class TranscriptionLibrary {
             throw LibraryError.audioCopyFailed(error)
         }
 
+        return try await transcribeAndSave(
+            id: id, audioURL: audioURL, title: title ?? Self.defaultTitle(for: sourceURL), source: source, transcribe: transcribe
+        )
+    }
+
+    /// Transcribes `audioURL` (already in the audio directory) and saves a record for it. On any
+    /// failure or cancellation the file is removed and nothing is saved.
+    private func transcribeAndSave(
+        id: UUID,
+        audioURL: URL,
+        title: String,
+        source: TranscriptionSource,
+        transcribe: Transcribe
+    ) async throws -> TranscriptionRecord {
         do {
             try Task.checkCancellation()
             let transcription = try await transcribe(audioURL)
             // Cancelled after the engine finished: don't save the result.
             try Task.checkCancellation()
 
-            let duration = await Self.duration(of: audioURL)
+            let duration = (try? await Self.duration(of: audioURL)) ?? 0
             let record = TranscriptionRecord(
                 id: id,
-                title: title ?? Self.defaultTitle(for: sourceURL),
+                title: title,
                 createdAt: .now,
                 duration: duration,
                 source: source,
-                audioFilename: filename,
+                audioFilename: audioURL.lastPathComponent,
                 noteCount: transcription.notes.count,
                 modelIdentifier: modelIdentifier,
                 eventsData: try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals).encoded()
@@ -170,10 +312,16 @@ final class TranscriptionLibrary {
         }
     }
 
-    /// Duration from the file header, or 0 if it cannot be read.
+    /// Duration from the file header, off the main actor. Throws if the file cannot be read: an
+    /// unknown duration is not a short one.
     @concurrent
-    nonisolated static func duration(of url: URL) async -> Double {
-        guard let file = try? AVAudioFile(forReading: url), file.fileFormat.sampleRate > 0 else { return 0 }
+    nonisolated static func duration(of url: URL) async throws -> Double {
+        try probeDuration(of: url)
+    }
+
+    private nonisolated static func probeDuration(of url: URL) throws -> Double {
+        let file = try AVAudioFile(forReading: url)
+        guard file.fileFormat.sampleRate > 0 else { throw LibraryError.audioUnreadable }
         return Double(file.length) / file.fileFormat.sampleRate
     }
 
@@ -213,9 +361,15 @@ final class TranscriptionLibrary {
         try? FileManager.default.removeItem(at: audioURL)
     }
 
-    /// Removes files in the audio directory that no record refers to: leftovers of imports that
-    /// were interrupted (e.g. the app was killed mid-transcription). Call it when no import is
-    /// running, i.e. at launch. Returns the removed file names.
+    /// Cleans up the audio directory at launch. A file that a record refers to, or that belongs
+    /// to a recording or import still in progress, is never touched. Of the rest:
+    /// - a recording left under its in-progress name (the app was killed while recording, or
+    ///   saving it failed) is recovered as a record that is not transcribed, if it is a readable
+    ///   recording of at least `minimumRecordingDuration`;
+    /// - everything else is removed: leftovers of interrupted imports (the user still has the
+    ///   source) and recordings that cannot be read or are too short.
+    ///
+    /// Returns the removed file names.
     @discardableResult
     func removeOrphanedAudioFiles() throws -> [String] {
         var descriptor = FetchDescriptor<TranscriptionRecord>()
@@ -223,12 +377,40 @@ final class TranscriptionLibrary {
         let referenced = Set(try modelContext.fetch(descriptor).map(\.audioFilename))
         let fileManager = FileManager.default
         var removed: [String] = []
-        for name in try fileManager.contentsOfDirectory(atPath: audioDirectory.path(percentEncoded: false)) where !referenced.contains(name) {
-            if (try? fileManager.removeItem(at: audioDirectory.appending(path: name, directoryHint: .notDirectory))) != nil {
+        for name in try fileManager.contentsOfDirectory(atPath: audioDirectory.path(percentEncoded: false))
+        where !referenced.contains(name) && !filesInUse.contains(name) {
+            let url = audioDirectory.appending(path: name, directoryHint: .notDirectory)
+            if name.hasSuffix(Self.recordingSuffix) {
+                switch recoverRecording(at: url) {
+                case .recovered, .kept: continue
+                case .unusable: break
+                }
+            }
+            if (try? fileManager.removeItem(at: url)) != nil {
                 removed.append(name)
             }
         }
         return removed.sorted()
+    }
+
+    private enum Recovery {
+        case recovered
+        /// Usable but could not be saved now; left for the next launch.
+        case kept
+        case unusable
+    }
+
+    private func recoverRecording(at url: URL) -> Recovery {
+        guard let duration = try? Self.probeDuration(of: url), duration >= Self.minimumRecordingDuration else {
+            return .unusable
+        }
+        let createdAt = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .now
+        do {
+            _ = try saveRecording(at: url, title: Self.recordingTitle(for: createdAt), duration: duration, createdAt: createdAt)
+            return .recovered
+        } catch {
+            return .kept
+        }
     }
 
     private func save() throws {

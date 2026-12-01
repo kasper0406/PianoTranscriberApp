@@ -101,7 +101,7 @@ final class AudioManager: PlaybackEngine {
     weak var transport: PlaybackTransport?
 
     private var observations: [NotificationObservation] = []
-    /// The engine is running and the audio session active (see `setupIfNeeded` / `releaseResources`).
+    /// The engine is running and the audio session active (see `setup` / `releaseResources`).
     private var isSetUp = false
     private var isInstrumentLoaded = false
 
@@ -150,28 +150,33 @@ final class AudioManager: PlaybackEngine {
         }
     }
 
+    /// Activates the playback audio session and starts the engine. The `.playback` category is
+    /// not mixable, so this interrupts other apps' audio: `play()` calls it when the user starts
+    /// playback, never staging or opening the player.
     func setup() throws {
-        try engine.start()
-
-        // Load the instrument (it stays loaded when the engine is stopped and restarted)
-        if !isInstrumentLoaded {
-            guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
-                throw AudioManagerError.pianoSamplesMissing
-            }
-            try sampler.loadInstrument(at: pianoSamplesUrl)
-            isInstrumentLoaded = true
-        }
-
         try audioSession.setCategory(.playback, mode: .default)
         try audioSession.setActive(true)
+        try engine.start()
+        try loadInstrumentIfNeeded()
         isSetUp = true
     }
 
-    /// Runs `setup()` the first time playback is needed (not at launch, so merely opening the
-    /// app does not interrupt other apps' audio). Later calls do nothing once it has succeeded.
+    /// Runs `setup()` unless it has succeeded since the last `releaseResources()`.
     func setupIfNeeded() throws {
         guard !isSetUp else { return }
         try setup()
+    }
+
+    /// Loads the piano samples into the sampler, once (they stay loaded when the engine is
+    /// stopped and restarted). Needs neither a running engine nor an active session, so staging
+    /// does it and the first Play does not wait for it.
+    private func loadInstrumentIfNeeded() throws {
+        guard !isInstrumentLoaded else { return }
+        guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
+            throw AudioManagerError.pianoSamplesMissing
+        }
+        try sampler.loadInstrument(at: pianoSamplesUrl)
+        isInstrumentLoaded = true
     }
 
     private func observeAudioSession() {
@@ -281,12 +286,15 @@ final class AudioManager: PlaybackEngine {
     }
 
     /// Loads the original audio and the transcribed notes/pedal for playback from time 0.
+    /// Neither activates the audio session nor starts the engine (`play()` does).
     ///
     /// Atomic: everything is prepared first and published only on success. On failure the
     /// previous transcription is unstaged too, so nothing of it can be played or exported.
     func stage(_ transcription: Transcription) throws {
         pause()
         resumeAfterInterruption = false
+        // A failure here is reported by `play()`, which tries again; the notes can still be shown.
+        try? loadInstrumentIfNeeded()
 
         let audioFile: AVAudioFile
         let newSequencer = AVAudioSequencer(audioEngine: engine)
@@ -328,10 +336,10 @@ final class AudioManager: PlaybackEngine {
         pedals = []
     }
 
-    /// Starts both sources from the sequencer's current position.
+    /// Starts both sources from the sequencer's current position, activating the audio session
+    /// and starting the engine first if needed (the first play after staging or a release).
     func play() throws {
-        // The engine is stopped while no player screen is open (see `releaseResources`).
-        if !engine.isRunning {
+        if !isSetUp || !engine.isRunning {
             try setup()
         }
         // An explicit play supersedes a pending resume, so a later pause by the user sticks.
@@ -362,7 +370,7 @@ final class AudioManager: PlaybackEngine {
 
     /// Called when the player screen goes away: stops playback, drops the staged transcription
     /// (and with it the open audio file), stops the engine and deactivates the audio session so
-    /// other apps' audio can resume. `setupIfNeeded()` (also done by `play()`) brings it back.
+    /// other apps' audio can resume. The next `play()` brings them back.
     func releaseResources() {
         stop()
         unstage()

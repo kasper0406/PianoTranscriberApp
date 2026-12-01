@@ -51,6 +51,10 @@
 		C0DEC0DE000000000000003C /* EditorDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000003B /* EditorDesign.swift */; };
 		C0DEC0DE000000000000003E /* RibbonDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000003D /* RibbonDesign.swift */; };
 		C0DEC0DE0000000000000040 /* RollDesignsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000003F /* RollDesignsTests.swift */; };
+		C0DEC0DE0000000000000042 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000041 /* AudioRecorder.swift */; };
+		C0DEC0DE0000000000000044 /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000043 /* RecordingController.swift */; };
+		C0DEC0DE0000000000000046 /* RecordingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000045 /* RecordingView.swift */; };
+		C0DEC0DE0000000000000048 /* RecordingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000047 /* RecordingTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -121,6 +125,10 @@
 		C0DEC0DE000000000000003B /* EditorDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorDesign.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000003D /* RibbonDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RibbonDesign.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000003F /* RollDesignsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollDesignsTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000041 /* AudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRecorder.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000043 /* RecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000045 /* RecordingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingView.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000047 /* RecordingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -207,6 +215,7 @@
 				C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */,
 				C0DEC0DE0000000000000037 /* PianoRollEngineTests.swift */,
 				C0DEC0DE000000000000003F /* RollDesignsTests.swift */,
+				C0DEC0DE0000000000000047 /* RecordingTests.swift */,
 				C0DEC0DE000000000000000E /* Fixtures */,
 			);
 			path = PianoTranscriberTests;
@@ -240,6 +249,9 @@
 				C0DEC0DE0000000000000018 /* TranscriptionRow.swift */,
 				C0DEC0DE000000000000001A /* MidiExport.swift */,
 				C0DEC0DE000000000000001C /* RenameAlert.swift */,
+				C0DEC0DE0000000000000041 /* AudioRecorder.swift */,
+				C0DEC0DE0000000000000043 /* RecordingController.swift */,
+				C0DEC0DE0000000000000045 /* RecordingView.swift */,
 			);
 			path = Library;
 			sourceTree = "<group>";
@@ -418,6 +430,9 @@
 				C0DEC0DE0000000000000019 /* TranscriptionRow.swift in Sources */,
 				C0DEC0DE000000000000001B /* MidiExport.swift in Sources */,
 				C0DEC0DE000000000000001D /* RenameAlert.swift in Sources */,
+				C0DEC0DE0000000000000042 /* AudioRecorder.swift in Sources */,
+				C0DEC0DE0000000000000044 /* RecordingController.swift in Sources */,
+				C0DEC0DE0000000000000046 /* RecordingView.swift in Sources */,
 				C0DEC0DE000000000000001F /* PlayerView.swift in Sources */,
 				C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */,
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
@@ -454,6 +469,7 @@
 				C0DEC0DE0000000000000021 /* TranscriptionLibraryTests.swift in Sources */,
 				C0DEC0DE0000000000000038 /* PianoRollEngineTests.swift in Sources */,
 				C0DEC0DE0000000000000040 /* RollDesignsTests.swift in Sources */,
+				C0DEC0DE0000000000000048 /* RecordingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -618,6 +634,7 @@
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "The microphone is used to record piano for transcription. Recordings stay on this device and are only used to transcribe the piano.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -654,6 +671,7 @@
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "The microphone is used to record piano for transcription. Recordings stay on this device and are only used to transcribe the piano.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
