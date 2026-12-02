@@ -100,18 +100,25 @@ struct RollDragHandler {
 }
 
 /// A group of mutually exclusive options a design adds to the transport's ••• menu.
-struct RollAccessorySection: Identifiable {
-    struct Option: Identifiable {
+///
+/// Equatable on what the menu shows (not on `select`), so the menu can tell whether it needs to
+/// be rebuilt; see `TransportMoreMenu`.
+struct RollAccessorySection: Identifiable, Equatable {
+    struct Option: Identifiable, Equatable {
         let id: String
-        let title: LocalizedStringKey
+        let title: LocalizedStringResource
     }
 
     let id: String
-    let title: LocalizedStringKey
+    let title: LocalizedStringResource
     let options: [Option]
     /// The checked option, nil when none applies (e.g. a manual zoom).
     let selectedID: String?
     let select: @MainActor (String) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.title == rhs.title && lhs.options == rhs.options && lhs.selectedID == rhs.selectedID
+    }
 }
 
 /// What the middle of the transport row shows.

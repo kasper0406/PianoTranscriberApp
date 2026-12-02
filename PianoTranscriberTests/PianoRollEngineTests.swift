@@ -667,3 +667,49 @@ final class RollDesignSelectionTests: XCTestCase {
         }
     }
 }
+
+// MARK: - ••• menu
+
+/// The ••• menu is rebuilt only when something it shows changes: a `Menu` whose content is
+/// invalidated while it is open (the transport bar redraws ~10x a second during playback) drops taps.
+@MainActor
+final class TransportMoreMenuTests: XCTestCase {
+    private func menu(_ playback: RollPlayback, design: any RollDesign, audio: AudioSelector = .midi,
+                      selected: RollDesignID = .waterfall) -> TransportMoreMenu {
+        TransportMoreMenu(
+            model: .init(inlineAudio: false, isSlim: false, sections: design.accessorySections,
+                         audioSelection: audio, designSelection: selected),
+            setAudio: { _ in }, setDesign: { _ in }, selectOption: { _, _ in }
+        )
+    }
+
+    func testMenuIsUnchangedWhileOnlyThePlaybackPositionAdvances() throws {
+        let engine = FakePlaybackEngine()
+        let clock = TestClock()
+        let playback = RollPlayback(now: { clock.now })
+        try playback.load(Transcription(audioFileUrl: dummyURL, notes: [note(1, 2, 60), note(3, 4, 64)]), on: engine)
+        let designs: [any RollDesign] = [WaterfallDesign(playback: playback), EditorDesign(playback: playback), RibbonDesign(playback: playback)]
+        playback.play()
+        for design in designs {
+            let before = menu(playback, design: design, selected: design.id)
+            let positionBefore = playback.position
+            engine.advance(1.5)
+            clock.now += 1.5
+            XCTAssertNotEqual(playback.position, positionBefore)
+            let after = menu(playback, design: design, selected: design.id)
+            XCTAssertTrue(before == after, "\(design.id) menu changed with the position")
+        }
+    }
+
+    func testMenuChangesWhenWhatItShowsChanges() throws {
+        let engine = FakePlaybackEngine()
+        let playback = RollPlayback()
+        try playback.load(Transcription(audioFileUrl: dummyURL, notes: [note(1, 2, 60)]), on: engine)
+        let waterfall = WaterfallDesign(playback: playback)
+        let base = menu(playback, design: waterfall)
+        XCTAssertFalse(base == menu(playback, design: waterfall, audio: .mix))
+        XCTAssertFalse(base == menu(playback, design: waterfall, selected: .editor))
+        waterfall.setRangeMode(.all)
+        XCTAssertFalse(base == menu(playback, design: waterfall), "The checked Keys option is part of the menu")
+    }
+}

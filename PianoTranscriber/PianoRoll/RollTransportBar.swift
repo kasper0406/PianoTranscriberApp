@@ -199,29 +199,95 @@ struct RollTransportBar: View {
     }
 
     private func moreMenu(inlineAudio: Bool) -> some View {
+        let design = design
+        return TransportMoreMenu(
+            model: TransportMoreMenu.Model(
+                inlineAudio: inlineAudio,
+                isSlim: isSlim,
+                sections: design.accessorySections,
+                audioSelection: audioSelection,
+                designSelection: designSelection
+            ),
+            setAudio: { audioSelection = $0 },
+            setDesign: { designSelection = $0 },
+            selectOption: { sectionID, optionID in
+                design.accessorySections.first { $0.id == sectionID }?.select(optionID)
+            }
+        )
+        // Skips the menu's body while only the clock advances (see `TransportMoreMenu`).
+        .equatable()
+    }
+
+    private var audioPicker: some View {
+        AudioSourcePicker(selection: $audioSelection)
+    }
+}
+
+private struct AudioSourcePicker: View {
+    @Binding var selection: AudioSelector
+
+    var body: some View {
+        Picker("Audio", selection: $selection) {
+            Text("Midi").tag(AudioSelector.midi)
+            Text("Original").tag(AudioSelector.original)
+            Text("Mix").tag(AudioSelector.mix)
+        }
+    }
+}
+
+/// The round ••• menu: audio source, the design's options and the design picker.
+///
+/// It lives in its own view, with only plain values as input, because the transport bar's body
+/// is re-evaluated ~10x a second while playing (time labels, scrubber, dynamic). A `Menu` whose
+/// content is rebuilt while its UIKit context menu is open drops taps, so selecting an item did
+/// nothing during playback. The bar wraps this in `.equatable()`: `==` compares `model` only
+/// (never the closures), so the body does not run again until something the menu shows changes.
+struct TransportMoreMenu: View, Equatable {
+    /// Everything the menu shows. Nothing here depends on the playback position.
+    struct Model: Equatable {
+        var inlineAudio: Bool
+        var isSlim: Bool
+        var sections: [RollAccessorySection]
+        var audioSelection: AudioSelector
+        var designSelection: RollDesignID
+        var designs: [RollDesignID] = RollDesignID.available
+    }
+
+    nonisolated let model: Model
+    let setAudio: @MainActor (AudioSelector) -> Void
+    let setDesign: @MainActor (RollDesignID) -> Void
+    let selectOption: @MainActor (_ sectionID: String, _ optionID: String) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model == rhs.model }
+
+    private var size: CGFloat { model.isSlim ? 44 : 58 }
+
+    var body: some View {
         Menu {
-            if !inlineAudio {
-                audioPicker
+            if !model.inlineAudio {
+                AudioSourcePicker(selection: Binding(get: { model.audioSelection }, set: setAudio))
                     .pickerStyle(.inline)
             }
-            ForEach(design.accessorySections) { section in
-                Section(section.title) {
+            ForEach(model.sections) { section in
+                Section {
                     ForEach(section.options) { option in
                         Button {
-                            section.select(option.id)
+                            selectOption(section.id, option.id)
                         } label: {
                             if option.id == section.selectedID {
-                                Label(option.title, systemImage: "checkmark")
+                                Label { Text(option.title) } icon: { Image(systemName: "checkmark") }
                             } else {
                                 Text(option.title)
                             }
                         }
                     }
+                } header: {
+                    Text(section.title)
                 }
             }
-            if RollDesignID.available.count > 1 {
-                Picker("Design", selection: $designSelection) {
-                    ForEach(RollDesignID.available) { id in
+            if model.designs.count > 1 {
+                Picker("Design", selection: Binding(get: { model.designSelection }, set: setDesign)) {
+                    ForEach(model.designs) { id in
                         Text(id.title).tag(id)
                     }
                 }
@@ -231,20 +297,12 @@ struct RollTransportBar: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: isSlim ? Self.target : 58, height: isSlim ? Self.target : 58)
+                .frame(width: size, height: size)
                 .contentShape(Circle())
                 .floatingGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("More Options")
-    }
-
-    private var audioPicker: some View {
-        Picker("Audio", selection: $audioSelection) {
-            Text("Midi").tag(AudioSelector.midi)
-            Text("Original").tag(AudioSelector.original)
-            Text("Mix").tag(AudioSelector.mix)
-        }
     }
 }
 

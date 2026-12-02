@@ -62,6 +62,7 @@ struct RollCanvasView: View {
         }
         .accessibilityElement()
         .accessibilityLabel(Text("Piano roll"))
+        .accessibilityIdentifier("piano-roll-\(design.id.rawValue)")
         .accessibilityValue(Text(accessibilityValue))
         .accessibilityHint(Text("Swipe up or down to move 5 seconds."))
         .accessibilityAddTraits(.updatesFrequently)

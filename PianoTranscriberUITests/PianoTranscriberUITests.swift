@@ -30,6 +30,35 @@ final class PianoTranscriberUITests: XCTestCase {
         // Use XCTAssert and related functions to verify your tests produce the correct results.
     }
 
+    /// Regression: during playback the transport bar redraws ~10x a second, and the ••• menu
+    /// used to be rebuilt with it, so taps on its items were dropped. Needs a saved transcription.
+    func testMoreMenuSelectsDesignWhilePlaying() throws {
+        try checkMoreMenuSelectsDesignWhilePlaying(orientation: "portrait")
+    }
+
+    func testMoreMenuSelectsDesignWhilePlayingInLandscape() throws {
+        try checkMoreMenuSelectsDesignWhilePlaying(orientation: "landscape")
+    }
+
+    private func checkMoreMenuSelectsDesignWhilePlaying(orientation: String) throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTAutoplay", "YES", "-PTDesign", "waterfall",
+                                "-PTOrientation", orientation]
+        app.launch()
+
+        XCTAssertTrue(app.otherElements["piano-roll-waterfall"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Pause"].exists, "Playback should be running")
+
+        for (title, id) in [("Editor", "editor"), ("Ribbon", "ribbon"), ("Waterfall", "waterfall")] {
+            app.buttons["More Options"].firstMatch.tap()
+            let item = app.buttons[title].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "\(title) in the menu")
+            item.tap()
+            XCTAssertTrue(app.otherElements["piano-roll-\(id)"].waitForExistence(timeout: 5), "Selecting \(title) while playing switches the design")
+            XCTAssertTrue(app.buttons["Pause"].exists, "Still playing")
+        }
+    }
+
     func testLaunchPerformance() throws {
         if #available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 7.0, *) {
             // This measures how long it takes to launch your application.
