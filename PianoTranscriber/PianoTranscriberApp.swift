@@ -46,11 +46,7 @@ struct PianoTranscriberApp: App {
                 )
                 .modelContainer(services.container)
             case .failure(let failure):
-                ContentUnavailableView(
-                    "Can't Open the Library",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(failure.message)
-                )
+                StartupFailureView(message: failure.message)
             }
         }
     }
@@ -61,6 +57,19 @@ struct PianoTranscriberApp: App {
     @MainActor
     private static func makeServices() -> Result<Services, StartupFailure> {
         let persistentError: Error
+        #if DEBUG
+        if DebugLaunchOptions.usesEmptyLibrary {
+            do {
+                let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let audioDirectory = FileManager.default.temporaryDirectory
+                    .appending(path: "DebugAudio-\(UUID().uuidString)", directoryHint: .isDirectory)
+                let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: audioDirectory)
+                return .success(services(container: container, library: library, startupError: nil))
+            } catch {
+                return .failure(StartupFailure(message: error.localizedDescription))
+            }
+        }
+        #endif
         do {
             let container = try ModelContainer(for: TranscriptionRecord.self)
             let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: TranscriptionLibrary.defaultAudioDirectory())
@@ -101,3 +110,35 @@ struct PianoTranscriberApp: App {
         return Services(container: container, library: library, importer: importer, recorder: recorder, audioManager: audioManager, startupError: startupError)
     }
 }
+
+/// Shown when no library can be opened at all; the launch screen fades into it.
+private struct StartupFailureView: View {
+    let message: String
+
+    @State private var isLaunching = true
+
+    var body: some View {
+        ContentUnavailableView(
+            "Can't Open the Library",
+            systemImage: "exclamationmark.triangle",
+            description: Text(message)
+        )
+        .overlay {
+            if isLaunching {
+                LaunchCurtain(destination: nil, isReady: true) {
+                    isLaunching = false
+                }
+            }
+        }
+    }
+}
+
+#if DEBUG
+extension DebugLaunchOptions {
+    /// `-PTEmptyLibrary YES` starts with an empty in-memory library (the saved one is untouched),
+    /// to look at the empty state.
+    static var usesEmptyLibrary: Bool {
+        UserDefaults.standard.bool(forKey: "PTEmptyLibrary")
+    }
+}
+#endif

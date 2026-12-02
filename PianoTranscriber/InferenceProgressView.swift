@@ -15,81 +15,40 @@ enum InferenceProgress {
     case eventizing
 }
 
-struct InferenceProgressView: View {
-    let progress: InferenceProgress
-    var onCancel: (() -> Void)? = nil
+/// The transcribing screen's line of text for the current stage, cross-faded as it changes, with
+/// a plain progress bar under Reduce Motion (where the cat stays still).
+struct TranscribingStatus: View {
+    let stage: ProcessingStage
+    let progress: Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack {
-            Spacer()
-            catImage
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 480)
-                .padding()
-                .accessibilityElement()
-                .accessibilityLabel("Transcribing")
-                .accessibilityValue(accessibilityProgress)
-            if let onCancel {
-                Button("Cancel", action: onCancel)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .padding()
+        VStack(spacing: 16) {
+            ZStack {
+                Text(line)
+                    .id(stage)
+                    .transition(.opacity)
             }
-            Spacer()
+            .font(.title3.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .animation(.easeInOut(duration: 0.25), value: stage)
+
+            if reduceMotion {
+                ProgressView(value: stage == .listening ? 0 : progress)
+                    .frame(maxWidth: 260)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(UIColor.systemBackground))
-        .edgesIgnoringSafeArea(.all)
+        // The cat carries the stage and percentage for VoiceOver.
+        .accessibilityHidden(true)
     }
 
-    private var catImage: Image {
-        switch progress {
-        case .loadingAudio:
-            Image("SmileNoEars")
-        case .inferring(let percentage):
-            Image("CatInfer_\(Self.inferenceFrame(percentage))_\(Self.inferenceFrameCount)")
-        case .notRunning, .stiching, .eventizing:
-            // .notRunning: copying the file before, or saving after, the model runs.
-            Image("SmileWithEars")
+    private var line: LocalizedStringKey {
+        switch stage {
+        case .listening: "Listening…"
+        case .thinking: "Working out the notes…"
+        case .writing: "Writing them down…"
+        case .done: "Done"
         }
-    }
-
-    private static let inferenceFrameCount = 13
-
-    private static func inferenceFrame(_ percentage: Double) -> Int {
-        min(max(Int(round(percentage * Double(inferenceFrameCount))), 0), inferenceFrameCount)
-    }
-
-    private var accessibilityProgress: Text {
-        switch progress {
-        case .inferring(let percentage):
-            Text(min(max(percentage, 0), 1), format: .percent.precision(.fractionLength(0)))
-        case .eventizing, .stiching:
-            Text("Finishing")
-        case .loadingAudio, .notRunning:
-            Text("Preparing")
-        }
-    }
-}
-
-/// The transcribing screen presented from the library while an import runs; failures are
-/// reported in an alert from here, and acknowledging it closes the screen.
-struct TranscribingView: View {
-    let importer: ImportController
-
-    var body: some View {
-        InferenceProgressView(progress: importer.transcriber.progress) {
-            importer.cancel()
-        }
-        .alert(
-            "Transcription Failed",
-            isPresented: Binding(
-                get: { importer.failureMessage != nil },
-                set: { if !$0 { importer.failureMessage = nil } }
-            ),
-            actions: { Button("OK") {} },
-            message: { Text(importer.failureMessage ?? "") }
-        )
     }
 }

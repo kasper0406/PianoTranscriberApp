@@ -11,9 +11,9 @@ import Observation
 actor TranscriptionEngine {
     /// Model sample rate (not stored in the CoreML package; contract of the audio-to-midi export).
     static let sampleRate = 16_000.0
-    /// Identifies the bundled model (Phase 22, step 55k EMA export). Stored with every saved
+    /// Identifies the bundled model (Phase 22, step 100k EMA export). Stored with every saved
     /// transcription so results can be found and re-transcribed after a model update.
-    static let modelIdentifier = "phase22-55k"
+    static let modelIdentifier = "phase22-100k"
     /// Overlap between consecutive 5 s windows.
     static let overlapSeconds = 0.5
     /// Windows per CoreML batch prediction; bounds input/output memory per step.

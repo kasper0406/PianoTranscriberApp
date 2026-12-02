@@ -18,6 +18,11 @@ final class ImportController {
     /// The record saved (or transcribed) by the most recent successful run; the library
     /// navigates to it.
     private(set) var importedRecord: TranscriptionRecord?
+    /// Identifies the request being processed: set as each one starts (before a file is
+    /// copied, or as a recording is handed off), so the transcribing screen starts each over.
+    private(set) var run = 0
+    /// The run that produced `importedRecord`.
+    private(set) var importedRun = 0
     /// The first failure of the current run, shown to the user (set to nil to dismiss).
     var failureMessage: String?
 
@@ -107,17 +112,21 @@ final class ImportController {
         while !Task.isCancelled, !queue.isEmpty {
             let request = queue.removeFirst()
             defer { cleanUp(request) }
+            run += 1
             do {
                 let transcribe: TranscriptionLibrary.Transcribe = { [transcriber] audioURL in
                     try await transcriber.transcribe(audioURL)
                 }
                 switch request {
                 case .file(let url, _):
-                    importedRecord = try await library.importAudio(from: url, transcribe: transcribe)
+                    let record = try await library.importAudio(from: url, transcribe: transcribe)
+                    importedRun = run
+                    importedRecord = record
                 case .record(let record):
                     // Deleted while it waited in the queue.
                     guard !record.isDeleted, record.modelContext != nil else { continue }
                     try await library.transcribe(record, transcribe: transcribe)
+                    importedRun = run
                     importedRecord = record
                 }
             } catch is CancellationError {

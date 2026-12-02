@@ -728,6 +728,8 @@ final class RecordingLibraryTests: XCTestCase {
 
         XCTAssertNil(importer.failureMessage)
         XCTAssertTrue(importer.importedRecord === record, "The library opens the transcribed record")
+        XCTAssertEqual(importer.run, 1, "One request, one run")
+        XCTAssertEqual(importer.importedRun, 1, "The result belongs to that run")
         XCTAssertTrue(record.isTranscribed)
         XCTAssertEqual(record.title, "Silence")
         XCTAssertEqual(record.duration, 3, accuracy: 0.05)
@@ -763,8 +765,13 @@ final class RecordingLibraryTests: XCTestCase {
         let url = library.makeRecordingURL()
         try Data([1, 2, 3, 4]).write(to: url)
         let record = try library.saveRecording(at: url, title: "Broken", duration: nil)
+        let secondURL = library.makeRecordingURL()
+        try Data([5, 6, 7, 8]).write(to: secondURL)
+        let second = try library.saveRecording(at: secondURL, title: "Also Broken", duration: nil)
 
         importer.transcribe(record)
+        importer.transcribe(second)
+        XCTAssertEqual(importer.run, 0, "A run starts when the queue reaches it")
         let deadline = Date.now.addingTimeInterval(60)
         while importer.isImporting, Date.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
@@ -773,8 +780,10 @@ final class RecordingLibraryTests: XCTestCase {
         let message = try XCTUnwrap(importer.failureMessage)
         XCTAssertTrue(message.contains("kept in your library"), message)
         XCTAssertNil(importer.importedRecord)
-        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false])
-        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
+        XCTAssertEqual(importer.run, 2, "Each queued request is its own run")
+        XCTAssertEqual(importer.importedRun, 0, "No run produced a result")
+        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false, false])
+        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename, second.audioFilename].sorted())
     }
 }
 
