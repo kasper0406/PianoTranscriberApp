@@ -24,12 +24,21 @@ struct LibraryView: View {
     @State private var renaming: TranscriptionRecord?
     @State private var errorMessage: String?
     @State private var isShowingStartupError = false
+    @State private var processing = ProcessingPresenter()
+    /// The launch screen is still being carried into the app (see `LaunchCurtain`).
+    @State private var isLaunching = true
+    /// Where the empty library's cat sits, in global coordinates.
+    @State private var emptyMascotFrame: CGRect?
+    /// Whether the library was empty when the processing cover was asked for; the layout keeps
+    /// to it until the cover is gone.
+    @State private var emptyStateWhileProcessing: Bool?
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if records.isEmpty {
+                if showsEmptyState {
                     emptyState
                 } else {
                     list
@@ -37,7 +46,7 @@ struct LibraryView: View {
             }
             .navigationTitle("Transcriptions")
             .safeAreaInset(edge: .bottom) {
-                if !records.isEmpty {
+                if !showsEmptyState {
                     actionBar
                 }
             }
@@ -57,18 +66,61 @@ struct LibraryView: View {
             guard url.isFileURL else { return }
             startImport(url, removeSourceAfterImport: ImportController.isInboxCopy(url))
         }
-        // One cover for both, so a finished recording turns into the transcribing screen in place.
-        .fullScreenCover(isPresented: Binding(get: { recorder.isShowingRecorder || importer.isShowingProgress }, set: { _ in })) {
-            if recorder.isShowingRecorder {
-                RecordingView(controller: recorder)
-            } else {
-                TranscribingView(importer: importer)
+        .overlay {
+            if isLaunching {
+                LaunchCurtain(
+                    destination: showsEmptyState ? emptyMascotFrame : nil,
+                    isReady: !showsEmptyState || emptyMascotFrame != nil,
+                    // A file opened from another app at launch (or a recording started): the
+                    // transcribing screen comes up as soon as it can.
+                    isCutShort: isShowingProcessing
+                ) {
+                    // Cut short, the curtain is still showing, so it fades as the cover fades in.
+                    withAnimation(isShowingProcessing ? .easeOut(duration: 0.25) : nil) {
+                        isLaunching = false
+                    }
+                }
+                .transition(.opacity)
             }
         }
+        // One cover for both, so a finished recording turns into the transcribing screen in place.
+        // Not during the launch hand-off, which turns the cover's fade into a slide; processing
+        // that starts then cuts the hand-off short.
+        .fadingFullScreenCover(isPresented: isCoverWanted) {
+            ProcessingView(recorder: recorder, importer: importer, presenter: processing)
+        } onDismiss: {
+            // Every way the cover goes (or never comes up after all) ends here.
+            emptyStateWhileProcessing = nil
+        }
+        .onChange(of: isShowingProcessing) { _, isShowing in
+            if isShowing {
+                processing.reset()
+            }
+        }
+        .onChange(of: isCoverWanted) { _, wanted in
+            // Switching between the empty state and the list (which adds a search field) while
+            // the cover is up would tear the cover down without its fade.
+            if wanted, emptyStateWhileProcessing == nil {
+                emptyStateWhileProcessing = records.isEmpty
+            }
+        }
+        .onChange(of: importer.run) { _, run in
+            processing.start(run: run)
+        }
+        .onChange(of: ProgressKey(importer.transcriber.progress)) {
+            processing.observe(importer.transcriber.progress)
+        }
         .onChange(of: importer.importedRecord) { _, record in
-            // Pushed while the transcribing screen is still up, so dismissing it reveals the player.
+            // Pushed under the transcribing screen, which then fades away to the player while it
+            // shows "Done".
             if let record {
-                path = [record]
+                // Without animation, so the player is settled before the screen fades from it.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    path = [record]
+                }
+                processing.showResult(ofRun: importer.importedRun)
             }
         }
         .renameAlert(for: $renaming, library: library)
@@ -106,8 +158,25 @@ struct LibraryView: View {
             if DebugLaunchOptions.consumeStartRecording() {
                 startRecording()
             }
+            if let url = DebugLaunchOptions.consumeImportFile() {
+                startImport(url)
+            }
             #endif
         }
+    }
+
+    private var showsEmptyState: Bool {
+        emptyStateWhileProcessing ?? records.isEmpty
+    }
+
+    /// The recording or transcribing screen is wanted: recording, transcribing, or a failure to
+    /// acknowledge.
+    private var isShowingProcessing: Bool {
+        recorder.isShowingRecorder || importer.isShowingProgress
+    }
+
+    private var isCoverWanted: Bool {
+        isShowingProcessing && !isLaunching
     }
 
     /// Primary actions along the bottom edge.
@@ -159,10 +228,13 @@ struct LibraryView: View {
             Label {
                 Text("No Transcriptions Yet")
             } icon: {
-                Image("SmileWithEars")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 220, maxHeight: 220)
+                MascotView(mood: .idle)
+                    .frame(width: LaunchCurtain.mascotSize, height: LaunchCurtain.mascotSize)
+                    // The launch screen's cat glides here first.
+                    .opacity(isLaunching && !reduceMotion ? 0 : 1)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                        emptyMascotFrame = frame
+                    }
                     .accessibilityHidden(true)
             }
         } description: {
@@ -226,3 +298,28 @@ struct LibraryView: View {
         }
     }
 }
+
+/// The transcriber's progress as a value that changes when the stage or the fraction does.
+private struct ProgressKey: Equatable {
+    let stage: ProcessingStage?
+    let fraction: Double?
+
+    init(_ progress: InferenceProgress) {
+        stage = ProcessingStage(progress)
+        fraction = progress.inferenceFraction
+    }
+}
+
+#if DEBUG
+/// `-PTImportFile <path>` imports that file when the library appears, as if picked with Import.
+extension DebugLaunchOptions {
+    @MainActor private static var didImportFile = false
+
+    @MainActor
+    static func consumeImportFile() -> URL? {
+        guard !didImportFile, let path = UserDefaults.standard.string(forKey: "PTImportFile") else { return nil }
+        didImportFile = true
+        return URL(filePath: path)
+    }
+}
+#endif

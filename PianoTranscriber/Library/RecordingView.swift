@@ -5,121 +5,96 @@
 
 import SwiftUI
 
-/// The recording screen, presented full screen by the library while `RecordingController`
-/// records: the cat, the elapsed time, an input level meter, Stop and Cancel.
+/// The recording part of the processing screen (`ProcessingView`), under the cat: the elapsed
+/// time, an input level meter and Stop.
 struct RecordingView: View {
     let controller: RecordingController
 
-    @State private var isConfirmingDiscard = false
-    @Environment(\.scenePhase) private var scenePhase
-
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    Image("SmileWithEars")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 180, maxHeight: 180)
-                        .accessibilityHidden(true)
-
-                    VStack(spacing: 8) {
-                        Label("Recording", systemImage: "record.circle")
-                            .font(.headline)
-                            .foregroundStyle(.red)
-                        Text(Self.formattedElapsed(controller.elapsed))
-                            .font(.system(.largeTitle, design: .rounded, weight: .semibold))
-                            .monospacedDigit()
-                            .accessibilityLabel("Elapsed time")
-                            .accessibilityValue(Duration.seconds(controller.elapsed.rounded(.down)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
-                    }
-
-                    LevelMeter(level: controller.level)
-                        .frame(maxWidth: 260)
-
-                    Text("Put your phone near the piano and play.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-
-                    Button {
-                        Task { await controller.stop() }
-                    } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                            .frame(minWidth: 160)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.extraLarge)
-                    .tint(.red)
-                    .disabled(controller.state != .recording)
-                    .accessibilityHint("Stops recording, saves it and transcribes it")
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity)
+        VStack(spacing: 24) {
+            VStack(spacing: 8) {
+                Label("Recording", systemImage: "record.circle")
+                    .font(.headline)
+                    .foregroundStyle(.red)
+                Text(Self.formattedElapsed(controller.elapsed))
+                    .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                    .monospacedDigit()
+                    .accessibilityLabel("Elapsed time")
+                    .accessibilityValue(Duration.seconds(controller.elapsed.rounded(.down)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
-                        .disabled(controller.state != .recording)
-                }
-            }
-        }
-        .confirmationDialog("Discard this recording?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
-            Button("Discard Recording", role: .destructive) {
-                controller.discard()
-            }
-            Button("Keep Recording", role: .cancel) {}
-        }
-        .alert(
-            "Recording Too Short",
-            isPresented: Binding(get: { controller.state == .tooShort }, set: { if !$0 { controller.dismissMessage() } }),
-            actions: { Button("OK") {} },
-            message: { Text("Record at least a second of piano to transcribe.") }
-        )
-        .alert(
-            "Recording Stopped Early",
-            isPresented: Binding(get: { controller.state == .stoppedEarly }, set: { if !$0 { controller.dismissMessage() } }),
-            actions: { Button("OK") {} },
-            message: { Text("Something went wrong while recording, so it stopped. What was recorded is saved in your library; tap it there to transcribe it.") }
-        )
-        .alert(
-            "Can't Record",
-            isPresented: Binding(get: { failureMessage != nil }, set: { if !$0 { controller.dismissMessage() } }),
-            actions: { Button("OK") {} },
-            message: { Text(failureMessage ?? "") }
-        )
-        .onChange(of: scenePhase) { _, phase in
-            // Without background audio the recording cannot go on; keep what was recorded.
-            if phase == .background {
+
+            LevelMeter(level: controller.level)
+                .frame(maxWidth: 260)
+
+            Text("Put your phone near the piano and play.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button {
                 Task { await controller.stop() }
+            } label: {
+                Label("Stop", systemImage: "stop.fill")
+                    .frame(minWidth: 160)
             }
-        }
-        #if DEBUG
-        .task {
-            if let delay = DebugLaunchOptions.consumeStopRecordingAfter() {
-                try? await Task.sleep(for: .seconds(delay))
-                await controller.stop()
-            }
-        }
-        #endif
-    }
-
-    private var failureMessage: String? {
-        if case .failed(let message) = controller.state { message } else { nil }
-    }
-
-    private func cancel() {
-        if controller.cancelNeedsConfirmation {
-            isConfirmingDiscard = true
-        } else {
-            controller.discard()
+            .buttonStyle(.borderedProminent)
+            .controlSize(.extraLarge)
+            .tint(.red)
+            .disabled(controller.state != .recording)
+            .accessibilityHint("Stops recording, saves it and transcribes it")
         }
     }
 
     static func formattedElapsed(_ seconds: TimeInterval) -> String {
         Duration.seconds(seconds.rounded(.down)).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+}
+
+/// What recording needs around the processing screen: the reasons a recording ended without a
+/// result, stopping when the app leaves the foreground, and the DEBUG automatic Stop.
+struct RecordingBehaviour: ViewModifier {
+    let controller: RecordingController
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                "Recording Too Short",
+                isPresented: Binding(get: { controller.state == .tooShort }, set: { if !$0 { controller.dismissMessage() } }),
+                actions: { Button("OK") {} },
+                message: { Text("Record at least a second of piano to transcribe.") }
+            )
+            .alert(
+                "Recording Stopped Early",
+                isPresented: Binding(get: { controller.state == .stoppedEarly }, set: { if !$0 { controller.dismissMessage() } }),
+                actions: { Button("OK") {} },
+                message: { Text("Something went wrong while recording, so it stopped. What was recorded is saved in your library; tap it there to transcribe it.") }
+            )
+            .alert(
+                "Can't Record",
+                isPresented: Binding(get: { failureMessage != nil }, set: { if !$0 { controller.dismissMessage() } }),
+                actions: { Button("OK") {} },
+                message: { Text(failureMessage ?? "") }
+            )
+            .onChange(of: scenePhase) { _, phase in
+                // Without background audio the recording cannot go on; keep what was recorded.
+                if phase == .background {
+                    Task { await controller.stop() }
+                }
+            }
+            #if DEBUG
+            .task {
+                if let delay = DebugLaunchOptions.consumeStopRecordingAfter() {
+                    try? await Task.sleep(for: .seconds(delay))
+                    await controller.stop()
+                }
+            }
+            #endif
+    }
+
+    private var failureMessage: String? {
+        if case .failed(let message) = controller.state { message } else { nil }
     }
 }
 

@@ -55,6 +55,12 @@
 		C0DEC0DE0000000000000044 /* RecordingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000043 /* RecordingController.swift */; };
 		C0DEC0DE0000000000000046 /* RecordingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000045 /* RecordingView.swift */; };
 		C0DEC0DE0000000000000048 /* RecordingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000047 /* RecordingTests.swift */; };
+		C0DEC0DE000000000000004B /* MascotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000004A /* MascotView.swift */; };
+		C0DEC0DE000000000000004D /* MascotArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000004C /* MascotArtwork.swift */; };
+		C0DEC0DE000000000000004F /* ProcessingStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000004E /* ProcessingStage.swift */; };
+		C0DEC0DE0000000000000051 /* LaunchCurtain.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000050 /* LaunchCurtain.swift */; };
+		C0DEC0DE0000000000000053 /* ProcessingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000052 /* ProcessingView.swift */; };
+		C0DEC0DE0000000000000055 /* MascotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000054 /* MascotTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -129,6 +135,12 @@
 		C0DEC0DE0000000000000043 /* RecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingController.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000045 /* RecordingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingView.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000047 /* RecordingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000004A /* MascotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotView.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000004C /* MascotArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotArtwork.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000004E /* ProcessingStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessingStage.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000050 /* LaunchCurtain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchCurtain.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000052 /* ProcessingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessingView.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000054 /* MascotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -184,6 +196,7 @@
 				74B617F52C19EFBA0099BF75 /* Info.plist */,
 				7468210A2C0600DD00CB4015 /* PianoRoll */,
 				C0DEC0DE0000000000000022 /* Library */,
+				C0DEC0DE0000000000000049 /* Mascot */,
 				746820BB2BF61F2500CB4015 /* Resources */,
 				7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */,
 				C0DEC0DE0000000000000001 /* Transcription.swift */,
@@ -216,6 +229,7 @@
 				C0DEC0DE0000000000000037 /* PianoRollEngineTests.swift */,
 				C0DEC0DE000000000000003F /* RollDesignsTests.swift */,
 				C0DEC0DE0000000000000047 /* RecordingTests.swift */,
+				C0DEC0DE0000000000000054 /* MascotTests.swift */,
 				C0DEC0DE000000000000000E /* Fixtures */,
 			);
 			path = PianoTranscriberTests;
@@ -239,6 +253,17 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		C0DEC0DE0000000000000049 /* Mascot */ = {
+			isa = PBXGroup;
+			children = (
+				C0DEC0DE000000000000004A /* MascotView.swift */,
+				C0DEC0DE000000000000004C /* MascotArtwork.swift */,
+				C0DEC0DE000000000000004E /* ProcessingStage.swift */,
+				C0DEC0DE0000000000000050 /* LaunchCurtain.swift */,
+			);
+			path = Mascot;
+			sourceTree = "<group>";
+		};
 		C0DEC0DE0000000000000022 /* Library */ = {
 			isa = PBXGroup;
 			children = (
@@ -252,6 +277,7 @@
 				C0DEC0DE0000000000000041 /* AudioRecorder.swift */,
 				C0DEC0DE0000000000000043 /* RecordingController.swift */,
 				C0DEC0DE0000000000000045 /* RecordingView.swift */,
+				C0DEC0DE0000000000000052 /* ProcessingView.swift */,
 			);
 			path = Library;
 			sourceTree = "<group>";
@@ -433,6 +459,11 @@
 				C0DEC0DE0000000000000042 /* AudioRecorder.swift in Sources */,
 				C0DEC0DE0000000000000044 /* RecordingController.swift in Sources */,
 				C0DEC0DE0000000000000046 /* RecordingView.swift in Sources */,
+				C0DEC0DE000000000000004B /* MascotView.swift in Sources */,
+				C0DEC0DE000000000000004D /* MascotArtwork.swift in Sources */,
+				C0DEC0DE000000000000004F /* ProcessingStage.swift in Sources */,
+				C0DEC0DE0000000000000051 /* LaunchCurtain.swift in Sources */,
+				C0DEC0DE0000000000000053 /* ProcessingView.swift in Sources */,
 				C0DEC0DE000000000000001F /* PlayerView.swift in Sources */,
 				C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */,
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
@@ -470,6 +501,7 @@
 				C0DEC0DE0000000000000038 /* PianoRollEngineTests.swift in Sources */,
 				C0DEC0DE0000000000000040 /* RollDesignsTests.swift in Sources */,
 				C0DEC0DE0000000000000048 /* RecordingTests.swift in Sources */,
+				C0DEC0DE0000000000000055 /* MascotTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

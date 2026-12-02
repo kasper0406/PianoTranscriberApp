@@ -26,8 +26,10 @@
 	</dict>
 	<key>UILaunchScreen</key>
 	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
 		<key>UIImageName</key>
-		<string>SmileWithEars</string>
+		<string>LaunchMascot</string>
 	</dict>
 </dict>
 </plist>
