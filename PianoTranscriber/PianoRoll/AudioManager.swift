@@ -81,7 +81,11 @@ final class AudioManager: PlaybackEngine {
     /// Plays the sequenced transcription.
     let sampler: AVAudioUnitSampler
     /// Replaced on every `stage`, so a transcription never shares tracks with the previous one.
-    private(set) var sequencer: AVAudioSequencer
+    ///
+    /// Never nil outside `replaceSequencer`: only one sequencer may exist on the engine at a
+    /// time. One created while another is alive does not drive the sampler (its notes play on a
+    /// built-in synthesiser, or it fails to start), so the old one is released first.
+    private(set) var sequencer: AVAudioSequencer!
     let player: AVAudioPlayerNode
     let audioSession: AVAudioSession
 
@@ -103,7 +107,6 @@ final class AudioManager: PlaybackEngine {
     private var observations: [NotificationObservation] = []
     /// The engine is running and the audio session active (see `setup` / `releaseResources`).
     private var isSetUp = false
-    private var isInstrumentLoaded = false
 
     init() {
         // Set up formats and export settings
@@ -125,9 +128,6 @@ final class AudioManager: PlaybackEngine {
         engine.connect(player, to: engine.mainMixerNode, format: format)
 
         engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
-
-        // Setup the sequencer
-        sequencer = AVAudioSequencer(audioEngine: engine)
 
         audioSession = AVAudioSession.sharedInstance()
         observeAudioSession()
@@ -157,7 +157,7 @@ final class AudioManager: PlaybackEngine {
         try audioSession.setCategory(.playback, mode: .default)
         try audioSession.setActive(true)
         try engine.start()
-        try loadInstrumentIfNeeded()
+        try loadInstrument()
         isSetUp = true
     }
 
@@ -167,16 +167,13 @@ final class AudioManager: PlaybackEngine {
         try setup()
     }
 
-    /// Loads the piano samples into the sampler, once (they stay loaded when the engine is
-    /// stopped and restarted). Needs neither a running engine nor an active session, so staging
-    /// does it and the first Play does not wait for it.
-    private func loadInstrumentIfNeeded() throws {
-        guard !isInstrumentLoaded else { return }
+    /// Loads the piano samples into the sampler. Must run after every `engine.start()` that
+    /// follows a stop: stopping the engine resets the sampler to its built-in sine tone.
+    private func loadInstrument() throws {
         guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
             throw AudioManagerError.pianoSamplesMissing
         }
         try sampler.loadInstrument(at: pianoSamplesUrl)
-        isInstrumentLoaded = true
     }
 
     private func observeAudioSession() {
@@ -218,6 +215,7 @@ final class AudioManager: PlaybackEngine {
             pauseForSystem()
         }
         try? engine.start()
+        try? loadInstrument()
         transport?.outputRouteChanged()
     }
 
@@ -246,6 +244,7 @@ final class AudioManager: PlaybackEngine {
                 try audioSession.setActive(true)
                 if !engine.isRunning {
                     try engine.start()
+                    try loadInstrument()
                 }
             } catch {
                 return
@@ -293,11 +292,9 @@ final class AudioManager: PlaybackEngine {
     func stage(_ transcription: Transcription) throws {
         pause()
         resumeAfterInterruption = false
-        // A failure here is reported by `play()`, which tries again; the notes can still be shown.
-        try? loadInstrumentIfNeeded()
 
         let audioFile: AVAudioFile
-        let newSequencer = AVAudioSequencer(audioEngine: engine)
+        let newSequencer = replaceSequencer()
         // Set up the sequencer from the same MIDI data that is exported
         let data = StandardMidiFile.data(notes: transcription.notes, pedals: transcription.pedals, timeBase: timeBase)
         do {
@@ -308,6 +305,11 @@ final class AudioManager: PlaybackEngine {
             }
             do {
                 try newSequencer.load(from: data, options: [])
+                // Without an explicit destination the sequencer may play the tracks on its own
+                // built-in synthesiser rather than on the piano sampler.
+                for track in newSequencer.tracks {
+                    track.destinationAudioUnit = sampler
+                }
             } catch {
                 throw AudioManagerError.midiLoadFailed(error)
             }
@@ -320,18 +322,26 @@ final class AudioManager: PlaybackEngine {
         originalAudioDuration = Double(audioFile.length) / audioFile.fileFormat.sampleRate
         scheduleOriginalAudio(from: 0)
 
-        sequencer = newSequencer
         midiData = data
         pedals = StandardMidiFile.mergedPedals(transcription.pedals)
         sequencer.currentPositionInSeconds = 0.0
         sequencer.prepareToPlay()
     }
 
+    /// Releases the current sequencer and only then creates the next one (see `sequencer`).
+    @discardableResult
+    private func replaceSequencer() -> AVAudioSequencer {
+        autoreleasepool { sequencer = nil }
+        let newSequencer = AVAudioSequencer(audioEngine: engine)
+        sequencer = newSequencer
+        return newSequencer
+    }
+
     private func unstage() {
         player.stop()
         originalAudioFile = nil
         originalAudioDuration = 0
-        sequencer = AVAudioSequencer(audioEngine: engine)
+        replaceSequencer()
         midiData = nil
         pedals = []
     }
@@ -345,6 +355,8 @@ final class AudioManager: PlaybackEngine {
         // An explicit play supersedes a pending resume, so a later pause by the user sticks.
         resumeAfterInterruption = false
         // pause() drops the scheduled original audio, so schedule it from the current position again.
+        // Nothing has been staged since launch.
+        guard let sequencer else { return }
         let position = sequencer.currentPositionInSeconds
         scheduleOriginalAudio(from: position)
         // The sequencer only emits CC64 at pedal boundaries, so restore the state at the start position.
@@ -355,7 +367,7 @@ final class AudioManager: PlaybackEngine {
     }
 
     func pause() {
-        sequencer.stop()
+        sequencer?.stop()
         player.stop()
         silenceSampler()
         isPlaying = false
@@ -382,7 +394,7 @@ final class AudioManager: PlaybackEngine {
     /// The sequencer's position in seconds: the clock the piano roll follows while playing
     /// (the sequencer runs in every audio mode; only the sampler's volume changes).
     var playbackPosition: TimeInterval {
-        sequencer.currentPositionInSeconds
+        sequencer?.currentPositionInSeconds ?? 0
     }
 
     /// Output latency of the current route; the roll shows what is being heard, not what is rendered.
@@ -391,6 +403,7 @@ final class AudioManager: PlaybackEngine {
     }
 
     func setPlaybackTime(_ time: TimeInterval) {
+        guard let sequencer else { return }
         let wasPlaying = sequencer.isPlaying
         sequencer.currentPositionInSeconds = max(0, time)
         // Notes sounding at the old position would otherwise never receive their note-off.
@@ -428,6 +441,9 @@ final class AudioManager: PlaybackEngine {
 
     /// Releases the sustain pedal and stops all sounding notes on the sampler.
     private func silenceSampler() {
+        // Nothing can be sounding while the engine is stopped, and MIDI sent to the sampler
+        // before the engine's first start leaves the sequencer unable to drive it afterwards.
+        guard engine.isRunning else { return }
         let channel: UInt8 = 0
         sampler.sendController(StandardMidiFile.sustainController, withValue: 0, onChannel: channel)
         sampler.sendController(123, withValue: 0, onChannel: channel) // All notes off
@@ -437,6 +453,7 @@ final class AudioManager: PlaybackEngine {
     }
 
     private func applyPedalState(at time: TimeInterval) {
+        guard engine.isRunning else { return }
         let isDown = pedals.contains { $0.contains(time) }
         sampler.sendController(StandardMidiFile.sustainController, withValue: isDown ? 127 : 0, onChannel: 0)
     }
