@@ -83,10 +83,16 @@ struct PlayerView: View {
                 dismiss()
             }
         }
+        // Keep the screen on while the roll is playing; the system's auto-lock applies again as
+        // soon as playback pauses or ends.
+        .onChange(of: playback.isPlaying, initial: true) { _, isPlaying in
+            UIApplication.shared.isIdleTimerDisabled = isPlaying
+        }
         .onAppear {
             restageIfReleased()
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             playback.pause()
             audioManager.releaseResources()
         }
