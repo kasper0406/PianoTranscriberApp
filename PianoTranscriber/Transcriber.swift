@@ -6,6 +6,7 @@
 import CoreML
 import Foundation
 import Observation
+import os
 
 /// Runs the audio → model → decoder pipeline off the main thread.
 actor TranscriptionEngine {
@@ -19,14 +20,71 @@ actor TranscriptionEngine {
     /// Windows per CoreML batch prediction; bounds input/output memory per step.
     static let batchSize = 8
 
+    /// The Neural Engine takes almost none of this model; the GPU is several times faster.
+    /// In DEBUG builds `-PTComputeUnits cpuAndGPU|cpuAndNeuralEngine|all|cpuOnly` overrides it.
+    static var defaultComputeUnits: MLComputeUnits {
+        #if DEBUG
+        if let override = parseComputeUnits(UserDefaults.standard.string(forKey: "PTComputeUnits")) {
+            return override
+        }
+        #endif
+        #if targetEnvironment(simulator)
+        // The simulator's GPU path runs this model without an error but returns no notes.
+        return .cpuOnly
+        #else
+        return .cpuAndGPU
+        #endif
+    }
+
+    /// Parses a `-PTComputeUnits` value; nil for a missing or unknown one.
+    static func parseComputeUnits(_ value: String?) -> MLComputeUnits? {
+        switch value?.lowercased() {
+        case "cpuandgpu": .cpuAndGPU
+        case "cpuandneuralengine": .cpuAndNeuralEngine
+        case "all": .all
+        case "cpuonly": .cpuOnly
+        default: nil
+        }
+    }
+
+    static func describe(_ units: MLComputeUnits) -> String {
+        switch units {
+        case .cpuOnly: "cpuOnly"
+        case .cpuAndGPU: "cpuAndGPU"
+        case .cpuAndNeuralEngine: "cpuAndNeuralEngine"
+        case .all: "all"
+        @unknown default: "unknown(\(units.rawValue))"
+        }
+    }
+
+    /// Timing of one finished transcription.
+    struct Timings: Equatable, Sendable {
+        let computeUnits: MLComputeUnits
+        let windows: Int
+        let inferenceSeconds: Double
+        let usedCPUFallback: Bool
+        var millisecondsPerWindow: Double { windows > 0 ? inferenceSeconds * 1000 / Double(windows) : 0 }
+    }
+
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "Transcription")
+
     private let modelURL: URL?
     private let computeUnits: MLComputeUnits
     private var loadedModel: LoadedModel?
+    private var cpuFallbackModel: LoadedModel?
+    /// Timings of the most recent successful transcription.
+    private(set) var lastTimings: Timings?
+    /// Test seam: called before each batch prediction with the compute units about to be used;
+    /// a thrown error counts as a failed prediction.
+    private let predictionHook: (@Sendable (MLComputeUnits) throws -> Void)?
 
     init(modelURL: URL? = Bundle.main.url(forResource: "Audio2Midi", withExtension: "mlmodelc"),
-         computeUnits: MLComputeUnits = .cpuAndNeuralEngine) {
+         computeUnits: MLComputeUnits = TranscriptionEngine.defaultComputeUnits,
+         predictionHook: (@Sendable (MLComputeUnits) throws -> Void)? = nil) {
         self.modelURL = modelURL
         self.computeUnits = computeUnits
+        self.predictionHook = predictionHook
     }
 
     func transcribe(
@@ -36,7 +94,9 @@ actor TranscriptionEngine {
         try MidiDecoder.checkAPIVersion()
         await progress(.loadingAudio)
 
-        let model = try loadModelIfNeeded()
+        var model = try loadModelIfNeeded()
+        var activeUnits = computeUnits
+        var usedFallback = false
         let audio = try Self.loadAudio(audioFileUrl)
         try Task.checkCancellation()
 
@@ -51,12 +111,28 @@ actor TranscriptionEngine {
 
         await progress(.inferring(0))
         var window = 0
+        var inference = Duration.zero
         while window < numWindows {
             try Task.checkCancellation()
             let batch = window..<min(numWindows, window + Self.batchSize)
-            try autoreleasepool {
-                try model.predict(windows: batch, audio: audio, layout: layout, into: &heads)
+            let started = ContinuousClock.now
+            do {
+                try autoreleasepool {
+                    try runBatch(model, units: activeUnits, windows: batch, audio: audio, layout: layout, into: &heads)
+                }
+            } catch TranscriptionError.predictionFailed(let error) where activeUnits != .cpuOnly {
+                // iOS can refuse GPU/ANE work in the background. Retry this window on the CPU and
+                // stay there for the rest of this transcription. A failure on the CPU propagates.
+                try Task.checkCancellation()
+                Self.logger.warning("Prediction failed on \(Self.describe(activeUnits), privacy: .public) (\(error.localizedDescription, privacy: .public)); retrying on cpuOnly")
+                model = try loadCPUFallbackModel()
+                activeUnits = .cpuOnly
+                usedFallback = true
+                try autoreleasepool {
+                    try runBatch(model, units: activeUnits, windows: batch, audio: audio, layout: layout, into: &heads)
+                }
             }
+            inference += ContinuousClock.now - started
             window = batch.upperBound
             await progress(.inferring(Double(window) / Double(numWindows)))
         }
@@ -71,7 +147,20 @@ actor TranscriptionEngine {
         )
         // Decoding is synchronous and not interruptible; honour a cancel that arrived meanwhile.
         try Task.checkCancellation()
+
+        let seconds = Double(inference.components.seconds) + Double(inference.components.attoseconds) / 1e18
+        let timings = Timings(computeUnits: activeUnits, windows: numWindows, inferenceSeconds: seconds, usedCPUFallback: usedFallback)
+        lastTimings = timings
+        Self.logger.info("Transcribed: computeUnits=\(Self.describe(timings.computeUnits), privacy: .public) windows=\(timings.windows) inferenceSeconds=\(timings.inferenceSeconds, format: .fixed(precision: 3)) msPerWindow=\(timings.millisecondsPerWindow, format: .fixed(precision: 1)) cpuFallback=\(timings.usedCPUFallback)")
         return Transcription(audioFileUrl: audioFileUrl, notes: decoded.notes, pedals: decoded.pedals)
+    }
+
+    private func runBatch(_ model: LoadedModel, units: MLComputeUnits, windows: Range<Int>,
+                          audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads) throws {
+        if let predictionHook {
+            do { try predictionHook(units) } catch { throw TranscriptionError.predictionFailed(error) }
+        }
+        try model.predict(windows: windows, audio: audio, layout: layout, into: &heads)
     }
 
     /// `url` must be readable without security-scoped access: the library always transcribes
@@ -86,6 +175,22 @@ actor TranscriptionEngine {
         if let loadedModel {
             return loadedModel
         }
+        let loaded = try loadModel(computeUnits: computeUnits)
+        loadedModel = loaded
+        return loaded
+    }
+
+    /// Loaded lazily on the first GPU/ANE failure, then reused.
+    private func loadCPUFallbackModel() throws -> LoadedModel {
+        if let cpuFallbackModel {
+            return cpuFallbackModel
+        }
+        let loaded = try loadModel(computeUnits: .cpuOnly)
+        cpuFallbackModel = loaded
+        return loaded
+    }
+
+    private func loadModel(computeUnits: MLComputeUnits) throws -> LoadedModel {
         guard let modelURL else { throw TranscriptionError.modelNotFound }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
@@ -95,9 +200,7 @@ actor TranscriptionEngine {
         } catch {
             throw TranscriptionError.incompatibleModel(error.localizedDescription)
         }
-        let loaded = try LoadedModel(model)
-        loadedModel = loaded
-        return loaded
+        return try LoadedModel(model)
     }
 }
 
@@ -188,6 +291,9 @@ private struct LoadedModel {
                 guard let array = features.featureValue(for: head.featureName)?.multiArrayValue else {
                     throw TranscriptionError.incompatibleModel("prediction is missing '\(head.featureName)'")
                 }
+                if head == .velocity, TranscriptionEngine.isAllZero(array) {
+                    throw TranscriptionError.predictionFailed(TranscriptionEngine.EmptyPredictionError())
+                }
                 try store(array, head: head, window: window, into: &heads)
             }
         }
@@ -274,5 +380,18 @@ final class TranscriptionController {
         return try await engine.transcribe(url) { [weak self] newProgress in
             self?.progress = newProgress
         }
+    }
+}
+
+extension TranscriptionEngine {
+    /// A working model never outputs a velocity head of exact zeros (it is a sigmoid), but a
+    /// compute unit that silently fails does: the simulator's GPU returns all-zero outputs
+    /// without an error. Treated as a failed prediction so the CPU fallback takes over.
+    struct EmptyPredictionError: LocalizedError {
+        var errorDescription: String? { "The model returned an empty prediction." }
+    }
+
+    static func isAllZero(_ array: MLMultiArray) -> Bool {
+        array.withUnsafeBytes { bytes in bytes.allSatisfy { $0 == 0 } }
     }
 }

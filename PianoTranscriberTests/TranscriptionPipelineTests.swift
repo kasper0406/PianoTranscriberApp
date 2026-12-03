@@ -302,6 +302,56 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(decoded.pedals.first?.offset ?? -1, 1.0, accuracy: 0.041)
     }
 
+    // MARK: - Compute units
+
+    func testComputeUnitsParsing() {
+        XCTAssertEqual(TranscriptionEngine.parseComputeUnits("cpuAndGPU"), .cpuAndGPU)
+        XCTAssertEqual(TranscriptionEngine.parseComputeUnits("cpuAndNeuralEngine"), .cpuAndNeuralEngine)
+        XCTAssertEqual(TranscriptionEngine.parseComputeUnits("all"), .all)
+        XCTAssertEqual(TranscriptionEngine.parseComputeUnits("cpuOnly"), .cpuOnly)
+        XCTAssertEqual(TranscriptionEngine.parseComputeUnits("CPUONLY"), .cpuOnly)
+        XCTAssertNil(TranscriptionEngine.parseComputeUnits("gpu"))
+        XCTAssertNil(TranscriptionEngine.parseComputeUnits(nil))
+    }
+
+    func testGPUFailureFallsBackToCPUAndMatchesCPUResult() async throws {
+        let audioUrl = try writeWav("sine12.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 12)])
+        let cpu = try await TranscriptionEngine(computeUnits: .cpuOnly).transcribe(audioUrl) { _ in }
+
+        final class Calls: @unchecked Sendable {
+            let lock = NSLock()
+            private var units: [MLComputeUnits] = []
+            func add(_ u: MLComputeUnits) { lock.lock(); units.append(u); lock.unlock() }
+            var all: [MLComputeUnits] { lock.lock(); defer { lock.unlock() }; return units }
+        }
+        struct Refused: Error {}
+        let calls = Calls()
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { units in
+            calls.add(units)
+            if units != .cpuOnly { throw Refused() }
+        }
+        let result = try await engine.transcribe(audioUrl) { _ in }
+
+        // 12 s -> 3 windows -> one batch: GPU attempt fails, the retry and nothing else runs on CPU.
+        XCTAssertEqual(calls.all, [.cpuAndGPU, .cpuOnly])
+        XCTAssertEqual(result.notes, cpu.notes)
+        let lastTimings = await engine.lastTimings
+        let timings = try XCTUnwrap(lastTimings)
+        XCTAssertTrue(timings.usedCPUFallback)
+        XCTAssertEqual(timings.computeUnits, .cpuOnly)
+    }
+
+    func testCPUFailureIsNotRetried() async throws {
+        let audioUrl = try writeWav("sine6.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 6)])
+        struct Refused: Error {}
+        let engine = TranscriptionEngine(computeUnits: .cpuOnly) { _ in throw Refused() }
+        do {
+            _ = try await engine.transcribe(audioUrl) { _ in }
+            XCTFail("expected a prediction failure")
+        } catch TranscriptionError.predictionFailed {
+        }
+    }
+
     // MARK: - Full pipeline on the reference fixture
 
     func testFixtureTranscriptionMatchesPythonReference() async throws {
@@ -312,10 +362,13 @@ final class TranscriptionPipelineTests: XCTestCase {
         }
         let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: referenceUrl))
 
+        // CPU: the simulator's GPU path runs without error but yields no notes for this model.
         let engine = TranscriptionEngine(computeUnits: .cpuOnly)
         let start = Date()
         let transcription = try await engine.transcribe(audioUrl) { _ in }
         let elapsed = Date().timeIntervalSince(start)
+        let timings = await engine.lastTimings
+        print("[fixture] timings: \(String(describing: timings))")
 
         let referenceNotes = reference.notes.map {
             TranscribedNote(onset: $0.onset_sec, offset: $0.offset_sec, key: $0.key + pianoLowestMidiKey, velocity: $0.midi_velocity)
@@ -536,5 +589,29 @@ final class TranscriptionPipelineTests: XCTestCase {
         }
         guard crossings.count >= 2 else { return 0 }
         return Double(crossings.count - 1) * sampleRate / Double(crossings.last! - crossings.first!)
+    }
+
+    /// The simulator's GPU returns all-zero outputs without an error; the engine must notice and
+    /// finish on the CPU. On a device the same check guards against a compute unit failing silently.
+    func testSilentlyEmptyPredictionFallsBackToCPU() async throws {
+        let bundle = Bundle(for: Self.self)
+        let audioUrl = try XCTUnwrap(bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures"))
+        let cpu = try await TranscriptionEngine(computeUnits: .cpuOnly).transcribe(audioUrl) { _ in }
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU)
+        let gpu = try await engine.transcribe(audioUrl) { _ in }
+        XCTAssertFalse(cpu.notes.isEmpty)
+        XCTAssertEqual(gpu.notes.count, cpu.notes.count)
+        #if targetEnvironment(simulator)
+        let timings = await engine.lastTimings
+        XCTAssertEqual(timings?.usedCPUFallback, true)
+        #endif
+    }
+
+    func testAllZeroDetection() throws {
+        let array = try MLMultiArray(shape: [4, 3], dataType: .float16)
+        for i in 0..<array.count { array[i] = 0 }
+        XCTAssertTrue(TranscriptionEngine.isAllZero(array))
+        array[5] = 0.25
+        XCTAssertFalse(TranscriptionEngine.isAllZero(array))
     }
 }
