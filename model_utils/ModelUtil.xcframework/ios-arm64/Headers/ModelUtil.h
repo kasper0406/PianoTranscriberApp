@@ -56,9 +56,26 @@
 #define DEFAULT_PEDAL_RADIUS_SECS 0.05
 
 /**
+ * Guard window (in frames) preventing notes started before a pedal hold from being
+ * erroneously dragged into a new pedal interval across a legato re-pedal boundary or
+ * small onset/offset jitter on a detached note released right as a pedal goes down
+ * (1.0 frame = 20 ms at 50 fps). Notes with `onset < ped.onset` whose offset lands within
+ * `[ped.onset, ped.onset + REPEDAL_GUARD_FRAMES]` are not extended into `ped`; notes that
+ * ring further inside `ped` (legitimate syncopated pedaling) or start at/after `ped.onset`
+ * are still extended.
+ */
+#define REPEDAL_GUARD_FRAMES 1.0
+
+/**
+ * Maximum allowed value for frame-count decoder parameters (`min_gap_frames`,
+ * `offset_confirm_frames`), matching C ABI `u32` and Python validation.
+ */
+#define MAX_DECODE_FRAME_WINDOW (uintptr_t)UINT32_MAX
+
+/**
  * Current C FFI ABI version implemented by `modelutil`.
  */
-#define MODELUTIL_API_VERSION 3
+#define MODELUTIL_API_VERSION 4
 
 /**
  * C ABI velocity readout mode: read velocity directly at the onset peak frame (`vel[t]`).
@@ -70,69 +87,42 @@
  */
 #define VELOCITY_READOUT_ATTACK_WINDOW 1
 
-typedef struct MidiEvent {
-  uint64_t attack_time;
-  uint8_t note;
-  uint64_t duration;
+/**
+ * Configurable v4 decoder parameters using exact `f64` thresholds matching Python/PyO3.
+ */
+typedef struct CDecodeConfigV4 {
+  double onset_threshold;
+  double offset_threshold;
+  double frame_threshold;
+  double pedal_onset_threshold;
+  double pedal_offset_threshold;
+  double pedal_frame_threshold;
   /**
-   * Decoded MIDI velocity in 1..=127 (no longer hardcoded to 7).
+   * Sustain-pedal extension frame threshold in `(0.0, 1.0)`; `<= 0.0` disables pedal extension.
    */
-  uint8_t velocity;
-} MidiEvent;
-
-typedef struct PedalEvent {
-  uint64_t onset_frame;
-  uint64_t offset_frame;
-} PedalEvent;
-
-typedef struct TranscriptionResult {
-  struct MidiEvent *notes_ptr;
-  uintptr_t notes_length;
-  uintptr_t _notes_capacity;
-  struct PedalEvent *pedals_ptr;
-  uintptr_t pedals_length;
-  uintptr_t _pedals_capacity;
-} TranscriptionResult;
-
-typedef struct MLMultiArrayWrapper_3 {
-  uint64_t strides[3];
-  uint64_t dims[3];
-  const uint8_t *data;
-} MLMultiArrayWrapper_3;
-
-typedef struct MLMultiArrayWrapper_3 MLMultiArrayWrapper3;
-
-typedef struct MidiEventList {
-  struct MidiEvent *ptr;
-  uintptr_t length;
-  uintptr_t _capacity;
-} MidiEventList;
-
-typedef struct CDecodeConfig {
-  float onset_threshold;
-  float offset_threshold;
-  float frame_threshold;
-  float pedal_onset_threshold;
-  float pedal_offset_threshold;
-  float pedal_frame_threshold;
+  double pedal_extend_threshold;
+  /**
+   * Offset-confirmation frame threshold in `(0.0, 1.0)`; `<= 0.0` disables offset hysteresis.
+   */
+  double offset_confirm_frame_threshold;
+  /**
+   * Optional valid stitched frame count for tail trimming; `0` disables trimming.
+   */
+  uint64_t valid_frames;
   uint32_t min_gap_frames;
   /**
    * `0` = `VELOCITY_READOUT_PEAK`, `1` = `VELOCITY_READOUT_ATTACK_WINDOW`.
    */
   uint32_t velocity_readout_mode;
   /**
-   * Sustain-pedal extension frame threshold in `(0.0, 1.0)`; `<= 0.0` disables pedal extension.
+   * Lookahead frames after an offset peak to confirm sustained frame activity; `0` disables hysteresis.
    */
-  float pedal_extend_threshold;
-  /**
-   * Optional valid stitched frame count for tail trimming; `0` disables trimming.
-   */
-  uint64_t valid_frames;
-} CDecodeConfig;
+  uint32_t offset_confirm_frames;
+} CDecodeConfigV4;
 
-typedef struct TimedMidiEvent {
-  float onset_sec;
-  float offset_sec;
+typedef struct TimedMidiEventV4 {
+  double onset_sec;
+  double offset_sec;
   /**
    * Piano key index in 0..88 (MIDI note = key + 21).
    */
@@ -141,89 +131,80 @@ typedef struct TimedMidiEvent {
    * Decoded MIDI velocity in 1..=127.
    */
   uint8_t velocity;
-} TimedMidiEvent;
+} TimedMidiEventV4;
 
-typedef struct TimedPedalEvent {
-  float onset_sec;
-  float offset_sec;
-} TimedPedalEvent;
+typedef struct TimedPedalEventV4 {
+  double onset_sec;
+  double offset_sec;
+} TimedPedalEventV4;
 
-typedef struct TranscriptionResultV3 {
-  struct TimedMidiEvent *notes_ptr;
+typedef struct TranscriptionResultV4 {
+  struct TimedMidiEventV4 *notes_ptr;
   uintptr_t notes_length;
   uintptr_t _notes_capacity;
-  struct TimedPedalEvent *pedals_ptr;
+  struct TimedPedalEventV4 *pedals_ptr;
   uintptr_t pedals_length;
   uintptr_t _pedals_capacity;
-} TranscriptionResultV3;
+} TranscriptionResultV4;
 
 /**
- * Return the C FFI ABI version implemented by this library (`3` for configurable v3 + v2 compat).
+ * Non-owning descriptor for a 3D CoreML `MLMultiArray` buffer of `f16` elements.
+ *
+ * # C Buffer Contract
+ * - `dims` are element counts `[num_windows, frames_per_window, channels]`.
+ * - `strides` are non-negative element strides (NOT byte strides) for each axis.
+ * - Whenever all `dims[i] > 0`, `data` must be non-null, aligned to `alignof(uint16_t)` (2 bytes),
+ *   and valid for immutable reads across the entire addressed element span
+ *   `0..=(sum_i (dims[i] - 1) * strides[i])` for the full duration of the FFI call.
+ */
+typedef struct MLMultiArrayWrapper3 {
+  uint64_t strides[3];
+  uint64_t dims[3];
+  const uint8_t *data;
+} MLMultiArrayWrapper3;
+
+/**
+ * Return the C FFI ABI version implemented by this library (`4`).
  */
 uint32_t modelutil_api_version(void);
 
 /**
- * Decode factored 5-head CoreML outputs (`onset`, `offset`, `frame`, `velocity`, `pedal`),
- * each of shape `(num_windows, frames_per_window, C)` in `f16` (`C = 88` for key heads,
- * `C = 3` for sustain pedal `[onset, offset, frame]`).
- *
- * The caller must release the returned pointer with `free_transcription_result`.
+ * Return a `CDecodeConfigV4` initialized with the unified default decoder settings.
  */
-struct TranscriptionResult *extract_factored_midi_events(MLMultiArrayWrapper3 onset,
-                                                         MLMultiArrayWrapper3 offset,
-                                                         MLMultiArrayWrapper3 frame,
-                                                         MLMultiArrayWrapper3 velocity,
-                                                         MLMultiArrayWrapper3 pedal,
-                                                         double overlap,
-                                                         double duration_per_frame);
-
-void free_transcription_result(struct TranscriptionResult *ptr);
+struct CDecodeConfigV4 default_decode_config_v4(void);
 
 /**
- * Backward-compatible single-tensor C entrypoint accepting packed factored outputs
- * of shape `(num_windows, frames_per_window, 355)` (or `>= 352`) in `f16`.
+ * C API v4 entrypoint: decode factored 5-head CoreML outputs (`onset`, `offset`, `frame`,
+ * `velocity`, `pedal`), each of shape `(num_windows, frames_per_window, C)` in `f16`
+ * (`C = 88` for key heads, `C = 3` for sustain pedal `[onset, offset, frame]`, or
+ * `pedal.data == NULL` when omitted).
  *
- * New iOS callers should prefer `extract_factored_midi_events` to also receive sustain pedal events.
- */
-struct MidiEventList *extract_midi_events(MLMultiArrayWrapper3 data,
-                                          double overlap,
-                                          double duration_per_frame);
-
-void free_midi_events(struct MidiEventList *ptr);
-
-/**
- * Return a `CDecodeConfig` initialized with backward-compatible default decoder settings.
- */
-struct CDecodeConfig default_decode_config_v3(void);
-
-/**
- * C API v3 entrypoint: decode factored 5-head CoreML outputs with configurable thresholds,
- * gap hysteresis, velocity readout, optional sustain-pedal extension, and valid-frame tail
- * trimming, returning fractional-second `TimedMidiEvent` and `TimedPedalEvent` lists.
+ * Pass `config = NULL` to use `default_decode_config_v4()` without tail trimming.
  *
- * Pass `config = NULL` to use default decoder settings without tail trimming.
- *
- * # Ownership Contract
- * The caller owns the returned `TranscriptionResultV3` pointer and must release it at most once
- * by passing the unmodified original pointer to `free_transcription_result_v3` without mutating
- * its pointer/length/capacity ownership fields.
+ * # Safety & C Ownership Contract
+ * - All non-empty `MLMultiArrayWrapper3` buffers must satisfy the `MLMultiArrayWrapper3` buffer
+ *   validity contract for the duration of this call.
+ * - If `config` is non-null, it must be aligned and point to a valid `CDecodeConfigV4`.
+ * - The caller owns the returned `TranscriptionResultV4` pointer and must release it at most once
+ *   by passing the unmodified original pointer to `free_transcription_result_v4` without mutating
+ *   its pointer/length/capacity ownership fields.
  */
-struct TranscriptionResultV3 *extract_factored_midi_events_v3(MLMultiArrayWrapper3 onset,
-                                                              MLMultiArrayWrapper3 offset,
-                                                              MLMultiArrayWrapper3 frame,
-                                                              MLMultiArrayWrapper3 velocity,
-                                                              MLMultiArrayWrapper3 pedal,
+struct TranscriptionResultV4 *extract_factored_midi_events_v4(struct MLMultiArrayWrapper3 onset,
+                                                              struct MLMultiArrayWrapper3 offset,
+                                                              struct MLMultiArrayWrapper3 frame,
+                                                              struct MLMultiArrayWrapper3 velocity,
+                                                              struct MLMultiArrayWrapper3 pedal,
                                                               double overlap,
                                                               double duration_per_frame,
-                                                              const struct CDecodeConfig *config);
+                                                              const struct CDecodeConfigV4 *config);
 
 /**
- * Release a `TranscriptionResultV3` returned by `extract_factored_midi_events_v3`.
+ * Release a `TranscriptionResultV4` returned by `extract_factored_midi_events_v4`.
  *
- * # C Ownership Contract
- * - Pass `NULL` (no-op) or the exact pointer returned by `extract_factored_midi_events_v3`.
+ * # Safety & C Ownership Contract
+ * - Pass `NULL` (no-op) or the exact pointer returned by `extract_factored_midi_events_v4`.
  * - Pass each non-null pointer at most once (double-free is undefined behavior).
  * - Do not mutate `notes_ptr`, `notes_length`, `_notes_capacity`, `pedals_ptr`,
  *   `pedals_length`, or `_pedals_capacity` before freeing.
  */
-void free_transcription_result_v3(struct TranscriptionResultV3 *ptr);
+void free_transcription_result_v4(struct TranscriptionResultV4 *ptr);

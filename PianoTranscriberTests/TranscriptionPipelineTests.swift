@@ -254,10 +254,10 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(buffer, [0, 99, gain, 99, 0, 99, 0, 99])
     }
 
-    // MARK: - Rust decoder (C API v3)
+    // MARK: - Rust decoder (C API v4)
 
     func testDecoderAPIVersion() throws {
-        XCTAssertEqual(modelutil_api_version(), 3)
+        XCTAssertEqual(modelutil_api_version(), 4)
         XCTAssertNoThrow(try MidiDecoder.checkAPIVersion())
     }
 

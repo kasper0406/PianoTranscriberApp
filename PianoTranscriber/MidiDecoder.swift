@@ -2,7 +2,7 @@
 //  MidiDecoder.swift
 //  PianoTranscriber
 //
-//  Swift wrapper around the Rust `modelutil` C API v3 (see model_utils/Headers/ModelUtil.h).
+//  Swift wrapper around the Rust `modelutil` C API v4 (see model_utils/Headers/ModelUtil.h).
 //
 
 import Foundation
@@ -84,7 +84,7 @@ struct ModelOutputHeads {
 }
 
 enum MidiDecoder {
-    static let requiredAPIVersion: UInt32 = 3
+    static let requiredAPIVersion: UInt32 = 4
 
     static func checkAPIVersion() throws {
         let version = modelutil_api_version()
@@ -93,7 +93,9 @@ enum MidiDecoder {
         }
     }
 
-    /// Stitches and decodes the heads with `extract_factored_midi_events_v3`.
+    /// Stitches and decodes the heads with `extract_factored_midi_events_v4` using the library's default decode config
+    /// (thresholds, gap and offset-confirmation hysteresis), with valid-frame tail trimming and without
+    /// sustain-pedal note extension.
     /// - Parameters:
     ///   - overlap: window overlap in seconds.
     ///   - secondsPerFrame: output frame duration in seconds.
@@ -104,8 +106,11 @@ enum MidiDecoder {
         secondsPerFrame: Double,
         validFrames: Int
     ) throws -> (notes: [TranscribedNote], pedals: [SustainPedalEvent]) {
-        var config = default_decode_config_v3()
+        var config = default_decode_config_v4()
         config.valid_frames = UInt64(max(0, validFrames))
+        // Notes keep the length the key was held: the app shows the sustain pedal, plays it and
+        // exports it as CC64, so extending notes to the pedal release as well would sustain twice.
+        config.pedal_extend_threshold = 0
 
         let windows = UInt64(heads.numWindows)
         let frames = UInt64(heads.framesPerWindow)
@@ -123,7 +128,7 @@ enum MidiDecoder {
                 try heads.frame.withUnsafeBufferPointer { frame in
                     try heads.velocity.withUnsafeBufferPointer { velocity in
                         try heads.pedal.withUnsafeBufferPointer { pedal in
-                            guard let result = extract_factored_midi_events_v3(
+                            guard let result = extract_factored_midi_events_v4(
                                 wrapper(onset, channels: pianoKeyCount),
                                 wrapper(offset, channels: pianoKeyCount),
                                 wrapper(frame, channels: pianoKeyCount),
@@ -135,7 +140,7 @@ enum MidiDecoder {
                             ) else {
                                 throw TranscriptionError.decodingFailed
                             }
-                            defer { free_transcription_result_v3(result) }
+                            defer { free_transcription_result_v4(result) }
                             return convert(result.pointee)
                         }
                     }
@@ -144,7 +149,7 @@ enum MidiDecoder {
         }
     }
 
-    private static func convert(_ result: TranscriptionResultV3) -> (notes: [TranscribedNote], pedals: [SustainPedalEvent]) {
+    private static func convert(_ result: TranscriptionResultV4) -> (notes: [TranscribedNote], pedals: [SustainPedalEvent]) {
         let notes = UnsafeBufferPointer(start: result.notes_ptr, count: Int(result.notes_length)).map { note in
             TranscribedNote(
                 onset: Double(note.onset_sec),
