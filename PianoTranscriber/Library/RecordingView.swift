@@ -26,7 +26,9 @@ struct RecordingView: View {
             LevelMeter(level: controller.level)
                 .frame(maxWidth: 260)
 
-            Text("Put your phone near the piano and play.")
+            Text(UIDevice.current.userInterfaceIdiom == .pad
+                 ? "Put your iPad near the piano and play."
+                 : "Put your phone near the piano and play.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
