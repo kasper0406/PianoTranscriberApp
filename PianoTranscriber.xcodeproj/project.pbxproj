@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		7414BDBE2BF50753003E242C /* PianoTranscriberApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */; };
+		74A0A0022D0000000000A002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */; };
 		7414BDC22BF50755003E242C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7414BDC12BF50755003E242C /* Assets.xcassets */; };
 		7414BDC52BF50755003E242C /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7414BDC42BF50755003E242C /* Preview Assets.xcassets */; };
 		7414BDCF2BF50755003E242C /* PianoTranscriberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDCE2BF50755003E242C /* PianoTranscriberTests.swift */; };
@@ -83,6 +84,7 @@
 /* Begin PBXFileReference section */
 		7414BDBA2BF50753003E242C /* PianoTranscriber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PianoTranscriber.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoTranscriberApp.swift; sourceTree = "<group>"; };
+		74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7414BDC12BF50755003E242C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7414BDC42BF50755003E242C /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
 		7414BDCA2BF50755003E242C /* PianoTranscriberTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PianoTranscriberTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -203,6 +205,7 @@
 				C0DEC0DE0000000000000003 /* WindowLayout.swift */,
 				C0DEC0DE0000000000000005 /* AudioLoader.swift */,
 				7414BDC12BF50755003E242C /* Assets.xcassets */,
+				74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */,
 				7414BDC32BF50755003E242C /* Preview Content */,
 				746820B72BF5097D00CB4015 /* Transcriber.swift */,
 				746820D92BF67DD800CB4015 /* PianoTranscriber-Bridging-Header.h */,
@@ -423,6 +426,7 @@
 				7414BDC52BF50755003E242C /* Preview Assets.xcassets in Resources */,
 				74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */,
 				7414BDC22BF50755003E242C /* Assets.xcassets in Resources */,
+				74A0A0022D0000000000A002 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -665,6 +669,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "The microphone is used to record piano for transcription. Recordings stay on this device and are only used to transcribe the piano.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
@@ -702,6 +707,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "The microphone is used to record piano for transcription. Recordings stay on this device and are only used to transcribe the piano.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
