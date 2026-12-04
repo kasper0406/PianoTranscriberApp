@@ -98,7 +98,7 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(record.source, .imported)
         XCTAssertEqual(record.noteCount, notes.count)
         XCTAssertEqual(record.modelIdentifier, TranscriptionEngine.modelIdentifier)
-        XCTAssertEqual(record.modelIdentifier, "phase24-100k")
+        XCTAssertEqual(record.modelIdentifier, "v0.3.0")
         XCTAssertEqual(record.duration, 20, accuracy: 0.01)
 
         // Saved, and the events read back bit-for-bit (in the transcription's sorted order).
