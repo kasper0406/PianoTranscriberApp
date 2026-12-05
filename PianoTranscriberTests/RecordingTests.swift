@@ -5,6 +5,7 @@
 
 import AVFoundation
 import SwiftData
+import UIKit
 import XCTest
 @testable import PianoTranscriber
 
@@ -460,6 +461,101 @@ final class RecordingControllerTests: XCTestCase {
         // Previous route unknown: nothing known to be lost.
         XCTAssertFalse(SystemAudioRecorder.inputWasLost(reasonValue: unavailable, previousInputs: [], currentInputs: ["Built-In Microphone"]))
     }
+
+    // MARK: - Stereo or mono
+
+    /// What an iPhone reports with a stereo data source selected and oriented.
+    private let builtInStereo = RecordingInput(
+        port: .builtInMic, portName: "iPhone Microphone", dataSource: "Back", polarPattern: .stereo,
+        orientation: .landscapeRight, channels: 2, sampleRate: 48_000, mode: .default
+    )
+
+    func testStereoIsRecordedOnlyWhenTheBuiltInMicrophoneDeliversIt() {
+        XCTAssertEqual(SystemAudioRecorder.format(for: builtInStereo), .stereo)
+        var measurement = builtInStereo
+        measurement.mode = .measurement
+        XCTAssertEqual(SystemAudioRecorder.format(for: measurement), .stereo, "Whatever the mode, if the session delivers it")
+
+        // No stereo data source: the device's mono pattern is what is selected.
+        var noStereoSource = builtInStereo
+        noStereoSource.dataSource = "Bottom"
+        noStereoSource.polarPattern = .omnidirectional
+        noStereoSource.channels = 1
+        XCTAssertEqual(SystemAudioRecorder.format(for: noStereoSource), .mono)
+        noStereoSource.polarPattern = nil
+        XCTAssertEqual(SystemAudioRecorder.format(for: noStereoSource), .mono)
+
+        // Stereo asked for, but the session still delivers one channel: not a duplicated file.
+        var oneChannel = builtInStereo
+        oneChannel.channels = 1
+        XCTAssertEqual(SystemAudioRecorder.format(for: oneChannel), .mono)
+
+        // Two channels without the stereo pattern are not the stereo image either.
+        var twoChannelsNoPattern = builtInStereo
+        twoChannelsNoPattern.polarPattern = .cardioid
+        XCTAssertEqual(SystemAudioRecorder.format(for: twoChannelsNoPattern), .mono)
+
+        // External and Bluetooth microphones record mono as before, even with two channels.
+        for port in [AVAudioSession.Port.headsetMic, .usbAudio, .bluetoothHFP, .lineIn] {
+            let external = RecordingInput(
+                port: port, portName: "External", dataSource: nil, polarPattern: nil,
+                orientation: .none, channels: 2, sampleRate: 48_000, mode: .measurement
+            )
+            XCTAssertEqual(SystemAudioRecorder.format(for: external), .mono, port.rawValue)
+        }
+        // No input at all (nothing to report).
+        let none = RecordingInput(port: nil, portName: nil, dataSource: nil, polarPattern: nil, orientation: .none, channels: 0, sampleRate: 0, mode: .measurement)
+        XCTAssertEqual(SystemAudioRecorder.format(for: none), .mono)
+    }
+
+    func testRecordingSettingsKeepThePerChannelQuality() {
+        let mono = RecordingFormat.mono.settings
+        XCTAssertEqual(mono[AVNumberOfChannelsKey] as? Int, 1)
+        XCTAssertEqual(mono[AVEncoderBitRateKey] as? Int, 128_000)
+        XCTAssertEqual(mono[AVSampleRateKey] as? Double, 48_000)
+        XCTAssertEqual(mono[AVFormatIDKey] as? AudioFormatID, kAudioFormatMPEG4AAC)
+
+        let stereo = RecordingFormat.stereo.settings
+        XCTAssertEqual(stereo[AVNumberOfChannelsKey] as? Int, 2)
+        XCTAssertEqual(stereo[AVEncoderBitRateKey] as? Int, 256_000)
+        XCTAssertEqual(stereo[AVSampleRateKey] as? Double, 48_000)
+        XCTAssertEqual(stereo[AVFormatIDKey] as? AudioFormatID, kAudioFormatMPEG4AAC)
+    }
+
+    func testStereoDataSourcePrefersTheBackThenTheFront() {
+        let bottom = DataSourceOption(orientation: .bottom, polarPatterns: [.omnidirectional])
+        let front = DataSourceOption(orientation: .front, polarPatterns: [.omnidirectional, .cardioid, .stereo])
+        let back = DataSourceOption(orientation: .back, polarPatterns: [.omnidirectional, .cardioid, .subcardioid, .stereo])
+        let backMono = DataSourceOption(orientation: .back, polarPatterns: [.cardioid])
+        let unknownStereo = DataSourceOption(orientation: nil, polarPatterns: [.stereo])
+
+        XCTAssertEqual(SystemAudioRecorder.stereoDataSourceIndex(in: [bottom, front, back]), 2)
+        XCTAssertEqual(SystemAudioRecorder.stereoDataSourceIndex(in: [bottom, backMono, front]), 2)
+        XCTAssertEqual(SystemAudioRecorder.stereoDataSourceIndex(in: [bottom, unknownStereo]), 1)
+        // Devices without stereo, and routes without data sources (simulator, external mics).
+        XCTAssertNil(SystemAudioRecorder.stereoDataSourceIndex(in: [bottom, backMono]))
+        XCTAssertNil(SystemAudioRecorder.stereoDataSourceIndex(in: []))
+    }
+
+    func testStereoOrientationFollowsTheInterfaceOrientation() {
+        // Both name the side the connector (home button) is on.
+        XCTAssertEqual(SystemAudioRecorder.stereoOrientation(for: .portrait), .portrait)
+        XCTAssertEqual(SystemAudioRecorder.stereoOrientation(for: .portraitUpsideDown), .portraitUpsideDown)
+        XCTAssertEqual(SystemAudioRecorder.stereoOrientation(for: .landscapeLeft), .landscapeLeft)
+        XCTAssertEqual(SystemAudioRecorder.stereoOrientation(for: .landscapeRight), .landscapeRight)
+        XCTAssertEqual(SystemAudioRecorder.stereoOrientation(for: .unknown), .portrait)
+        // Same raw values as Apple's stereo sample maps them.
+        for orientation in [UIInterfaceOrientation.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight] {
+            XCTAssertEqual(SystemAudioRecorder.stereoOrientation(for: orientation).rawValue, orientation.rawValue)
+        }
+    }
+
+    func testTheStartLogLineNamesWhatWasObtained() {
+        let line = SystemAudioRecorder.describe(builtInStereo)
+        for part in ["MicrophoneBuiltIn", "iPhone Microphone", "Back", "Stereo", "landscapeRight", "2 input channel", "48000 Hz", "AVAudioSessionModeDefault"] {
+            XCTAssertTrue(line.contains(part), "\(part) in \(line)")
+        }
+    }
 }
 
 @MainActor
@@ -501,18 +597,21 @@ final class RecordingLibraryTests: XCTestCase {
         try ModelContext(container ?? self.container).fetch(FetchDescriptor<TranscriptionRecord>())
     }
 
-    /// A finished recording: `seconds` of AAC in an `.m4a` (silence, or a 440 Hz tone), written
-    /// with the recorder's settings. `at` writes it somewhere other than a fresh recording URL.
-    private func makeRecording(seconds: Double, tone: Bool = true, at url: URL? = nil) throws -> URL {
+    /// A finished recording: `seconds` of AAC in an `.m4a` (silence, or a 440 Hz tone, on every
+    /// channel), written with the recorder's settings for `format`. `at` writes it somewhere other
+    /// than a fresh recording URL.
+    private func makeRecording(seconds: Double, tone: Bool = true, format recordingFormat: RecordingFormat = .mono, at url: URL? = nil) throws -> URL {
         let url = url ?? library.makeRecordingURL()
-        let file = try AVAudioFile(forWriting: url, settings: SystemAudioRecorder.settings)
+        let file = try AVAudioFile(forWriting: url, settings: recordingFormat.settings)
         let format = file.processingFormat
         let frames = AVAudioFrameCount(seconds * format.sampleRate)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
         buffer.frameLength = frames
-        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
-        for i in 0..<Int(frames) {
-            samples[i] = tone ? 0.3 * sin(2 * .pi * 440 * Float(i) / Float(format.sampleRate)) : 0
+        for channel in 0..<Int(format.channelCount) {
+            let samples = try XCTUnwrap(buffer.floatChannelData?[channel])
+            for i in 0..<Int(frames) {
+                samples[i] = tone ? 0.3 * sin(2 * .pi * 440 * Float(i) / Float(format.sampleRate)) : 0
+            }
         }
         try file.write(from: buffer)
         return url
@@ -544,6 +643,24 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertEqual(saved.audioFilename, record.audioFilename)
         XCTAssertEqual(try library.removeOrphanedAudioFiles(), [], "The adopted file belongs to its record")
         XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
+    }
+
+    /// A stereo recording goes through the library like a mono one: its duration is read from the
+    /// file, it is adopted with both channels, and the player stages it.
+    func testAStereoRecordingIsSavedWithItsDurationAndPlays() async throws {
+        let recording = try makeRecording(seconds: 2, format: .stereo)
+        let duration = try await TranscriptionLibrary.duration(of: recording)
+        XCTAssertEqual(duration, 2, accuracy: 0.05)
+        let record = try library.saveRecording(at: recording, title: "Take", duration: duration)
+
+        let saved = try AVAudioFile(forReading: library.audioURL(for: record))
+        XCTAssertEqual(saved.fileFormat.channelCount, 2)
+        XCTAssertEqual(saved.fileFormat.sampleRate, 48_000)
+        XCTAssertEqual(try XCTUnwrap(try savedRecords().first).duration, 2, accuracy: 0.05)
+
+        let player = AudioManager()
+        try player.stage(Transcription(audioFileUrl: library.audioURL(for: record), notes: []))
+        XCTAssertEqual(player.originalAudioDuration, 2, accuracy: 0.05)
     }
 
     func testTranscribingASavedRecordingUpdatesItInPlace() async throws {

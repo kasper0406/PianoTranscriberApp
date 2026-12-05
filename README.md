@@ -4,6 +4,8 @@ Piano Transcriber is an iOS app that listens to piano music and writes down the 
 
 Everything runs on the device. Nothing is sent to a server.
 
+**[Download Piano Transcriber on the App Store](https://apps.apple.com/app/id6504340213)**
+
 <p align="center">
   <img src="screenshots/demo.gif" alt="Importing a recording, transcribing it, and playing it back in the three piano roll designs" width="30%" />
   <img src="screenshots/library.png" alt="Library of transcriptions" width="30%" />
