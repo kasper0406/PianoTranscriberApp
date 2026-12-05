@@ -43,6 +43,14 @@ The model powering Piano Transcriber is developed in [audio-to-midi](https://git
 
 Turning the model's output into notes is done by a small Rust library from the same project, [rust-plugins](https://github.com/kasper0406/audio-to-midi/tree/main/rust-plugins). A prebuilt static build is checked in under `model_utils/` as `ModelUtil.xcframework`. To change that logic, rebuild it with `build-ios-lib.sh` in `rust-plugins` and replace the framework and header.
 
+## Sheet music (prototype)
+
+The Sheet Music button in the player writes the transcription as a two-staff piano score, shown in the app and shared as MusicXML. It runs on the device with [midi-to-score](https://github.com/kasper0406/midi-to-score) v0.0.1 (MIT): a beat tracker and a note refiner bundled as Core ML models (`MidiToScore_BeatTracker.mlpackage`, `MidiToScore_NoteRefiner.mlpackage`), the project's Rust beat reconciler as `model_utils/ScorerReconciler.xcframework` (rebuild it with `model_utils/build-scorer-reconciler.sh /path/to/midi-to-score`), and a Swift port of its Python glue (`PianoTranscriber/SheetMusic/`). `tools/sheet-music/` regenerates the reference outputs the port is tested against.
+
+The v0.0.1 model weights were trained partly on (n)ASAP, which is licensed for non-commercial use only; midi-to-score marks them as research and prototyping weights.
+
+Scores are drawn with [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay) 3.0.0 (BSD-3-Clause, © 2019 PhonicScore), bundled in `PianoTranscriber/Resources/SheetMusic/` with its licence. Its build includes [VexFlow](https://github.com/0xfe/vexflow) (MIT), [JSZip](https://github.com/Stuk/jszip) (MIT or GPLv3, used under MIT), [pako](https://github.com/nodeca/pako) (MIT) and [typescript-collections](https://github.com/basarat/typescript-collections) (MIT). The renderer loads nothing from the network.
+
 ## Building
 
 Requirements:
