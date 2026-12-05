@@ -11,6 +11,7 @@
 
 import XCTest
 import CoreML
+import WebKit
 @testable import PianoTranscriber
 
 /// One reference piece.
@@ -488,6 +489,35 @@ final class SheetMusicTests: XCTestCase {
         }
     }
 
+    // MARK: - Renderer
+
+    /// The bundled renderer draws a score from a MusicXML string with the network blocked, and
+    /// the page cannot reach the network.
+    @MainActor
+    func testScorePageRendersOfflineAndCannotReachNetwork() async throws {
+        let fx = try SheetMusicFixture.load("fixture")
+        let page = try XCTUnwrap(ScoreWebView.pageURL)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        try await ScoreWebView.blockNetwork(in: configuration.userContentController)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), configuration: configuration)
+        let loaded = NavigationWaiter()
+        webView.navigationDelegate = loaded
+        webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try await loaded.wait()
+
+        let svgs = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": fx.expectedMusicXML],
+                                                        contentWorld: .page)
+        XCTAssertGreaterThan((svgs as? Int) ?? 0, 0, "no SVG drawn")
+        let notes = try await webView.callAsyncJavaScript("return document.querySelectorAll('#score .vf-stavenote').length;",
+                                                         contentWorld: .page)
+        XCTAssertGreaterThan((notes as? Int) ?? 0, 0, "no notes drawn")
+
+        let fetchResult = try await webView.callAsyncJavaScript(
+            "try { await fetch('https://example.com/'); return 'loaded'; } catch (e) { return 'blocked'; }", contentWorld: .page)
+        XCTAssertEqual(fetchResult as? String, "blocked")
+    }
+
     // MARK: - MusicXML validity
 
     /// Well-formed XML whose every measure fills exactly its time signature in each voice, with
@@ -567,5 +597,30 @@ private final class MusicXMLChecker: NSObject, XMLParserDelegate {
         }
         path.removeLast()
         text = ""
+    }
+}
+
+/// Resumes once a web view finishes (or fails) its navigation.
+@MainActor
+private final class NavigationWaiter: NSObject, WKNavigationDelegate {
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var result: Result<Void, Error>?
+
+    func wait() async throws {
+        if let result { return try result.get() }
+        try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    private func finish(_ r: Result<Void, Error>) {
+        guard result == nil else { return }
+        result = r
+        continuation?.resume(with: r)
+        continuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(.success(())) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        finish(.failure(error))
     }
 }

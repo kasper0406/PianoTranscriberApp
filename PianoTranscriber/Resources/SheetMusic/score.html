@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Everything stays on device: no network access of any kind, only the bundled renderer. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=4">
+<meta name="color-scheme" content="light">
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; -webkit-text-size-adjust: 100%; }
+  #score { padding: 4px 0 24px 0; }
+</style>
+<script src="opensheetmusicdisplay.min.js"></script>
+</head>
+<body>
+<div id="score"></div>
+<script>
+  "use strict";
+  let osmd = null;
+
+  // Called from Swift with the MusicXML document as a string (never a URL).
+  async function renderScore(xml) {
+    if (typeof xml !== "string" || !xml.startsWith("<?xml")) {
+      throw new Error("Expected a MusicXML document");
+    }
+    if (!osmd) {
+      osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay("score", {
+        backend: "svg",
+        autoResize: true,
+        drawTitle: true,
+        drawComposer: false,
+        drawCredits: false,
+        drawPartNames: false,
+        drawMeasureNumbers: true,
+        followCursor: false,
+      });
+    }
+    await osmd.load(xml);
+    osmd.zoom = window.innerWidth < 600 ? 0.7 : 1.0;
+    osmd.render();
+    return document.querySelectorAll("#score svg").length;
+  }
+</script>
+</body>
+</html>

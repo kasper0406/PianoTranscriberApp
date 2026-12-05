@@ -24,6 +24,7 @@ struct PlayerView: View {
     @State private var loadError: String?
     @State private var playbackError: String?
     @State private var renaming: TranscriptionRecord?
+    @State private var showsSheetMusic = false
     @Environment(\.dismiss) private var dismiss
 
     /// False once the record has been deleted (e.g. a swipe-delete racing the push to this
@@ -56,6 +57,12 @@ struct PlayerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showsSheetMusic = true
+                } label: {
+                    Label("Sheet Music", systemImage: "music.note.list")
+                }
+                .disabled(transcription?.notes.isEmpty ?? true)
                 ShareLink(item: MidiExport(record: record), preview: SharePreview(record.title)) {
                     Label("Share MIDI", systemImage: "square.and.arrow.up")
                 }
@@ -67,6 +74,11 @@ struct PlayerView: View {
             }
         }
         .renameAlert(for: $renaming, library: library)
+        .navigationDestination(isPresented: $showsSheetMusic) {
+            if let transcription {
+                SheetMusicView(transcription: transcription, title: record.title)
+            }
+        }
         .alert(
             "Playback Unavailable",
             isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } }),
@@ -115,6 +127,11 @@ struct PlayerView: View {
         guard transcription == nil, loadError == nil else { return }
         do {
             transcription = try await library.transcription(for: record)
+            #if DEBUG
+            if DebugLaunchOptions.consumeOpenSheetMusic() {
+                showsSheetMusic = true
+            }
+            #endif
         } catch {
             loadError = error.localizedDescription
         }
