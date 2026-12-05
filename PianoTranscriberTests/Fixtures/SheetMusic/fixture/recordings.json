@@ -1,0 +1,210 @@
+{
+ "arrays": {
+  "m1_0_x": {
+   "offset": 0,
+   "shape": [
+    1536,
+    208
+   ]
+  },
+  "m1_0_valid_mask": {
+   "offset": 319488,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_0_x_global": {
+   "offset": 321024,
+   "shape": [
+    192,
+    48
+   ]
+  },
+  "m1_0_global_mask": {
+   "offset": 330240,
+   "shape": [
+    192
+   ]
+  },
+  "m1_0_event_logits": {
+   "offset": 330432,
+   "shape": [
+    1536,
+    3
+   ]
+  },
+  "m1_0_grouping_logits": {
+   "offset": 335040,
+   "shape": [
+    384,
+    10
+   ]
+  },
+  "m1_0_ibi_logits": {
+   "offset": 338880,
+   "shape": [
+    1536,
+    49
+   ]
+  },
+  "m1_0_phase_sc": {
+   "offset": 414144,
+   "shape": [
+    1536,
+    2
+   ]
+  },
+  "m1_0_subframe": {
+   "offset": 417216,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_0_ts_change_logits": {
+   "offset": 418752,
+   "shape": [
+    384
+   ]
+  },
+  "m1_0_written_ts_logits": {
+   "offset": 419136,
+   "shape": [
+    384,
+    15
+   ]
+  },
+  "m2_0_x": {
+   "offset": 424896,
+   "shape": [
+    512,
+    64
+   ]
+  },
+  "m2_0_valid_mask": {
+   "offset": 457664,
+   "shape": [
+    512
+   ]
+  },
+  "m2_0_duration_log_q": {
+   "offset": 458176,
+   "shape": [
+    512
+   ]
+  },
+  "m2_0_duration_logits": {
+   "offset": 458688,
+   "shape": [
+    512,
+    24
+   ]
+  },
+  "m2_0_onset_logits": {
+   "offset": 470976,
+   "shape": [
+    512,
+    27
+   ]
+  },
+  "m2_0_staff_logits": {
+   "offset": 484800,
+   "shape": [
+    512,
+    2
+   ]
+  },
+  "m2_0_voice_logits": {
+   "offset": 485824,
+   "shape": [
+    512,
+    34
+   ]
+  },
+  "emissions_event_logits": {
+   "offset": 503232,
+   "shape": [
+    1025,
+    3
+   ]
+  },
+  "emissions_event_probs": {
+   "offset": 506307,
+   "shape": [
+    1025,
+    3
+   ]
+  },
+  "emissions_ibi_probs": {
+   "offset": 509382,
+   "shape": [
+    1025,
+    49
+   ]
+  },
+  "emissions_phase_sc": {
+   "offset": 559607,
+   "shape": [
+    1025,
+    2
+   ]
+  },
+  "emissions_subframe": {
+   "offset": 561657,
+   "shape": [
+    1025
+   ]
+  },
+  "emissions_grouping_logits": {
+   "offset": 562682,
+   "shape": [
+    257,
+    10
+   ]
+  },
+  "emissions_written_ts_logits": {
+   "offset": 565252,
+   "shape": [
+    257,
+    15
+   ]
+  },
+  "emissions_ts_change_probs": {
+   "offset": 569107,
+   "shape": [
+    257
+   ]
+  }
+ },
+ "m1_windows": [
+  {
+   "start_frame": 0,
+   "x": "m1_0_x",
+   "valid_mask": "m1_0_valid_mask",
+   "x_global": "m1_0_x_global",
+   "global_mask": "m1_0_global_mask",
+   "outputs": {
+    "event_logits": "m1_0_event_logits",
+    "grouping_logits": "m1_0_grouping_logits",
+    "ibi_logits": "m1_0_ibi_logits",
+    "phase_sc": "m1_0_phase_sc",
+    "subframe": "m1_0_subframe",
+    "ts_change_logits": "m1_0_ts_change_logits",
+    "written_ts_logits": "m1_0_written_ts_logits"
+   }
+  }
+ ],
+ "m2_windows": [
+  {
+   "num_notes": 147,
+   "x": "m2_0_x",
+   "valid_mask": "m2_0_valid_mask",
+   "outputs": {
+    "duration_log_q": "m2_0_duration_log_q",
+    "duration_logits": "m2_0_duration_logits",
+    "onset_logits": "m2_0_onset_logits",
+    "staff_logits": "m2_0_staff_logits",
+    "voice_logits": "m2_0_voice_logits"
+   }
+  }
+ ]
+}

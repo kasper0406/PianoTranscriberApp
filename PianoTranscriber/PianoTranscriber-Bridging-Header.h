@@ -4,3 +4,6 @@
 
 // C API of the Rust `modelutil` decoder (model_utils/ModelUtil.xcframework).
 #include "ModelUtil.h"
+
+// C API of the midi-to-score beat reconciler (model_utils/ScorerReconciler.xcframework).
+#include "ScorerReconciler.h"

@@ -1,0 +1,374 @@
+{
+ "cpu": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.05692547559738159,
+    "argmax_agree": [
+     14842,
+     14846
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.03043365478515625,
+    "argmax_agree": [
+     3712,
+     3713
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.10518455505371094,
+    "argmax_agree": [
+     14770,
+     14846
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.02934587001800537,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.007702574133872986,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.05965232849121094,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.03450751304626465,
+    "argmax_agree": [
+     3708,
+     3713
+    ]
+   },
+   "m2.duration_log_q": {
+    "max_abs": 0.014777421951293945,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2.duration_logits": {
+    "max_abs": 0.08884525299072266,
+    "argmax_agree": [
+     1848,
+     1850
+    ]
+   },
+   "m2.onset_logits": {
+    "max_abs": 0.08411598205566406,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.staff_logits": {
+    "max_abs": 0.051987648010253906,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.voice_logits": {
+    "max_abs": 0.13731956481933594,
+    "argmax_agree": [
+     1797,
+     1850
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 16.82866655755788,
+   "m2": 17.834790982306004
+  }
+ },
+ "gpu": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.00984954833984375,
+    "argmax_agree": [
+     14846,
+     14846
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.003058314323425293,
+    "argmax_agree": [
+     3712,
+     3713
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.01945781707763672,
+    "argmax_agree": [
+     14820,
+     14846
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.004079043865203857,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.001524258404970169,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.007090568542480469,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.003451526165008545,
+    "argmax_agree": [
+     3713,
+     3713
+    ]
+   },
+   "m2.duration_log_q": {
+    "max_abs": 0.0024437308311462402,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2.duration_logits": {
+    "max_abs": 0.014749646186828613,
+    "argmax_agree": [
+     1849,
+     1850
+    ]
+   },
+   "m2.onset_logits": {
+    "max_abs": 0.013708829879760742,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.staff_logits": {
+    "max_abs": 0.008675336837768555,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.voice_logits": {
+    "max_abs": 0.036037445068359375,
+    "argmax_agree": [
+     1844,
+     1850
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 8.359082974493504,
+   "m2": 6.300125038251281
+  }
+ },
+ "ane": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.04071378707885742,
+    "argmax_agree": [
+     14843,
+     14846
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.010788321495056152,
+    "argmax_agree": [
+     3710,
+     3713
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.04994678497314453,
+    "argmax_agree": [
+     14793,
+     14846
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.013049852102994919,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.00563959963619709,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.01882648468017578,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.014211416244506836,
+    "argmax_agree": [
+     3713,
+     3713
+    ]
+   },
+   "m2.duration_log_q": {
+    "max_abs": 0.0073855966329574585,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2.duration_logits": {
+    "max_abs": 0.0510411262512207,
+    "argmax_agree": [
+     1848,
+     1850
+    ]
+   },
+   "m2.onset_logits": {
+    "max_abs": 0.03615975379943848,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.staff_logits": {
+    "max_abs": 0.025568008422851562,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.voice_logits": {
+    "max_abs": 0.08775997161865234,
+    "argmax_agree": [
+     1828,
+     1850
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 4.346958477981389,
+   "m2": 2.932750037871301
+  }
+ },
+ "all": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.04071378707885742,
+    "argmax_agree": [
+     14843,
+     14846
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.010788321495056152,
+    "argmax_agree": [
+     3710,
+     3713
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.04994678497314453,
+    "argmax_agree": [
+     14793,
+     14846
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.013049852102994919,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.00563959963619709,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.01882648468017578,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.014211416244506836,
+    "argmax_agree": [
+     3713,
+     3713
+    ]
+   },
+   "m2.duration_log_q": {
+    "max_abs": 0.0024437308311462402,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2.duration_logits": {
+    "max_abs": 0.014749646186828613,
+    "argmax_agree": [
+     1849,
+     1850
+    ]
+   },
+   "m2.onset_logits": {
+    "max_abs": 0.013708829879760742,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.staff_logits": {
+    "max_abs": 0.008675336837768555,
+    "argmax_agree": [
+     1850,
+     1850
+    ]
+   },
+   "m2.voice_logits": {
+    "max_abs": 0.036037445068359375,
+    "argmax_agree": [
+     1844,
+     1850
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 4.475312074646354,
+   "m2": 6.7056670086458325
+  }
+ }
+}

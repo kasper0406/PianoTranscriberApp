@@ -1,0 +1,24 @@
+{
+  "source": "midi-to-score v0.0.1 checkpoints/model1_beat_tracker.pkl extra.calibration",
+  "event_temp": 1.0,
+  "event_bias": [
+    0.0,
+    1.0,
+    1.0
+  ],
+  "reconciler": {
+    "max_candidates_per_5min": 2500,
+    "beam_width": 24,
+    "ibi_weight": 0.65,
+    "grouping_weight": 0.8,
+    "huber_weight": 0.75,
+    "huber_delta_bins": 1.5,
+    "fermata_cost": 4.5,
+    "metre_change_cost": 60.0,
+    "written_ts_change_cost": 18.0,
+    "event_logodds_scale": 1.0,
+    "downbeat_bonus": 0.0,
+    "phase_weight": 0.8,
+    "phase_resync_cost": 9.0
+  }
+}
