@@ -12,8 +12,9 @@ struct MusicXMLExport: Transferable, Sendable {
     let title: String
     let document: String
 
-    /// `.musicxml`, the uncompressed MusicXML file type (not declared by the system).
-    static let contentType = UTType(filenameExtension: "musicxml", conformingTo: .xml) ?? .xml
+    /// `.musicxml`: MusicXML's own identifier for uncompressed files, which notation apps declare
+    /// they open. The system doesn't declare it, so the app imports it in Info.plist.
+    static let contentType = UTType(importedAs: "com.recordare.musicxml.uncompressed", conformingTo: .xml)
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: contentType) { export in

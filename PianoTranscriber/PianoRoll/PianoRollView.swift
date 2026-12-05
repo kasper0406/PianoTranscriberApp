@@ -162,6 +162,13 @@ enum DebugLaunchOptions {
         return true
     }
 
+    /// With `-PTOpenTranscriptionTitle <text>`, `-PTOpenFirstTranscription` opens the first
+    /// transcription whose title contains that text.
+    static func matchesOpenTitle(_ title: String) -> Bool {
+        guard let wanted = defaults.string(forKey: "PTOpenTranscriptionTitle"), !wanted.isEmpty else { return true }
+        return title.localizedCaseInsensitiveContains(wanted)
+    }
+
     @MainActor
     static func applyAfterStaging(_ playback: RollPlayback) {
         if defaults.object(forKey: "PTRollPosition") != nil {

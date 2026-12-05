@@ -10,6 +10,8 @@
 <style>
   html, body { margin: 0; padding: 0; background: #ffffff; -webkit-text-size-adjust: 100%; }
   #score { padding: 4px 0 24px 0; }
+  #score.pages { padding: 0; }
+  #score.pages svg { display: block; }
 </style>
 <script src="opensheetmusicdisplay.min.js"></script>
 </head>
@@ -17,29 +19,176 @@
 <div id="score"></div>
 <script>
   "use strict";
-  let osmd = null;
+  const options = {
+    backend: "svg",
+    autoResize: false,
+    drawTitle: true,
+    drawComposer: false,
+    drawCredits: false,
+    drawPartNames: false,
+    drawMeasureNumbers: true,
+    followCursor: false,
+  };
+  // OSMD lays out in units of 10 CSS pixels at zoom 1.
+  const pixelsPerUnit = 10;
+  const titleHeight = 4;
+  const maxTitleLines = 3;
 
-  // Called from Swift with the MusicXML document as a string (never a URL).
-  async function renderScore(xml) {
+  let osmd = null;
+  let laidOutWidth = 0;
+  let resizeTimer = null;
+
+  function checkDocument(xml) {
     if (typeof xml !== "string" || !xml.startsWith("<?xml")) {
       throw new Error("Expected a MusicXML document");
     }
+  }
+
+  // Title fitting: OSMD draws the title on one line however long it is, so wrap it into balanced
+  // lines (OSMD splits labels at newlines), and shrink it only if three lines still don't fit.
+  const measureContext = document.createElement("canvas").getContext("2d");
+  measureContext.font = '100px "Times New Roman", Times, serif';
+  function titleWidth(text) {
+    return measureContext.measureText(text).width / 100 * titleHeight;
+  }
+
+  function wrap(words, limit) {
+    const lines = [];
+    let line = "";
+    for (const word of words) {
+      const candidate = line ? line + " " + word : word;
+      if (line && titleWidth(candidate) > limit) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  // The narrowest wrap of `words` into at most `count` lines.
+  function balancedLines(words, count) {
+    let lo = Math.max(...words.map(titleWidth));
+    let hi = titleWidth(words.join(" "));
+    if (wrap(words, lo).length <= count) return wrap(words, lo);
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (wrap(words, mid).length <= count) hi = mid; else lo = mid;
+    }
+    return wrap(words, hi);
+  }
+
+  const widestLine = (lines) => Math.max(...lines.map(titleWidth));
+  const splitWords = (text) => text.split(/\s+/).filter((w) => w.length > 0);
+
+  // The fewest balanced lines (at most `maxLines`) that fit, or `maxLines` lines if none do.
+  function fitLines(words, available, maxLines) {
+    let lines = [words.join(" ")];
+    for (let count = 1; count <= maxLines; count++) {
+      lines = balancedLines(words, count);
+      if (widestLine(lines) <= available) break;
+    }
+    return lines;
+  }
+
+  function fitTitle(display, availableUnits) {
+    const label = display.Sheet && display.Sheet.Title;
+    const rules = display.EngravingRules;
+    if (rules.defaultTitleTopDistance === undefined) rules.defaultTitleTopDistance = rules.TitleTopDistance;
+    rules.SheetTitleHeight = titleHeight;
+    rules.TitleTopDistance = rules.defaultTitleTopDistance;
+    if (!label) return;
+    if (label.originalText === undefined) label.originalText = label.text;
+    const text = splitWords(label.originalText).join(" ");
+    if (text.length === 0) return;
+    // Leave a little room: OSMD measures with its own text measurer.
+    const available = availableUnits * 0.94;
+    let lines = fitLines(splitWords(text), available, maxTitleLines);
+    // "Composer - Piece" and "Piece: Movement" read best broken at the separator first.
+    // A dash separator is dropped at the break; a colon stays on the first line.
+    const separators = [...text.matchAll(/ [-–—] |: /g)];
+    if (lines.length > 1 && separators.length === 1) {
+      const match = separators[0];
+      const first = text.slice(0, match.index + (match[0].startsWith(":") ? 1 : 0));
+      const rest = fitLines(splitWords(text.slice(match.index + match[0].length)), available, maxTitleLines - 1);
+      const separated = [first, ...rest];
+      if (first && rest.length > 0 && widestLine(separated) <= available) lines = separated;
+    }
+    const widest = widestLine(lines);
+    if (widest > available) {
+      rules.SheetTitleHeight = titleHeight * available / widest;
+    }
+    label.text = lines.join("\n");
+    // OSMD anchors the title at its last line, so extra lines would grow up past the top.
+    rules.TitleTopDistance = rules.defaultTitleTopDistance + (lines.length - 1) * rules.SheetTitleHeight;
+  }
+
+  function availableUnits(display, widthPixels) {
+    const rules = display.EngravingRules;
+    return widthPixels / display.zoom / pixelsPerUnit - rules.PageLeftMargin - rules.PageRightMargin;
+  }
+
+  // On screen: one endless page as wide as the view. The zoom is chosen once per document
+  // (rotating keeps it); a re-layout keeps the reader at the same place in the score.
+  function layOutScreen(chooseZoom) {
+    const width = document.getElementById("score").clientWidth || window.innerWidth;
+    if (chooseZoom) osmd.zoom = width < 600 ? 0.7 : 1.0;
+    const scrollable = () => Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const fraction = chooseZoom ? 0 : window.scrollY / scrollable();
+    fitTitle(osmd, availableUnits(osmd, width));
+    osmd.render();
+    laidOutWidth = width;
+    if (!chooseZoom) window.scrollTo(0, fraction * scrollable());
+  }
+
+  // Called from Swift with the MusicXML document as a string (never a URL).
+  async function renderScore(xml) {
+    checkDocument(xml);
     if (!osmd) {
-      osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay("score", {
-        backend: "svg",
-        autoResize: true,
-        drawTitle: true,
-        drawComposer: false,
-        drawCredits: false,
-        drawPartNames: false,
-        drawMeasureNumbers: true,
-        followCursor: false,
+      osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay("score", options);
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          const width = document.getElementById("score").clientWidth;
+          if (osmd.Sheet && width > 0 && width !== laidOutWidth) layOutScreen(false);
+        }, 100);
       });
     }
     await osmd.load(xml);
-    osmd.zoom = window.innerWidth < 600 ? 0.7 : 1.0;
-    osmd.render();
+    layOutScreen(true);
     return document.querySelectorAll("#score svg").length;
+  }
+
+  // For PDF export, in an offscreen view as wide as the paper (96 CSS pixels per inch): lays the
+  // score out on pages ("A4_P" or "Letter_P") and returns each page's rectangle in CSS pixels.
+  async function renderPages(xml, pageFormat) {
+    checkDocument(xml);
+    const container = document.getElementById("score");
+    container.className = "pages";
+    container.innerHTML = "";
+    const display = new opensheetmusicdisplay.OpenSheetMusicDisplay(container, {
+      ...options,
+      pageFormat: pageFormat,
+      pageBackgroundColor: "#FFFFFF",
+    });
+    await display.load(xml);
+    // A staff about 8 mm high, a common size for printed piano music.
+    display.zoom = 0.75;
+    const rules = display.EngravingRules;
+    // About 16 mm at the sides and top, and room for the page number at the bottom
+    // (margins are in units of 7.5 CSS pixels at this zoom).
+    rules.PageLeftMargin = 8;
+    rules.PageRightMargin = 8;
+    rules.PageTopMargin = 8;
+    rules.PageBottomMargin = 11;
+    fitTitle(display, availableUnits(display, container.clientWidth));
+    display.render();
+    return Array.from(container.querySelectorAll("svg"), (page) => {
+      const r = page.getBoundingClientRect();
+      return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height];
+    });
   }
 </script>
 </body>

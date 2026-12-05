@@ -45,7 +45,7 @@ Turning the model's output into notes is done by a small Rust library from the s
 
 ## Sheet music (prototype)
 
-The Sheet Music button in the player writes the transcription as a two-staff piano score, shown in the app and shared as MusicXML. It runs on the device with [midi-to-score](https://github.com/kasper0406/midi-to-score) v0.0.1 (MIT): a beat tracker and a note refiner bundled as Core ML models (`MidiToScore_BeatTracker.mlpackage`, `MidiToScore_NoteRefiner.mlpackage`), the project's Rust beat reconciler as `model_utils/ScorerReconciler.xcframework` (rebuild it with `model_utils/build-scorer-reconciler.sh /path/to/midi-to-score`), and a Swift port of its Python glue (`PianoTranscriber/SheetMusic/`). `tools/sheet-music/` regenerates the reference outputs the port is tested against.
+The Sheet Music button in the player writes the transcription as a two-staff piano score, shown in the app and shared as PDF (laid out on A4 or Letter pages by the same renderer in an offscreen web view) or MusicXML. It runs on the device with [midi-to-score](https://github.com/kasper0406/midi-to-score) v0.0.1 (MIT): a beat tracker and a note refiner bundled as Core ML models (`MidiToScore_BeatTracker.mlpackage`, `MidiToScore_NoteRefiner.mlpackage`), the project's Rust beat reconciler as `model_utils/ScorerReconciler.xcframework` (rebuild it with `model_utils/build-scorer-reconciler.sh /path/to/midi-to-score`), and a Swift port of its Python glue (`PianoTranscriber/SheetMusic/`). `tools/sheet-music/` regenerates the reference outputs the port is tested against.
 
 The v0.0.1 model weights were trained partly on (n)ASAP, which is licensed for non-commercial use only; midi-to-score marks them as research and prototyping weights.
 

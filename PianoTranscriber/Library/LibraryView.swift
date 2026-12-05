@@ -152,7 +152,8 @@ struct LibraryView: View {
             isShowingStartupError = startupError != nil
             #if DEBUG
             DebugLaunchOptions.applyLaunchOrientation()
-            if DebugLaunchOptions.consumeOpenFirstTranscription(), let first = records.first(where: \.isTranscribed) {
+            if DebugLaunchOptions.consumeOpenFirstTranscription(),
+               let first = records.first(where: { $0.isTranscribed && DebugLaunchOptions.matchesOpenTitle($0.title) }) {
                 path = [first]
             }
             if DebugLaunchOptions.consumeStartRecording() {

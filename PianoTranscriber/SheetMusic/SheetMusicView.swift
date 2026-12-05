@@ -30,9 +30,7 @@ struct SheetMusicView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     if case .ready(let document) = phase {
-                        ShareLink(item: MusicXMLExport(title: title, document: document), preview: SharePreview(title)) {
-                            Label("Share MusicXML", systemImage: "square.and.arrow.up")
-                        }
+                        shareMenu(document)
                     }
                 }
             }
@@ -65,6 +63,20 @@ struct SheetMusicView: View {
                 }
                 .ignoresSafeArea(edges: .bottom)
             }
+        }
+    }
+
+    /// PDF for reading and printing (forScore, Files, Mail) first; MusicXML for notation editors.
+    private func shareMenu(_ document: String) -> some View {
+        Menu {
+            ShareLink(item: SheetMusicPDFExport(title: title, document: document), preview: SharePreview(title)) {
+                Label("PDF", systemImage: "doc.richtext")
+            }
+            ShareLink(item: MusicXMLExport(title: title, document: document), preview: SharePreview(title)) {
+                Label("MusicXML", systemImage: "music.note.list")
+            }
+        } label: {
+            Label("Share", systemImage: "square.and.arrow.up")
         }
     }
 
@@ -104,6 +116,9 @@ struct SheetMusicView: View {
             DebugLaunchOptions.writeSheetMusicOutput(document, transcription: transcription)
             #endif
             phase = .ready(document)
+            #if DEBUG
+            await DebugLaunchOptions.writeSheetMusicPDF(SheetMusicPDFExport(title: title, document: document))
+            #endif
         } catch is CancellationError {
             // Leaving the screen cancels scoring; nothing to show.
         } catch {
@@ -124,6 +139,10 @@ struct ScoreWebView: UIViewRepresentable {
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
 
+    /// Shown when the web content process died again after the automatic reload, or never loaded
+    /// the page. The share menu stays available.
+    static let viewerStopped = "The score viewer stopped unexpectedly. Try again, or share the score as PDF or MusicXML."
+
     /// Content rules that block every network request from the page.
     static let blockNetworkRules = """
         [{"trigger": {"url-filter": "^https?://"}, "action": {"type": "block"}},
@@ -131,11 +150,22 @@ struct ScoreWebView: UIViewRepresentable {
          {"trigger": {"url-filter": "^ftp://"}, "action": {"type": "block"}}]
         """
 
+    /// Compiled once and shared by the on-screen and the PDF web views.
+    @MainActor private static var compiledRules: Task<WKContentRuleList?, Error>?
+
     @MainActor
     static func blockNetwork(in controller: WKUserContentController) async throws {
-        let rules = try await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "PianoTranscriberSheetMusicNoNetwork", encodedContentRuleList: blockNetworkRules)
-        if let rules { controller.add(rules) }
+        let task = compiledRules ?? Task {
+            try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "PianoTranscriberSheetMusicNoNetwork", encodedContentRuleList: blockNetworkRules)
+        }
+        compiledRules = task
+        do {
+            if let rules = try await task.value { controller.add(rules) }
+        } catch {
+            compiledRules = nil
+            throw error
+        }
     }
 
     /// The bundled page that renders a score (`Resources/SheetMusic/score.html`).
@@ -174,18 +204,27 @@ struct ScoreWebView: UIViewRepresentable {
         /// One automatic reload per document after the web content process dies, so a score that
         /// exhausts the process cannot reload forever.
         private var recoveredDocument: String?
+        /// Counts web content process terminations, so a render that failed because its process
+        /// died is not reported as a drawing error.
+        private var processGeneration = 0
 
         init(onError: @escaping (String) -> Void) {
             self.onError = onError
         }
 
-        func load(_ document: String, into webView: WKWebView) {
+        /// Fails the page load if WebKit never reports on it: when a replacement web content process
+        /// cannot launch, WebKit calls no navigation delegate method and the view stays blank.
+        private var loadWatchdog: Task<Void, Never>?
+        static let loadTimeout: Duration = .seconds(10)
+
+        func load(_ document: String, into webView: WKWebView, after delay: Duration = .zero) {
             self.document = document
             if pageLoaded {
                 Task { await render(in: webView) }
                 return
             }
             Task {
+                if delay > .zero { try? await Task.sleep(for: delay) }
                 do {
                     try await ScoreWebView.blockNetwork(in: webView.configuration.userContentController)
                 } catch {
@@ -197,22 +236,50 @@ struct ScoreWebView: UIViewRepresentable {
                     return
                 }
                 webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+                loadWatchdog?.cancel()
+                loadWatchdog = Task { [weak self] in
+                    try? await Task.sleep(for: Self.loadTimeout)
+                    guard !Task.isCancelled, let self, !self.pageLoaded else { return }
+                    ScoreWebView.logger.error("The score page did not load")
+                    self.onError(ScoreWebView.viewerStopped)
+                }
             }
+        }
+
+        private func pageLoadEnded() {
+            loadWatchdog?.cancel()
+            loadWatchdog = nil
         }
 
         private func render(in webView: WKWebView) async {
             guard let document else { return }
+            let process = processGeneration
+            let start = ContinuousClock.now
             do {
-                _ = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": document],
-                                                          contentWorld: .page)
+                let result = try await webView.callAsyncJavaScript(
+                    "return await renderScore(xml);", arguments: ["xml": document], contentWorld: .page)
+                let elapsed = ContinuousClock.now - start
+                ScoreWebView.logger.notice(
+                    "Rendered score: svg=\(String(describing: result ?? "nil"), privacy: .public) bytes=\(document.utf8.count, privacy: .public) seconds=\(elapsed.components.seconds, privacy: .public)")
             } catch {
                 ScoreWebView.logger.error("Rendering failed: \(error.localizedDescription, privacy: .public)")
+                // When the web content process dies mid-render WebKit fails the call (often as
+                // "a result of an unsupported type"); the termination handler reloads instead.
+                // Give WebKit a moment to report the termination if it hasn't yet.
+                try? await Task.sleep(for: .milliseconds(500))
+                guard process == processGeneration, !Self.isProcessTermination(error) else { return }
                 onError("The score could not be drawn.")
             }
         }
 
+        private static func isProcessTermination(_ error: Error) -> Bool {
+            guard let error = error as? WKError else { return false }
+            return error.code == .webContentProcessTerminated || error.code == .webViewInvalidated
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             pageLoaded = true
+            pageLoadEnded()
             Task { await render(in: webView) }
         }
 
@@ -222,23 +289,30 @@ struct ScoreWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            pageLoadEnded()
             onError(error.localizedDescription)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            pageLoadEnded()
             onError(error.localizedDescription)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             pageLoaded = false
+            pageLoadEnded()
+            processGeneration += 1
+            ScoreWebView.logger.error("Web content process ended while showing the score")
             guard let document else { return }
             guard recoveredDocument != document else {
                 ScoreWebView.logger.error("Web content process ended again; not reloading")
-                onError("The score is too large to draw here. You can still share it as MusicXML.")
+                onError(ScoreWebView.viewerStopped)
                 return
             }
             recoveredDocument = document
-            load(document, into: webView)
+            // A process launched the instant another one died has been seen to die too (in the
+            // simulator), so wait a moment before reloading.
+            load(document, into: webView, after: .seconds(1))
         }
     }
 }
@@ -270,6 +344,21 @@ extension DebugLaunchOptions {
         ]
         if let data = try? JSONSerialization.data(withJSONObject: events, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: URL(filePath: path + ".events.json"), options: .atomic)
+        }
+    }
+
+    /// `-PTSheetMusicPDFOutput <folder>` writes the exported PDF (as the share sheet gets it) into
+    /// that folder, plus `<name>.pdf.txt` with its page count and size.
+    static func writeSheetMusicPDF(_ export: SheetMusicPDFExport) async {
+        guard let folder = UserDefaults.standard.string(forKey: "PTSheetMusicPDFOutput") else { return }
+        do {
+            let pdf = try await export.pdf()
+            let url = URL(filePath: folder).appending(path: export.fileName)
+            try pdf.data.write(to: url, options: .atomic)
+            try Data("pages=\(pdf.pageCount) bytes=\(pdf.data.count)\n".utf8)
+                .write(to: url.appendingPathExtension("txt"), options: .atomic)
+        } catch {
+            print("[SheetMusic] PDF export failed: \(error)")
         }
     }
 }

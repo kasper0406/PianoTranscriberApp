@@ -11,6 +11,8 @@
 
 import XCTest
 import CoreML
+import PDFKit
+import UniformTypeIdentifiers
 import WebKit
 @testable import PianoTranscriber
 
@@ -527,10 +529,48 @@ final class SheetMusicTests: XCTestCase {
 
     // MARK: - Renderer
 
+    /// The iOS 26.3.1 simulator runtime (23D8133, WebKit 8623.2.7.10.4) has a JavaScriptCore bug
+    /// that kills web content processes at random and then often fails to launch new ones (WebKit
+    /// bugs 303878, 304052, 304031; the 26.1 runtime and devices are unaffected). There, a web
+    /// process failure skips the test; any other failure, and any failure elsewhere, still fails it.
+    @MainActor
+    private func onWorkingWebKit(_ body: @MainActor () async throws -> Void) async throws {
+        do {
+            try await body()
+        } catch where Self.onBrokenSimulatorRuntime && Self.isWebProcessFailure(error) {
+            throw XCTSkip("Web content process failed on the iOS 26.3.1 simulator runtime (JavaScriptCore bug): \(error)")
+        }
+    }
+
+    private static var onBrokenSimulatorRuntime: Bool {
+        #if targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        return environment["SIMULATOR_RUNTIME_BUILD_VERSION"] == "23D8133"
+            || ProcessInfo.processInfo.operatingSystemVersionString.contains("23D8133")
+        #else
+        return false
+        #endif
+    }
+
+    private static func isWebProcessFailure(_ error: Error) -> Bool {
+        if let error = error as? WKError {
+            return [.webContentProcessTerminated, .webViewInvalidated, .javaScriptResultTypeIsUnsupported].contains(error.code)
+        }
+        if let error = error as? ScorePDFError, case .loadFailed = error { return true }
+        if (error as? URLError)?.code == .timedOut { return true }
+        // What WebKit throws when it cannot launch a web content process.
+        return String(describing: error).contains("InvalidTransition")
+    }
+
     /// The bundled renderer draws a score from a MusicXML string with the network blocked, and
     /// the page cannot reach the network.
     @MainActor
     func testScorePageRendersOfflineAndCannotReachNetwork() async throws {
+        try await onWorkingWebKit(checkScorePageRendersOffline)
+    }
+
+    @MainActor
+    private func checkScorePageRendersOffline() async throws {
         let fx = try SheetMusicFixture.load("fixture")
         let page = try XCTUnwrap(ScoreWebView.pageURL)
         let configuration = WKWebViewConfiguration()
@@ -552,6 +592,180 @@ final class SheetMusicTests: XCTestCase {
         let fetchResult = try await webView.callAsyncJavaScript(
             "try { await fetch('https://example.com/'); return 'loaded'; } catch (e) { return 'blocked'; }", contentWorld: .page)
         XCTAssertEqual(fetchResult as? String, "blocked")
+    }
+
+    /// A long title wraps (or shrinks) to stay inside a phone-width view instead of running off both edges.
+    @MainActor
+    func testLongTitleFitsOnPhoneWidth() async throws {
+        try await onWorkingWebKit(checkLongTitleFits)
+    }
+
+    @MainActor
+    private func checkLongTitleFits() async throws {
+        let fx = try SheetMusicFixture.load("fixture")
+        let title = "Chopin - Nocturne in E Flat Major (Op. 9 No. 2)"
+        let xml = fx.expectedMusicXML.replacingOccurrences(
+            of: "<work-title>\(fx.input.title)</work-title>", with: "<work-title>\(title)</work-title>")
+        XCTAssertNotEqual(xml, fx.expectedMusicXML)
+        let page = try XCTUnwrap(ScoreWebView.pageURL)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 800), configuration: configuration)
+        let loaded = NavigationWaiter()
+        webView.navigationDelegate = loaded
+        webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try await loaded.wait()
+        _ = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": xml], contentWorld: .page)
+        // The title is the first page label: one <text> per line, above the first staff.
+        let extent = try await webView.callAsyncJavaScript("""
+            const svg = document.querySelector("#score svg");
+            const box = svg.getBoundingClientRect();
+            const lines = Array.from(svg.querySelectorAll("text")).filter((t) => ["Chopin", "Nocturne", "Major"].some((w) => t.textContent.includes(w)));
+            return lines.map((t) => { const r = t.getBoundingClientRect(); return [r.left - box.left, r.right - box.left, r.top - box.top, box.width, t.textContent]; });
+            """, contentWorld: .page) as? [[Any]]
+        let lines = try XCTUnwrap(extent)
+        XCTAssertGreaterThan(lines.count, 1, "title should wrap: \(lines)")
+        XCTAssertEqual(lines.compactMap { $0[4] as? String }.joined(separator: " ")
+            .split(separator: " ").joined(separator: " "), "Chopin Nocturne in E Flat Major (Op. 9 No. 2)")
+        for line in lines {
+            let left = try XCTUnwrap(line[0] as? Double), right = try XCTUnwrap(line[1] as? Double)
+            let top = try XCTUnwrap(line[2] as? Double), width = try XCTUnwrap(line[3] as? Double)
+            XCTAssertGreaterThanOrEqual(left, 0, "\(line)")
+            XCTAssertLessThanOrEqual(right, width, "\(line)")
+            XCTAssertGreaterThanOrEqual(top, 0, "\(line)")
+        }
+    }
+
+    // MARK: - Export
+
+    /// The fixture exports as vector PDF pages of the right paper size: titled, numbered, and
+    /// paginated the same way every time.
+    @MainActor
+    func testFixturePDFIsPaginatedVectorPages() async throws {
+        try await onWorkingWebKit(checkFixturePDF)
+    }
+
+    @MainActor
+    private func checkFixturePDF() async throws {
+        let fx = try SheetMusicFixture.load("fixture")
+        for paper in PaperSize.allCases {
+            let pdf = try await ScorePDFRenderer.pdf(document: fx.expectedMusicXML, title: fx.input.title, paper: paper)
+            let document = try XCTUnwrap(PDFDocument(data: pdf.data))
+            print("[SheetMusic] fixture PDF \(paper.rawValue): pages=\(pdf.pageCount) bytes=\(pdf.data.count)")
+            XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
+            XCTAssertEqual(document.pageCount, pdf.pageCount)
+            XCTAssertEqual(pdf.pageCount, paper == .a4 ? 1 : 2, "\(paper): page count changed")
+            XCTAssertGreaterThan(pdf.data.count, 20_000, "\(paper): suspiciously small")
+            XCTAssertEqual(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, fx.input.title)
+            for index in 0..<document.pageCount {
+                let page = try XCTUnwrap(document.page(at: index))
+                let bounds = page.bounds(for: .mediaBox)
+                XCTAssertEqual(bounds.width, paper.points.width, accuracy: 0.5)
+                XCTAssertEqual(bounds.height, paper.points.height, accuracy: 0.5)
+                // Vector output keeps text as text: the measure numbers and the page number.
+                let text = page.string ?? ""
+                let words = text.split(whereSeparator: \.isWhitespace)
+                XCTAssertTrue(words.contains("\(index + 1)"), "page \(index + 1): \(text)")
+                // Not just the page number the composer adds: the score's own text (measure numbers) too.
+                XCTAssertGreaterThan(words.count, 1, "page \(index + 1) looks blank: \(text)")
+                if index == 0 { XCTAssertTrue(text.contains(fx.input.title), "title missing: \(text)") }
+            }
+            let again = try await ScorePDFRenderer.pdf(document: fx.expectedMusicXML, title: fx.input.title, paper: paper)
+            XCTAssertEqual(again.pageCount, pdf.pageCount)
+        }
+    }
+
+    /// A score as dense as the largest one in the test library (La Campanella: 175 measures,
+    /// 6,731 notes, 1.9 MB of MusicXML) draws on screen while its PDF is exported in a second
+    /// web view at the same time, as when Share > PDF is tapped right away.
+    /// Like the app, it tries once more if a web content process dies (see `onWorkingWebKit`).
+    @MainActor
+    func testLargeScoreRendersOnScreenWhileExportingPDF() async throws {
+        let xml = Self.syntheticScore(measures: 260)
+        XCTAssertGreaterThan(xml.utf8.count, 1_000_000)
+        try await onWorkingWebKit {
+            do {
+                try await checkLargeScore(xml)
+            } catch where Self.isWebProcessFailure(error) {
+                print("[SheetMusic] large score attempt failed (\(error.localizedDescription)); retrying once")
+                try await Task.sleep(for: .seconds(1))
+                try await checkLargeScore(xml)
+            }
+        }
+    }
+
+    @MainActor
+    private func checkLargeScore(_ xml: String) async throws {
+        let page = try XCTUnwrap(ScoreWebView.pageURL)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        try await ScoreWebView.blockNetwork(in: configuration.userContentController)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1032, height: 1300), configuration: configuration)
+        let loaded = NavigationWaiter()
+        webView.navigationDelegate = loaded
+        webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try await loaded.wait()
+
+        // A child task, so a failed attempt cancels and awaits its export before the retry.
+        async let exported = ScorePDFRenderer.pdf(document: xml, title: "Large", paper: .a4)
+        let svgs = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": xml],
+                                                         contentWorld: .page)
+        let pdf = try await exported
+        XCTAssertEqual(svgs as? Int, 1)
+        let notes = try await webView.callAsyncJavaScript("return document.querySelectorAll('#score .vf-stavenote').length;",
+                                                         contentWorld: .page)
+        XCTAssertGreaterThan((notes as? Int) ?? 0, 260 * 16, "notes missing on screen")
+        print("[SheetMusic] large PDF: pages=\(pdf.pageCount) bytes=\(pdf.data.count)")
+        XCTAssertGreaterThan(pdf.pageCount, 20)
+        XCTAssertEqual(PDFDocument(data: pdf.data)?.pageCount, pdf.pageCount)
+    }
+
+    /// A two-staff 4/4 piano score: sixteenths with accidentals over three-note quarter chords,
+    /// 28 notes a measure.
+    static func syntheticScore(measures: Int) -> String {
+        var out = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+            <score-partwise version="4.0"><work><work-title>Large</work-title></work>
+            <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1">
+
+            """
+        let steps = ["C", "D", "E", "F", "G", "A", "B"]
+        func note(_ index: Int, octave: Int, duration: Int, type: String, staff: Int, chord: Bool = false) -> String {
+            let alter = index % 5 == 0 ? "<alter>1</alter>" : ""
+            let accidental = index % 5 == 0 ? "<accidental>sharp</accidental>" : ""
+            return "<note>\(chord ? "<chord/>" : "")<pitch><step>\(steps[index % 7])</step>\(alter)<octave>\(octave)</octave></pitch>"
+                + "<duration>\(duration)</duration><voice>\(staff)</voice><type>\(type)</type>\(accidental)<staff>\(staff)</staff></note>"
+        }
+        for m in 1...measures {
+            out += "<measure number=\"\(m)\">"
+            if m == 1 {
+                out += "<attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time>"
+                    + "<staves>2</staves><clef number=\"1\"><sign>G</sign><line>2</line></clef><clef number=\"2\"><sign>F</sign><line>4</line></clef></attributes>"
+            }
+            for i in 0..<16 { out += note(m * 3 + i, octave: 5 + (i / 8), duration: 1, type: "16th", staff: 1) }
+            out += "<backup><duration>16</duration></backup>"
+            for i in 0..<4 {
+                for (k, step) in [0, 2, 4].enumerated() {
+                    out += note(m + i + step, octave: 3, duration: 4, type: "quarter", staff: 2, chord: k > 0)
+                }
+            }
+            out += "</measure>\n"
+        }
+        return out + "</part></score-partwise>\n"
+    }
+
+    func testExportFileNamesAndTypes() {
+        XCTAssertEqual(SheetMusicPDFExport(title: "Chopin: Nocturne / Op. 9", document: "").fileName, "Chopin- Nocturne - Op. 9.pdf")
+        XCTAssertEqual(MusicXMLExport(title: "...", document: "").fileName, "Transcription.musicxml")
+        XCTAssertEqual(MusicXMLExport.contentType.identifier, "com.recordare.musicxml.uncompressed")
+        XCTAssertEqual(UTType(filenameExtension: "musicxml")?.identifier, "com.recordare.musicxml.uncompressed")
+        XCTAssertTrue(MusicXMLExport.contentType.conforms(to: .xml))
+        XCTAssertEqual(MusicXMLExport.contentType.preferredFilenameExtension, "musicxml")
+        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "en_US")), .letter)
+        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "en_CA")), .letter)
+        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "da_DK")), .a4)
+        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "en_GB")), .a4)
     }
 
     // MARK: - MusicXML validity
@@ -642,9 +856,21 @@ private final class NavigationWaiter: NSObject, WKNavigationDelegate {
     private var continuation: CheckedContinuation<Void, Error>?
     private var result: Result<Void, Error>?
 
+    /// Times out because WebKit calls no delegate method when a web content process fails to launch.
     func wait() async throws {
         if let result { return try result.get() }
+        let timeout = Task { [weak self] in
+            try? await Task.sleep(for: ScoreWebView.Coordinator.loadTimeout)
+            if !Task.isCancelled { self?.finish(.failure(URLError(.timedOut))) }
+        }
+        defer { timeout.cancel() }
         try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    /// Simulator runtimes with the JavaScriptCore pointer bug kill web content processes at
+    /// random (iOS 26.3.1 simulator, WebKit 8623.2.7.10.4).
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(.failure(WKError(.webContentProcessTerminated)))
     }
 
     private func finish(_ r: Result<Void, Error>) {
