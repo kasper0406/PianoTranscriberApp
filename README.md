@@ -58,4 +58,4 @@ xcodebuild test -project PianoTranscriber.xcodeproj -scheme PianoTranscriber -de
 ```
 
 ## Piano sound
-Transcriptions play on the physically modelled piano of the piano-emulator project (MIT), synthesised live; its C library is bundled as `piano_emulator/PianoEmulator.xcframework`.
+Transcriptions play on the physically modelled piano of the piano-emulator project (MIT), synthesised live; its C library is bundled as `piano_emulator/PianoEmulator.xcframework`. The instrument is its `salamander-c5` preset (`PianoTranscriber/Resources/salamander-c5.toml`), whose parameters were estimated from the Salamander Grand Piano V3 by Alexander Holm, a Yamaha C5 ([CC BY 3.0](http://creativecommons.org/licenses/by/3.0/)); no recordings are bundled. `piano_emulator/build-xcframework.sh` rebuilds the library and refreshes the preset.

@@ -161,7 +161,9 @@ private final class RenderResources: @unchecked Sendable {
             ModelledPianoUnit.logger.error("pe_create failed")
             return nil
         }
-        if let preset, !preset.isEmpty {
+        // Ahead of the engine's safety limiter, which a gain applied by the host would not be.
+        pe_set_output_level(engine, ModelledPianoUnit.outputLevelDB)
+        if let preset = preset ?? ModelledPianoUnit.defaultPreset, !preset.isEmpty {
             var bytes = Array(preset.utf8)
             let status = bytes.withUnsafeMutableBufferPointer { buffer in
                 buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) {
@@ -197,6 +199,16 @@ final class ModelledPianoUnit: AUAudioUnit {
     /// Release velocity of a note-off without one (the sequencer sends 0); 64 is what the engine
     /// asks for when nothing was measured.
     static let defaultReleaseVelocity: UInt32 = 64
+
+    /// The engine is calibrated for the loudest thing a pianist can do; transcriptions sit far
+    /// below that, so they play this much louder (the level piano-emulator measured as leaving
+    /// its limiter idle on moderate playing).
+    static let outputLevelDB: Float = 12
+    /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
+    /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
+    /// only if the file is missing.
+    static let defaultPreset: String? = Bundle.main.url(forResource: "salamander-c5", withExtension: "toml")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
     static let componentDescription = AudioComponentDescription(
         componentType: kAudioUnitType_MusicDevice,

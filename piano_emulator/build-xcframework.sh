@@ -29,6 +29,9 @@ for target in aarch64-apple-ios aarch64-apple-ios-sim; do
     xcrun strip -S "$target_dir/stripped/$target/libpiano_emulator_ffi.a"
 done
 
+# The instrument the app plays (ModelledPianoUnit.defaultPreset).
+cp "$source_dir/presets/salamander-c5.toml" "$here/../PianoTranscriber/Resources/"
+
 mkdir -p "$here/Headers"
 cp "$source_dir/ffi/include/piano_emulator.h" "$here/Headers/"
 rm -rf "$here/PianoEmulator.xcframework"
