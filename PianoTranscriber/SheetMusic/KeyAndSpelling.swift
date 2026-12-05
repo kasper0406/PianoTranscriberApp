@@ -7,6 +7,7 @@
 //  (`scorer/quantize.py`).
 //
 
+import Accelerate
 import Foundation
 
 @inline(__always) func pythonModulo(_ a: Int, _ b: Int) -> Int {
@@ -20,10 +21,14 @@ enum KeyEstimation {
     private static let majorPCToFifths: [Int: Int] = [0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11: 5, 6: 6, 5: -1, 10: -2, 3: -3, 8: -4, 1: -5]
     private static let minorPCToFifths: [Int: Int] = [9: 0, 4: 1, 11: 2, 6: 3, 1: 4, 8: 5, 3: -6, 2: -1, 7: -2, 0: -3, 5: -4, 10: -5]
 
+    /// `np.dot` / `np.linalg.norm` on float64 vectors call BLAS `ddot`. The reference numpy is
+    /// built against Accelerate, so use the same routine; the app builds with
+    /// `ACCELERATE_NEW_LAPACK`, and both interfaces matched `np.dot` on 100,000 random 12-vectors.
+    /// Its rounding decides exact ties, such as C major against C minor for a lone C (the
+    /// reference picks C minor).
     private static func dot(_ a: [Double], _ b: [Double]) -> Double {
-        var s = 0.0
-        for i in 0..<a.count { s += a[i] * b[i] }
-        return s
+        precondition(a.count == b.count)
+        return cblas_ddot(__LAPACK_int(a.count), a, 1, b, 1)
     }
 
     private static func normalised(_ profile: [Double]) -> [Double] {

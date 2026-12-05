@@ -300,15 +300,14 @@ enum BeatTrackerFeatures {
         let d = inputDim
         // Active keys grouped by pitch class (key 0 = A0 = pitch class 9).
         let pcKeys: [[Int]] = (0..<12).map { pc in (0..<88).filter { ($0 + 9) % 12 == pc } }
+        // numpy sums the fancy-indexed (non-contiguous) gather `x[:, 88 + idx]` along axis 1
+        // sequentially, not pairwise, so accumulate in key order here.
         var chroma = [Float](repeating: 0, count: nf * 12)
-        var gather = [Float](repeating: 0, count: 8)
-        gather.withUnsafeMutableBufferPointer { g in
-            for f in 0..<nf {
-                for pc in 0..<12 {
-                    let keys = pcKeys[pc]
-                    for (j, k) in keys.enumerated() { g[j] = x[f * d + 88 + k] }
-                    chroma[f * 12 + pc] = numpyPairwiseSum(UnsafeBufferPointer(g), 0, keys.count)
-                }
+        for f in 0..<nf {
+            for pc in 0..<12 {
+                var s: Float = -0.0
+                for k in pcKeys[pc] { s += x[f * d + 88 + k] }
+                chroma[f * 12 + pc] = s
             }
         }
         // cs_c: float32 cumulative sum along time, with a leading zero row.

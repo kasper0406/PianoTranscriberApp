@@ -31,6 +31,13 @@ WORK="$(mktemp -d -t scorer-reconciler)"
 trap 'rm -rf "$WORK"' EXIT
 export CARGO_TARGET_DIR="$WORK/target"
 
+# Keep the builder's home directory and checkout paths out of the archives: panic locations
+# inlined from the standard library otherwise name the local rust-src under ~/.rustup.
+SYSROOT="$(cd "$CRATE" && rustc --print sysroot)"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$SYSROOT=/rust-sysroot \
+--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$MIDI_TO_SCORE=/midi-to-score \
+--remap-path-prefix=$WORK=/build"
+
 # `--locked` keeps the checkout's Cargo.lock as is. Only the C ABI is needed (no PyO3 feature).
 for TARGET in aarch64-apple-ios aarch64-apple-ios-sim; do
     IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo build --release --locked --lib \
@@ -67,6 +74,12 @@ xcodebuild -create-xcframework \
 
 mkdir -p "$HERE/Headers"
 cp "$HEADERS/ScorerReconciler.h" "$OUT_HEADER"
+
+for LIB in "$OUT_FRAMEWORK"/*/libscorer_reconciler.a; do
+    if strings "$LIB" | grep -F -e "$HOME" -e "$MIDI_TO_SCORE" -e "$WORK" >/dev/null; then
+        echo "warning: $LIB still contains a local path" >&2
+    fi
+done
 
 COMMIT="$(git -C "$MIDI_TO_SCORE" describe --tags --always 2>/dev/null || echo unknown)"
 echo "Built $OUT_FRAMEWORK from midi-to-score $COMMIT"

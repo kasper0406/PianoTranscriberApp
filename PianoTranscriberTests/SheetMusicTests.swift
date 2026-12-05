@@ -365,6 +365,16 @@ final class SheetMusicTests: XCTestCase {
         node.add("work-title", text: "Bach & <Sons>")
         node.add("empty")
         XCTAssertEqual(node.serialized(), "<work>\n  <work-title>Bach &amp; &lt;Sons&gt;</work-title>\n  <empty />\n</work>")
+        // A combining mark after "&" or "<" forms one Character with it; escaping must still apply.
+        XCTAssertEqual(XMLNode.escapeText("A &\u{301}B <\u{301}"), "A &amp;\u{301}B &lt;\u{301}")
+        XCTAssertEqual(XMLNode.escapeAttribute("\"&\u{301}\"\r\n"), "&quot;&amp;\u{301}&quot;&#13;&#10;")
+    }
+
+    func testKeyOfLoneMiddleCMatchesReference() {
+        // C major and C minor tie exactly; the reference (numpy on Accelerate) returns C minor.
+        let key = KeyEstimation.estimate([ScorerNote(id: "n0", onset: 0, offset: 0.5, pitch: 60, velocity: 64)])
+        XCTAssertEqual(key.fifths, -3)
+        XCTAssertEqual(key.mode, "minor")
     }
 
     func testEmptyTranscriptionIsRejected() throws {
@@ -372,6 +382,32 @@ final class SheetMusicTests: XCTestCase {
                                                           runner: ReplayRunner(try SheetMusicFixture.load("fixture")))) {
             XCTAssertEqual($0 as? SheetMusicError, .noNotes)
         }
+    }
+
+    func testMalformedInputIsRejected() {
+        func note(_ onset: Double, _ offset: Double, pitch: Int = 60, velocity: Int = 64) -> ScorerNote {
+            ScorerNote(id: "n0", onset: onset, offset: offset, pitch: pitch, velocity: velocity)
+        }
+        let bad: [([ScorerNote], [ScorerPedal])] = [
+            ([note(0, 1, pitch: -3)], []),
+            ([note(0, 1, pitch: 109)], []),
+            ([note(0, 1, velocity: 200)], []),
+            ([note(.nan, 1)], []),
+            ([note(0, .infinity)], []),
+            ([note(-1, 1)], []),
+            ([note(0, 1e20)], []),
+            ([note(0, 1)], [ScorerPedal(onset: 0, offset: .nan)]),
+            ([note(0, 1)], [ScorerPedal(onset: 0, offset: 3 * 3600)]),
+        ]
+        for (notes, pedals) in bad {
+            XCTAssertThrowsError(try SheetMusicPipeline.validate(notes: notes, pedals: pedals)) { error in
+                guard case .invalidInput = error as? SheetMusicError else {
+                    return XCTFail("expected invalidInput, got \(error)")
+                }
+            }
+        }
+        // A finite zero or negative duration stays on the encoders' minimum-duration path.
+        XCTAssertNoThrow(try SheetMusicPipeline.validate(notes: [note(2, 1), note(1, 1)], pedals: []))
     }
 
     func testReconcilerABIVersion() throws {

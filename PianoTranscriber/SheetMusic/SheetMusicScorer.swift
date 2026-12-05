@@ -25,14 +25,24 @@ enum SheetMusicError: LocalizedError, Equatable {
     case incompatibleModel(String)
     case predictionFailed(String)
     case configurationMissing
+    case invalidInput(String)
 
     var errorDescription: String? {
         switch self {
         case .noNotes: "This transcription has no notes to write as sheet music."
+        case .invalidInput(let detail): "This transcription can't be written as sheet music (\(detail))."
         case .modelNotFound: "The sheet music models are missing from the app."
         case .incompatibleModel(let detail): "The sheet music models could not be used (\(detail))."
         case .predictionFailed(let detail): "The sheet music models failed (\(detail))."
         case .configurationMissing: "The sheet music configuration is missing from the app."
+        }
+    }
+
+    /// Failures a different compute unit might avoid.
+    var isModelFailure: Bool {
+        switch self {
+        case .incompatibleModel, .predictionFailed: true
+        case .noNotes, .modelNotFound, .configurationMissing, .invalidInput: false
         }
     }
 }
@@ -74,18 +84,52 @@ enum SheetMusicPipeline {
         return (notes, pedals)
     }
 
+    /// Longest piece the scorer accepts. Frame features take about 150 MB per hour, so this bounds
+    /// memory well above the app's one-hour recording limit.
+    static let maxSeconds = 2.0 * 3600
+
+    /// Rejects input the feature encoders cannot index safely: pitches off the 88-key piano,
+    /// velocities outside MIDI range, and non-finite, negative or over-long times.
+    /// A finite `offset <= onset` is allowed; the encoders give it the minimum duration.
+    static func validate(notes: [ScorerNote], pedals: [ScorerPedal]) throws {
+        guard !notes.isEmpty else { throw SheetMusicError.noNotes }
+        func validTime(_ t: Double) -> Bool { t.isFinite && t >= 0 && t <= maxSeconds }
+        for n in notes {
+            guard (pianoLowestMidiKey...(pianoLowestMidiKey + 87)).contains(n.pitch) else {
+                throw SheetMusicError.invalidInput("a note is outside the piano range")
+            }
+            guard (0...127).contains(n.velocity) else {
+                throw SheetMusicError.invalidInput("a note has an invalid velocity")
+            }
+            guard validTime(n.onset), validTime(n.offset) else {
+                throw SheetMusicError.invalidInput(
+                    n.onset.isFinite && n.offset.isFinite && max(n.onset, n.offset) > maxSeconds
+                        ? "it is longer than two hours" : "a note has an invalid time")
+            }
+        }
+        for p in pedals {
+            guard validTime(p.onset), validTime(p.offset) else {
+                throw SheetMusicError.invalidInput(
+                    p.onset.isFinite && p.offset.isFinite && max(p.onset, p.offset) > maxSeconds
+                        ? "it is longer than two hours" : "a pedal has an invalid time")
+            }
+        }
+    }
+
     /// Runs the full pipeline. `progress` is called synchronously from the calling thread.
     static func score(notes: [ScorerNote], pedals: [ScorerPedal], title: String, composer: String = "",
                       calibration: ScorerCalibration, runner: ScoreModelRunner,
                       trace: SheetMusicTrace? = nil,
                       progress: (SheetMusicProgress) -> Void = { _ in }) throws -> ScoreResult {
-        guard !notes.isEmpty else { throw SheetMusicError.noNotes }
+        try validate(notes: notes, pedals: pedals)
+        try Task.checkCancellation()
         let ordered = notes.sorted(by: ScorerNote.referenceOrder)
         let orderedPedals = pedals.sorted(by: ScorerPedal.referenceOrder)
 
         // Model 1: 50 Hz frame features → overlapping 30.72 s windows → stitched emissions.
         progress(.findingBeats(0))
         let x = BeatTrackerFeatures.encodePieceFrames(notes: ordered, pedals: orderedPedals, offsetSemantics: offsetSemantics)
+        try Task.checkCancellation()
         let global = BeatTrackerFeatures.globalContext(x)
         trace?.beatTrackerFeatures = x
         let starts = BeatTrackerFeatures.windowStarts(totalFrames: x.rows)
@@ -98,6 +142,7 @@ enum SheetMusicPipeline {
             m1Outputs.append((s, out))
             progress(.findingBeats(Double(i + 1) / Double(starts.count)))
         }
+        try Task.checkCancellation()
         let emissions = BeatTrackerStitching.stitch(m1Outputs, totalFrames: x.rows, calibration: calibration)
         trace?.emissions = emissions
 
@@ -119,6 +164,7 @@ enum SheetMusicPipeline {
             m2Outputs.append((s, try runner.noteRefiner(x: w.x, mask: w.mask)))
             progress(.placingNotes(Double(i + 1) / Double(m2Starts.count)))
         }
+        try Task.checkCancellation()
         var qnotes = NoteRefinerDecoding.decode(ordered: ordered, pedals: orderedPedals, grid: grid,
                                                 gridInputs: gridInputs, windows: m2Outputs)
 
@@ -311,22 +357,34 @@ actor SheetMusicEngine {
         return try ScorerCalibration.load(from: url)
     }
 
+    /// Scores `transcription` and writes the MusicXML document, all off the main actor.
+    func musicXML(for transcription: Transcription, title: String,
+                  progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> String {
+        let result = try await score(transcription, title: title, progress: progress)
+        try Task.checkCancellation()
+        return MusicXMLWriter.document(for: result)
+    }
+
     func score(_ transcription: Transcription, title: String,
                progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> ScoreResult {
+        // A request cancelled while queued behind another should not load models or encode features.
+        try Task.checkCancellation()
         let (notes, pedals) = SheetMusicPipeline.notes(from: transcription)
-        guard !notes.isEmpty else { throw SheetMusicError.noNotes }
+        try SheetMusicPipeline.validate(notes: notes, pedals: pedals)
         let calibration = try calibration ?? Self.loadCalibration()
         self.calibration = calibration
         let started = ContinuousClock.now
-        var units = computeUnits
+        // After a CPU fallback the cached models are CPU-only; report and retry by what actually runs.
+        var units = models?.computeUnits ?? computeUnits
         var usedFallback = false
         var result: ScoreResult
         do {
             let models = try models ?? CoreMLScoreModels(computeUnits: units)
             self.models = models
+            try Task.checkCancellation()
             result = try SheetMusicPipeline.score(notes: notes, pedals: pedals, title: title, calibration: calibration,
                                                   runner: models, progress: progress)
-        } catch let error as SheetMusicError where units != .cpuOnly {
+        } catch let error as SheetMusicError where units != .cpuOnly && error.isModelFailure {
             Self.logger.warning("Sheet music failed on \(TranscriptionEngine.describe(units), privacy: .public) (\(error.localizedDescription, privacy: .public)); retrying on cpuOnly")
             try Task.checkCancellation()
             units = .cpuOnly

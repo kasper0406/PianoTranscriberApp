@@ -49,7 +49,7 @@ The Sheet Music button in the player writes the transcription as a two-staff pia
 
 The v0.0.1 model weights were trained partly on (n)ASAP, which is licensed for non-commercial use only; midi-to-score marks them as research and prototyping weights.
 
-Scores are drawn with [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay) 3.0.0 (BSD-3-Clause, © 2019 PhonicScore), bundled in `PianoTranscriber/Resources/SheetMusic/` with its licence. Its build includes [VexFlow](https://github.com/0xfe/vexflow) (MIT), [JSZip](https://github.com/Stuk/jszip) (MIT or GPLv3, used under MIT), [pako](https://github.com/nodeca/pako) (MIT) and [typescript-collections](https://github.com/basarat/typescript-collections) (MIT). The renderer loads nothing from the network.
+Scores are drawn with [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay) 3.0.0 (BSD-3-Clause, © 2019 PhonicScore), bundled in `PianoTranscriber/Resources/SheetMusic/` with its licence. Its build includes [VexFlow](https://github.com/0xfe/vexflow) (MIT), [JSZip](https://github.com/Stuk/jszip) (MIT or GPLv3, used under MIT), [pako](https://github.com/nodeca/pako) (MIT) and [typescript-collections](https://github.com/basarat/typescript-collections) (MIT); their notices, and midi-to-score's, are in `THIRD-PARTY-NOTICES.txt` in the same folder. The renderer loads nothing from the network.
 
 ## Building
 

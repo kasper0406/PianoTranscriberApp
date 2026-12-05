@@ -94,12 +94,12 @@ struct SheetMusicView: View {
     private func score() async {
         phase = .scoring(nil)
         do {
-            let result = try await SheetMusicEngine.shared.score(transcription, title: title) { progress in
+            let document = try await SheetMusicEngine.shared.musicXML(for: transcription, title: title) { progress in
                 Task { @MainActor in
                     if case .scoring = phase { phase = .scoring(progress) }
                 }
             }
-            let document = MusicXMLWriter.document(for: result)
+            try Task.checkCancellation()
             #if DEBUG
             DebugLaunchOptions.writeSheetMusicOutput(document, transcription: transcription)
             #endif
@@ -171,6 +171,9 @@ struct ScoreWebView: UIViewRepresentable {
         var onError: (String) -> Void
         private(set) var document: String?
         private var pageLoaded = false
+        /// One automatic reload per document after the web content process dies, so a score that
+        /// exhausts the process cannot reload forever.
+        private var recoveredDocument: String?
 
         init(onError: @escaping (String) -> Void) {
             self.onError = onError
@@ -228,7 +231,14 @@ struct ScoreWebView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             pageLoaded = false
-            if let document { load(document, into: webView) }
+            guard let document else { return }
+            guard recoveredDocument != document else {
+                ScoreWebView.logger.error("Web content process ended again; not reloading")
+                onError("The score is too large to draw here. You can still share it as MusicXML.")
+                return
+            }
+            recoveredDocument = document
+            load(document, into: webView)
         }
     }
 }
