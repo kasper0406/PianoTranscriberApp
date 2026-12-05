@@ -44,6 +44,8 @@ struct RollTransportBar: View {
     let design: any RollDesign
     @Binding var audioSelection: AudioSelector
     @Binding var designSelection: RollDesignID
+    /// EXPERIMENT: sampled or modelled piano.
+    @Binding var instrument: PlaybackInstrument
     /// One 44 pt line for the navigation bar row (landscape iPhone) instead of the taller capsule.
     var isSlim = false
 
@@ -206,13 +208,15 @@ struct RollTransportBar: View {
                 isSlim: isSlim,
                 sections: design.accessorySections,
                 audioSelection: audioSelection,
-                designSelection: designSelection
+                designSelection: designSelection,
+                instrument: instrument
             ),
             setAudio: { audioSelection = $0 },
             setDesign: { designSelection = $0 },
             selectOption: { sectionID, optionID in
                 design.accessorySections.first { $0.id == sectionID }?.select(optionID)
-            }
+            },
+            setInstrument: { instrument = $0 }
         )
         // Skips the menu's body while only the clock advances (see `TransportMoreMenu`).
         .equatable()
@@ -251,12 +255,14 @@ struct TransportMoreMenu: View, Equatable {
         var audioSelection: AudioSelector
         var designSelection: RollDesignID
         var designs: [RollDesignID] = RollDesignID.available
+        var instrument: PlaybackInstrument = .sampled
     }
 
     nonisolated let model: Model
     let setAudio: @MainActor (AudioSelector) -> Void
     let setDesign: @MainActor (RollDesignID) -> Void
     let selectOption: @MainActor (_ sectionID: String, _ optionID: String) -> Void
+    var setInstrument: @MainActor (PlaybackInstrument) -> Void = { _ in }
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model == rhs.model }
 
@@ -267,6 +273,14 @@ struct TransportMoreMenu: View, Equatable {
             if !model.inlineAudio {
                 AudioSourcePicker(selection: Binding(get: { model.audioSelection }, set: setAudio))
                     .pickerStyle(.inline)
+            }
+            Section("Instrument") {
+                Picker("Instrument", selection: Binding(get: { model.instrument }, set: setInstrument)) {
+                    ForEach(PlaybackInstrument.allCases) { instrument in
+                        Text(instrument.title).tag(instrument)
+                    }
+                }
+                .pickerStyle(.inline)
             }
             ForEach(model.sections) { section in
                 Section {

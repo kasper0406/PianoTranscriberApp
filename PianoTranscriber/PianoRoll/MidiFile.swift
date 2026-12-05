@@ -25,14 +25,44 @@ struct MidiTimeBase: Equatable, Sendable {
 enum StandardMidiFile {
     static let sustainController: UInt8 = 64
 
+    /// One channel message of the file, at its tick. `bytes` is the status byte and its data.
+    struct Event: Equatable, Sendable {
+        let tick: Int
+        let priority: Int
+        let bytes: [UInt8]
+    }
+
     static func data(notes: [TranscribedNote], pedals: [SustainPedalEvent], timeBase: MidiTimeBase = MidiTimeBase()) -> Data {
+        let events = events(notes: notes, pedals: pedals, timeBase: timeBase)
+
+        var track: [UInt8] = []
+        let tempo = timeBase.microsecondsPerQuarterNote
+        track += [0x00, 0xFF, 0x51, 0x03, UInt8((tempo >> 16) & 0xFF), UInt8((tempo >> 8) & 0xFF), UInt8(tempo & 0xFF)]
+        track += [0x00, 0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08]
+        var currentTick = 0
+        for event in events {
+            track += variableLengthQuantity(event.tick - currentTick)
+            track += event.bytes
+            currentTick = event.tick
+        }
+        track += [0x00, 0xFF, 0x2F, 0x00]
+
+        var file: [UInt8] = Array("MThd".utf8)
+        file += bigEndian32(6)
+        file += [0x00, 0x00] // format 0
+        file += [0x00, 0x01] // one track
+        file += [UInt8((timeBase.ticksPerQuarterNote >> 8) & 0x7F), UInt8(timeBase.ticksPerQuarterNote & 0xFF)]
+        file += Array("MTrk".utf8)
+        file += bigEndian32(track.count)
+        file += track
+        return Data(file)
+    }
+
+    /// The file's channel messages in playback order. Also what the modelled piano renders, so
+    /// both instruments play exactly the same performance.
+    static func events(notes: [TranscribedNote], pedals: [SustainPedalEvent], timeBase: MidiTimeBase = MidiTimeBase()) -> [Event] {
         // Same-tick ordering as infer.py `write_midi_file`: note off < control change < note on,
         // so a re-attack or re-pedal at the same tick releases first.
-        struct Event {
-            let tick: Int
-            let priority: Int
-            let bytes: [UInt8]
-        }
         var events: [Event] = []
 
         // Clamp each note to end no later than the next onset of the same key, so a note-off never cuts a re-attack.
@@ -70,28 +100,7 @@ enum StandardMidiFile {
             if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
             return lhs.bytes.lexicographicallyPrecedes(rhs.bytes)
         }
-
-        var track: [UInt8] = []
-        let tempo = timeBase.microsecondsPerQuarterNote
-        track += [0x00, 0xFF, 0x51, 0x03, UInt8((tempo >> 16) & 0xFF), UInt8((tempo >> 8) & 0xFF), UInt8(tempo & 0xFF)]
-        track += [0x00, 0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08]
-        var currentTick = 0
-        for event in events {
-            track += variableLengthQuantity(event.tick - currentTick)
-            track += event.bytes
-            currentTick = event.tick
-        }
-        track += [0x00, 0xFF, 0x2F, 0x00]
-
-        var file: [UInt8] = Array("MThd".utf8)
-        file += bigEndian32(6)
-        file += [0x00, 0x00] // format 0
-        file += [0x00, 0x01] // one track
-        file += [UInt8((timeBase.ticksPerQuarterNote >> 8) & 0x7F), UInt8(timeBase.ticksPerQuarterNote & 0xFF)]
-        file += Array("MTrk".utf8)
-        file += bigEndian32(track.count)
-        file += track
-        return Data(file)
+        return events
     }
 
     /// Unions overlapping pedal intervals (sorted by onset). Touching intervals stay separate (a re-pedal).

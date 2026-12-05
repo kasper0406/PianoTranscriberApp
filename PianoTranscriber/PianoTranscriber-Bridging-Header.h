@@ -4,3 +4,7 @@
 
 // C API of the Rust `modelutil` decoder (model_utils/ModelUtil.xcframework).
 #include "ModelUtil.h"
+
+// C API of the physically modelled piano (piano_emulator/PianoEmulator.xcframework), an
+// experimental playback instrument; see PianoRoll/ModelledPiano.swift.
+#include "piano_emulator.h"
