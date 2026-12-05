@@ -12,9 +12,9 @@ import os
 actor TranscriptionEngine {
     /// Model sample rate (not stored in the CoreML package; contract of the audio-to-midi export).
     static let sampleRate = 16_000.0
-    /// Identifies the bundled model (audio-to-midi v0.3.0, EMA, optimised export). Stored with every saved
+    /// Identifies the bundled model (audio-to-midi v0.4.0, EMA, optimised export). Stored with every saved
     /// transcription so results can be found and re-transcribed after a model update.
-    static let modelIdentifier = "v0.3.0"
+    static let modelIdentifier = "v0.4.0"
     /// Overlap between consecutive 5 s windows.
     static let overlapSeconds = 0.5
     /// Windows per CoreML batch prediction; bounds input/output memory per step.
@@ -205,7 +205,8 @@ actor TranscriptionEngine {
 }
 
 /// A CoreML model validated against the expected contract, with shapes read from its description:
-/// input `samples` (…, 2, windowSamples); outputs `onset`/`offset`/`frame`/`velocity` (…, frames, 88)
+/// input `samples` (…, 2, windowSamples), channel 0 left and channel 1 right (since v0.4.0 the model
+/// processes them separately, so the order matters); outputs `onset`/`offset`/`frame`/`velocity` (…, frames, 88)
 /// and `pedal` (…, frames, 3).
 private struct LoadedModel {
     let model: MLModel
