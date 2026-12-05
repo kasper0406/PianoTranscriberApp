@@ -57,5 +57,5 @@ To run the unit tests from the command line:
 xcodebuild test -project PianoTranscriber.xcodeproj -scheme PianoTranscriber -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:PianoTranscriberTests
 ```
 
-## Piano samples acknowledgements
-For this app, I used the [Yamaha-Grand-Lite-SF-v1.1](https://drive.google.com/file/d/1L-y9m4UyTKRa8kbiC7Vx4dESe2wcEXat/view?usp=sharing) Piano samples from [Soundfonts 4U](https://sites.google.com/site/soundfonts4u/).
+## Piano sound
+Transcriptions play on the physically modelled piano of the piano-emulator project (MIT), synthesised live; its C library is bundled as `piano_emulator/PianoEmulator.xcframework`.

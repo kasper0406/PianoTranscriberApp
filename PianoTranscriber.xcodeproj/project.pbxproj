@@ -20,7 +20,6 @@
 		746821102C06095F00CB4015 /* PianoRollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7468210F2C06095F00CB4015 /* PianoRollView.swift */; };
 		746821122C076D8B00CB4015 /* AudioManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746821112C076D8B00CB4015 /* AudioManager.swift */; };
 		74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */; };
-		74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */ = {isa = PBXBuildFile; fileRef = 74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */; };
 		C0DEC0DE0000000000000002 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* Transcription.swift */; };
 		C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* WindowLayout.swift */; };
 		C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* AudioLoader.swift */; };
@@ -103,7 +102,6 @@
 		746821112C076D8B00CB4015 /* AudioManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioManager.swift; sourceTree = "<group>"; };
 		74B617F52C19EFBA0099BF75 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Audio2Midi.mlpackage; sourceTree = "<group>"; };
-		74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */ = {isa = PBXFileReference; lastKnownFileType = file; path = PianoSamples.sf2; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000001 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000003 /* WindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayout.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* AudioLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLoader.swift; sourceTree = "<group>"; };
@@ -260,7 +258,6 @@
 			isa = PBXGroup;
 			children = (
 				74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */,
-				74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -436,7 +433,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				7414BDC52BF50755003E242C /* Preview Assets.xcassets in Resources */,
-				74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */,
 				7414BDC22BF50755003E242C /* Assets.xcassets in Resources */,
 				74A0A0022D0000000000A002 /* PrivacyInfo.xcprivacy in Resources */,
 			);

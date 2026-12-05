@@ -24,8 +24,6 @@ struct PianoRollView: View {
     let playback: RollPlayback
 
     @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
-    /// EXPERIMENT: the sampler (default) or the modelled piano.
-    @AppStorage(PlaybackInstrument.storageKey) private var instrument: PlaybackInstrument = .sampled
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var designs = RollDesignStore()
     @State private var audioSelect: AudioSelector
@@ -49,13 +47,10 @@ struct PianoRollView: View {
         let isLandscapePhone = verticalSizeClass == .compact
         RollCanvasView(playback: playback, design: design)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
-                    ModelledPianoBadge(status: audioManager.modelledPiano, instrument: instrument)
-                    if !isLandscapePhone {
-                        transport(design: design, slim: false)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, Self.transportBottomPadding(homeIndicatorInset: homeIndicatorInset))
-                    }
+                if !isLandscapePhone {
+                    transport(design: design, slim: false)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, Self.transportBottomPadding(homeIndicatorInset: homeIndicatorInset))
                 }
             }
             .toolbar {
@@ -75,13 +70,9 @@ struct PianoRollView: View {
                 storedDesign = design
             }
             #endif
-            audioManager.setInstrument(instrument)
             stage()
         }
         .onChange(of: transcription.id) { stage() }
-        .onChange(of: instrument) {
-            audioManager.setInstrument(instrument)
-        }
         .onChange(of: audioSelect) {
             audioManager.selectAudio(audioSelect)
         }
@@ -125,7 +116,7 @@ struct PianoRollView: View {
 
     private func transport(design: any RollDesign, slim: Bool) -> some View {
         RollTransportBar(playback: playback, design: design, audioSelection: $audioSelect,
-                         designSelection: $storedDesign, instrument: $instrument, isSlim: slim)
+                         designSelection: $storedDesign, isSlim: slim)
     }
 
     private func stage() {
@@ -139,42 +130,6 @@ struct PianoRollView: View {
         #if DEBUG
         DebugLaunchOptions.applyAfterStaging(playback)
         #endif
-    }
-}
-
-/// EXPERIMENT: a small capsule while the modelled piano renders (the sampler plays meanwhile),
-/// or when its render failed.
-private struct ModelledPianoBadge: View {
-    let status: ModelledPianoStatus
-    let instrument: PlaybackInstrument
-
-    var body: some View {
-        if instrument == .modelled {
-            switch status.state {
-            case .rendering(let progress):
-                badge {
-                    ProgressView(value: progress)
-                        .frame(width: 60)
-                    Text("Rendering modelled piano \(Int((progress * 100).rounded())) %")
-                }
-            case .failed:
-                badge {
-                    Image(systemName: "exclamationmark.triangle")
-                    Text("Modelled piano failed; playing samples")
-                }
-            case .idle, .ready:
-                EmptyView()
-            }
-        }
-    }
-
-    private func badge<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 8) { content() }
-            .font(.caption.weight(.medium))
-            .monospacedDigit()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .floatingGlass(in: Capsule())
     }
 }
 
