@@ -4,6 +4,7 @@
 //
 
 import XCTest
+import Accelerate
 import AVFoundation
 import CoreML
 @testable import PianoTranscriber
@@ -254,6 +255,94 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(buffer, [0, 99, gain, 99, 0, 99, 0, 99])
     }
 
+    // MARK: - Channels into the model (v0.4.0 runs its front end on left and right separately)
+    //
+    // The Python pipeline (rust-plugins `load_full_audio`): mono is duplicated to both channels;
+    // stereo stays left/right, also when one channel is silent; more than two channels are averaged
+    // and duplicated; then one gain normalises the clip to unit RMS over both channels.
+
+    /// A mono file and a stereo file with the same signal in both channels give the model the same
+    /// input, with identical channels, including through resampling from 48 kHz.
+    func testMonoAndDuplicatedStereoFilesGiveIdenticalModelInput() throws {
+        let signal = pianoLikeSignal(sampleRate: 48_000, seconds: 6)
+        let monoUrl = try writeWav("mono.wav", sampleRate: 48_000, channels: [signal])
+        let stereoUrl = try writeWav("dual-mono.wav", sampleRate: 48_000, channels: [signal, signal])
+        let mono = try AudioLoader.load(url: monoUrl, sampleRate: 16_000)
+        let stereo = try AudioLoader.load(url: stereoUrl, sampleRate: 16_000)
+
+        XCTAssertNil(mono.right)
+        XCTAssertEqual(stereo.right, stereo.left)
+        XCTAssertEqual(mono.left, stereo.left)
+        XCTAssertEqual(mono.gain, stereo.gain)
+        // Python's mono path: normalize_stereo_samples(m, m).
+        XCTAssertEqual(mono.gain, AudioLoader.normalizationGain(left: mono.left, right: mono.left))
+
+        let monoInput = modelInput(mono)
+        let stereoInput = modelInput(stereo)
+        XCTAssertEqual(monoInput.count, 2)
+        XCTAssertEqual(stereoInput.count, monoInput.count)
+        for (monoWindow, stereoWindow) in zip(monoInput, stereoInput) {
+            XCTAssertEqual(monoWindow.left, monoWindow.right)
+            XCTAssertEqual(monoWindow.left, stereoWindow.left)
+            XCTAssertEqual(monoWindow.right, stereoWindow.right)
+        }
+    }
+
+    /// Left goes to channel 0 and right to channel 1, each scaled by the one gain computed over
+    /// both channels; a silent channel stays silent (it is not replaced by the other one).
+    func testStereoChannelsReachTheModelSeparatelyAndInOrder() throws {
+        let left = pianoLikeSignal(sampleRate: 16_000, seconds: 6)
+        let right = sine(523.25, amplitude: 0.2, sampleRate: 16_000, seconds: 6)
+        let silent = [Float](repeating: 0, count: left.count)
+        for (name, channels) in [("stereo", [left, right]), ("left-only", [left, silent]), ("right-only", [silent, right])] {
+            let url = try writeWav("\(name).wav", sampleRate: 16_000, channels: channels)
+            let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+            XCTAssertEqual(audio.left, channels[0], name)
+            XCTAssertEqual(audio.right, channels[1], name)
+            let meanSquare = channels.joined().reduce(0.0) { $0 + Double($1) * Double($1) } / Double(2 * left.count)
+            XCTAssertEqual(audio.gain, 1 / meanSquare.squareRoot(), accuracy: 1e-6 * audio.gain, name)
+
+            for (index, window) in modelInput(audio).enumerated() {
+                let start = modelLayout.windowStartSample(index)
+                for (channel, expected) in [(0, channels[0]), (1, channels[1])] {
+                    let input = channel == 0 ? window.left : window.right
+                    let source = (0..<80_000).map { start + $0 < expected.count ? Float16(Double(expected[start + $0]) * audio.gain) : 0 }
+                    XCTAssertEqual(input, source, "\(name) window \(index) channel \(channel)")
+                }
+            }
+        }
+    }
+
+    /// The microphone path: `SystemAudioRecorder` writes mono 48 kHz AAC (.m4a). It reaches the
+    /// model as two identical channels with the mono normalisation, resampled to 16 kHz and not
+    /// shifted in time (the AAC encoder delay is removed by the decoder, as ffmpeg does for .m4a).
+    func testMicrophoneRecordingReachesTheModelAsTwoIdenticalChannels() throws {
+        let url = tempDir.appendingPathComponent("take.m4a")
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: SystemAudioRecorder.settings)
+            XCTAssertEqual(file.fileFormat.channelCount, 1)
+            XCTAssertEqual(file.fileFormat.sampleRate, 48_000)
+            let signal = pianoLikeSignal(sampleRate: 48_000, seconds: 6)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(signal.count)))
+            buffer.frameLength = AVAudioFrameCount(signal.count)
+            for (i, sample) in signal.enumerated() { buffer.floatChannelData![0][i] = sample }
+            try file.write(from: buffer)
+        }
+
+        let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+        XCTAssertNil(audio.right, "A mono recording is duplicated, not stored twice")
+        XCTAssertEqual(audio.sampleRate, 16_000)
+        XCTAssertEqual(Double(audio.sampleCount), 96_000, accuracy: 16)
+        XCTAssertEqual(audio.gain, AudioLoader.normalizationGain(left: audio.left, right: audio.left))
+        XCTAssertEqual((audio.left.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(audio.sampleCount)).squareRoot() * audio.gain, 1, accuracy: 1e-6)
+        for window in modelInput(audio) {
+            XCTAssertEqual(window.left, window.right)
+        }
+
+        let reference = pianoLikeSignal(sampleRate: 16_000, seconds: 6)
+        XCTAssertEqual(bestLag(audio.left, reference, maximumLag: 1_000), 0, "The recording must not be shifted against the source")
+    }
+
     // MARK: - Rust decoder (C API v4)
 
     func testDecoderAPIVersion() throws {
@@ -352,46 +441,46 @@ final class TranscriptionPipelineTests: XCTestCase {
         }
     }
 
-    // MARK: - Full pipeline on the reference fixture
+    // MARK: - Full pipeline on the reference fixtures
+    //
+    // `fixture.wav` is a 20 s stereo clip at 16 kHz whose channels differ (correlation ≈ 0.54).
+    // Since v0.4.0 the model runs its front end on left and right independently, so its reference
+    // (`reference_events.json`) depends on the channel order: the Python pipeline gives different
+    // notes and pedals for the swapped clip and for its mono sum (see the tests below).
+    // `reference_events_mono.json` is the reference for that mono sum, `(left + right) / 2`, written
+    // as a mono file: the path a microphone recording takes (mono duplicated to both channels).
 
     func testFixtureTranscriptionMatchesPythonReference() async throws {
-        let bundle = Bundle(for: Self.self)
-        guard let audioUrl = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures"),
-              let referenceUrl = bundle.url(forResource: "reference_events", withExtension: "json", subdirectory: "Fixtures") else {
-            throw XCTSkip("Fixtures/fixture.wav and Fixtures/reference_events.json are not in the test bundle")
-        }
-        let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: referenceUrl))
+        let audioUrl = try fixtureURL()
+        let reference = try loadReference("reference_events")
+        let transcription = try await transcribeOnCPU(audioUrl, label: "fixture")
+        assertMatches(transcription, reference, label: "fixture")
+    }
 
-        // CPU: the simulator's GPU path runs without error but yields no notes for this model.
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
-        let start = Date()
-        let transcription = try await engine.transcribe(audioUrl) { _ in }
-        let elapsed = Date().timeIntervalSince(start)
-        let timings = await engine.lastTimings
-        print("[fixture] timings: \(String(describing: timings))")
+    func testMonoFixtureTranscriptionMatchesPythonMonoReference() async throws {
+        let fixture = try AudioLoader.load(url: try fixtureURL(), sampleRate: 16_000)
+        let right = try XCTUnwrap(fixture.right)
+        let mono = zip(fixture.left, right).map { ($0 + $1) * 0.5 }
+        let monoUrl = try writeWav("fixture_mono.wav", sampleRate: 16_000, channels: [mono])
+        XCTAssertNil(try AudioLoader.load(url: monoUrl, sampleRate: 16_000).right)
 
-        let referenceNotes = reference.notes.map {
-            TranscribedNote(onset: $0.onset_sec, offset: $0.offset_sec, key: $0.key + pianoLowestMidiKey, velocity: $0.midi_velocity)
-        }
-        for (note, raw) in zip(referenceNotes, reference.notes) {
-            XCTAssertEqual(note.key, raw.midi_note, "reference key + 21 must equal its midi_note")
-        }
+        let reference = try loadReference("reference_events_mono")
+        let transcription = try await transcribeOnCPU(monoUrl, label: "fixture-mono")
+        assertMatches(transcription, reference, label: "fixture-mono")
+        // Summing the stereo fixture's channels gives different events: the stereo parity test
+        // above would fail if the app mixed the channels down.
+        XCTAssertFalse(eventsAgree(transcription, try loadReference("reference_events")),
+                       "The mono sum must not reproduce the stereo reference")
+    }
 
-        let match = matchNotes(predicted: transcription.notes, reference: referenceNotes, onsetTolerance: 0.05)
-        let precision = transcription.notes.isEmpty ? 0 : Double(match.pairs.count) / Double(transcription.notes.count)
-        let recall = referenceNotes.isEmpty ? 1 : Double(match.pairs.count) / Double(referenceNotes.count)
-        let meanOnsetError = match.pairs.map { abs($0.0.onset - $0.1.onset) }.reduce(0, +) / Double(max(1, match.pairs.count))
-        let meanVelocityError = Double(match.pairs.map { abs($0.0.velocity - $0.1.velocity) }.reduce(0, +)) / Double(max(1, match.pairs.count))
-        let offsetWithin50ms = match.pairs.filter { abs($0.0.offset - $0.1.offset) <= 0.05 }.count
-
-        print(String(
-            format: "[fixture] predicted=%d reference=%d matched=%d precision=%.4f recall=%.4f meanOnsetErr=%.4fs meanVelErr=%.2f offsetsWithin50ms=%d/%d pedals predicted=%d reference=%d time=%.2fs",
-            transcription.notes.count, referenceNotes.count, match.pairs.count, precision, recall,
-            meanOnsetError, meanVelocityError, offsetWithin50ms, match.pairs.count,
-            transcription.pedals.count, reference.pedals.count, elapsed
-        ))
-        XCTAssertGreaterThanOrEqual(precision, 0.9)
-        XCTAssertGreaterThanOrEqual(recall, 0.9)
+    /// The stereo parity test depends on the channel order: swapping left and right in the file
+    /// gives events that do not match the stereo reference.
+    func testSwappedChannelsDoNotReproduceTheStereoReference() async throws {
+        let fixture = try AudioLoader.load(url: try fixtureURL(), sampleRate: 16_000)
+        let swappedUrl = try writeWav("fixture_swapped.wav", sampleRate: 16_000, channels: [try XCTUnwrap(fixture.right), fixture.left])
+        let transcription = try await transcribeOnCPU(swappedUrl, label: "fixture-swapped")
+        XCTAssertFalse(eventsAgree(transcription, try loadReference("reference_events")),
+                       "Swapped channels must not reproduce the stereo reference")
     }
 
     /// 3 × the fixture (60 s) upsampled to 44.1 kHz: exercises resampling, several prediction batches
@@ -477,6 +566,110 @@ final class TranscriptionPipelineTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private func fixtureURL() throws -> URL {
+        guard let url = Bundle(for: Self.self).url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures") else {
+            throw XCTSkip("Fixtures/fixture.wav is not in the test bundle")
+        }
+        return url
+    }
+
+    private func loadReference(_ name: String) throws -> ReferenceEvents {
+        guard let url = Bundle(for: Self.self).url(forResource: name, withExtension: "json", subdirectory: "Fixtures") else {
+            throw XCTSkip("Fixtures/\(name).json is not in the test bundle")
+        }
+        let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: url))
+        for note in reference.notes {
+            XCTAssertEqual(note.key + pianoLowestMidiKey, note.midi_note, "reference key + 21 must equal its midi_note")
+        }
+        return reference
+    }
+
+    /// CPU: the simulator's GPU path runs without error but yields no notes for this model.
+    private func transcribeOnCPU(_ url: URL, label: String) async throws -> Transcription {
+        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+        let start = Date()
+        let transcription = try await engine.transcribe(url) { _ in }
+        let timings = await engine.lastTimings
+        print(String(format: "[%@] time=%.2fs timings: %@", label, Date().timeIntervalSince(start), String(describing: timings)))
+        return transcription
+    }
+
+    /// The reference's notes in the app's representation (MIDI key, velocity 1-127).
+    private func notes(of reference: ReferenceEvents) -> [TranscribedNote] {
+        reference.notes.map {
+            TranscribedNote(onset: $0.onset_sec, offset: $0.offset_sec, key: $0.key + pianoLowestMidiKey, velocity: $0.midi_velocity)
+        }
+    }
+
+    /// One frame (20 ms), with room for floating-point rounding.
+    private let frameTolerance = 0.02 + 1e-6
+
+    /// How a transcription compares with a Python reference (JAX float32 model, Python decoder).
+    private struct ReferenceComparison {
+        var summary: String
+        /// Reasons it is not a match; empty when it matches.
+        var failures: [String]
+    }
+
+    /// Parity with the Python reference. The app runs the float16 CoreML export with the Rust decoder
+    /// (on the CPU in the simulator), whose probabilities differ from the reference's by up to a few
+    /// hundredths; so a time may move by a frame and a velocity by one step. Notes must match one to
+    /// one: none missing, extra or on another key, onsets within 10 ms. Pedals marked `robust` in the
+    /// reference (reproduced when the pedal thresholds move by ±0.02) must be reproduced within a
+    /// frame; the others sit on a threshold edge (e.g. a release probability of 0.302 against 0.3) and
+    /// may come out differently, but no more pedals may differ than there are such fragile ones.
+    private func compare(_ transcription: Transcription, with reference: ReferenceEvents) -> ReferenceComparison {
+        var failures: [String] = []
+        let referenceNotes = notes(of: reference)
+        let match = matchNotes(predicted: transcription.notes, reference: referenceNotes, onsetTolerance: 0.01)
+        let onsetErrors = match.pairs.map { abs($0.0.onset - $0.1.onset) }
+        let offsetErrors = match.pairs.map { abs($0.0.offset - $0.1.offset) }
+        let velocityErrors = match.pairs.map { abs($0.0.velocity - $0.1.velocity) }
+        if transcription.notes.count != referenceNotes.count {
+            failures.append("note count \(transcription.notes.count) != \(referenceNotes.count)")
+        }
+        if match.pairs.count != referenceNotes.count {
+            failures.append("unmatched reference notes: \(match.unmatched)")
+        }
+        if (offsetErrors.max() ?? 0) > frameTolerance { failures.append("an offset differs by more than a frame") }
+        if (velocityErrors.max() ?? 0) > 1 { failures.append("a velocity differs by more than 1") }
+
+        func same(_ predicted: SustainPedalEvent, _ pedal: ReferenceEvents.Pedal) -> Bool {
+            abs(predicted.onset - pedal.onset_sec) <= frameTolerance && abs(predicted.offset - pedal.offset_sec) <= frameTolerance
+        }
+        let fragile = reference.pedals.filter { $0.robust == false }.count
+        let missingRobust = reference.pedals.filter { pedal in pedal.robust != false && !transcription.pedals.contains { same($0, pedal) } }
+        let unmatchedPredicted = transcription.pedals.filter { predicted in !reference.pedals.contains { same(predicted, $0) } }
+        if !missingRobust.isEmpty {
+            failures.append("robust reference pedals missing: \(missingRobust.map { String(format: "%.3f-%.3f", $0.onset_sec, $0.offset_sec) })")
+        }
+        if unmatchedPredicted.count > fragile || abs(transcription.pedals.count - reference.pedals.count) > fragile {
+            failures.append("pedals differ beyond the \(fragile) fragile ones: \(unmatchedPredicted.map { String(format: "%.3f-%.3f", $0.onset, $0.offset) }), count \(transcription.pedals.count) vs \(reference.pedals.count)")
+        }
+
+        let summary = String(
+            format: "notes predicted=%d reference=%d matched=%d maxOnsetErr=%.4fs maxOffsetErr=%.4fs maxVelErr=%d velDiffs=%d pedals predicted=%d reference=%d (fragile %d) differing=%d",
+            transcription.notes.count, referenceNotes.count, match.pairs.count,
+            onsetErrors.max() ?? 0, offsetErrors.max() ?? 0, velocityErrors.max() ?? 0, velocityErrors.filter { $0 > 0 }.count,
+            transcription.pedals.count, reference.pedals.count, fragile, unmatchedPredicted.count
+        )
+        return ReferenceComparison(summary: summary, failures: failures)
+    }
+
+    private func assertMatches(_ transcription: Transcription, _ reference: ReferenceEvents, label: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let comparison = compare(transcription, with: reference)
+        print("[\(label)] \(comparison.summary)")
+        XCTAssert(comparison.failures.isEmpty, "[\(label)] \(comparison.failures.joined(separator: "; "))", file: file, line: line)
+    }
+
+    /// Whether `transcription` would pass `assertMatches` against `reference`.
+    private func eventsAgree(_ transcription: Transcription, _ reference: ReferenceEvents) -> Bool {
+        let comparison = compare(transcription, with: reference)
+        print("[comparison against another reference] \(comparison.summary)")
+        return comparison.failures.isEmpty
+    }
+
     private struct ReferenceEvents: Decodable {
         struct Note: Decodable {
             let onset_sec: Double
@@ -488,6 +681,8 @@ final class TranscriptionPipelineTests: XCTestCase {
         struct Pedal: Decodable {
             let onset_sec: Double
             let offset_sec: Double
+            /// Whether the pedal survives the pedal thresholds moving by ±0.02 (absent = robust).
+            let robust: Bool?
         }
         let notes: [Note]
         let pedals: [Pedal]
@@ -550,6 +745,51 @@ final class TranscriptionPipelineTests: XCTestCase {
             index += length
         }
         return events
+    }
+
+    /// Struck, decaying partials of a few notes: piano-like enough for the AAC encoder and resampler.
+    private func pianoLikeSignal(sampleRate: Double, seconds: Double) -> [Float] {
+        let notes: [(start: Double, frequency: Double)] = [(0.2, 261.63), (1.1, 329.63), (2.0, 392.0), (3.2, 196.0), (4.4, 523.25)]
+        return (0..<Int(sampleRate * seconds)).map { i in
+            let t = Double(i) / sampleRate
+            var value = 0.0
+            for note in notes where t >= note.start {
+                let age = t - note.start
+                for partial in 1...4 {
+                    value += 0.12 / Double(partial) * exp(-age * (1.5 + Double(partial))) * sin(2 * .pi * note.frequency * Double(partial) * age)
+                }
+            }
+            return Float(value)
+        }
+    }
+
+    /// Per window, the two channels the engine writes into the model input (`LoadedModel.fill` uses
+    /// `PreparedAudio.writeWindow` for channel 0 and 1).
+    private func modelInput(_ audio: PreparedAudio) -> [(left: [Float16], right: [Float16])] {
+        let count = modelLayout.windowSamples
+        return (0..<modelLayout.numberOfWindows(totalSamples: audio.sampleCount)).map { index in
+            let start = modelLayout.windowStartSample(index)
+            var channels = [[Float16]](repeating: [Float16](repeating: 0, count: count), count: 2)
+            for channel in 0..<2 {
+                channels[channel].withUnsafeMutableBufferPointer { buffer in
+                    audio.writeWindow(channel: channel, start: start, count: count, to: buffer.baseAddress!, stride: 1)
+                }
+            }
+            return (channels[0], channels[1])
+        }
+    }
+
+    /// The shift of `signal` against `reference` (in samples, positive = `signal` is late) with the
+    /// highest correlation, searched within ±`maximumLag`.
+    private func bestLag(_ signal: [Float], _ reference: [Float], maximumLag: Int) -> Int {
+        let length = min(signal.count, reference.count) - 2 * maximumLag
+        let referenceWindow = Array(reference[maximumLag..<(maximumLag + length)])
+        var best = (lag: 0, score: -Float.infinity)
+        for lag in -maximumLag...maximumLag {
+            let score = vDSP.dot(Array(signal[(maximumLag + lag)..<(maximumLag + lag + length)]), referenceWindow)
+            if score > best.score { best = (lag, score) }
+        }
+        return best.lag
     }
 
     private func sine(_ frequency: Double, amplitude: Double, sampleRate: Double, seconds: Double) -> [Float] {
