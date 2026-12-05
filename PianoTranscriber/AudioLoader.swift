@@ -46,7 +46,8 @@ struct PreparedAudio: Sendable {
 /// Decodes and resamples audio files into `PreparedAudio`, matching the reference preprocessing in
 /// audio-to-midi `rust-plugins/src/python.rs` (`generate_raw_audio_using_ffmpeg_piped`,
 /// `normalize_stereo_samples`) and `rust-plugins/src/distractor.rs` (`read_plain_wav`):
-/// - mono is duplicated to both channels (0 dB, no pan law); microphone recordings are mono,
+/// - mono is duplicated to both channels (0 dB, no pan law); microphone recordings are mono where
+///   the device or microphone cannot record stereo,
 /// - stereo is kept as left/right, in file order, also when one channel is silent (since v0.4.0
 ///   the model's front end runs on each channel separately, so left must stay channel 0),
 /// - more than two channels are downmixed to the mean of all channels and duplicated,

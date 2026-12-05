@@ -313,34 +313,64 @@ final class TranscriptionPipelineTests: XCTestCase {
         }
     }
 
-    /// The microphone path: `SystemAudioRecorder` writes mono 48 kHz AAC (.m4a). It reaches the
-    /// model as two identical channels with the mono normalisation, resampled to 16 kHz and not
-    /// shifted in time (the AAC encoder delay is removed by the decoder, as ffmpeg does for .m4a).
-    func testMicrophoneRecordingReachesTheModelAsTwoIdenticalChannels() throws {
-        let url = tempDir.appendingPathComponent("take.m4a")
-        do {
-            let file = try AVAudioFile(forWriting: url, settings: SystemAudioRecorder.settings)
-            XCTAssertEqual(file.fileFormat.channelCount, 1)
-            XCTAssertEqual(file.fileFormat.sampleRate, 48_000)
-            let signal = pianoLikeSignal(sampleRate: 48_000, seconds: 6)
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(signal.count)))
-            buffer.frameLength = AVAudioFrameCount(signal.count)
-            for (i, sample) in signal.enumerated() { buffer.floatChannelData![0][i] = sample }
-            try file.write(from: buffer)
-        }
+    /// The microphone path: `SystemAudioRecorder` writes 48 kHz AAC (.m4a), stereo where the
+    /// built-in microphones deliver it and mono otherwise. Mono reaches the model as two identical
+    /// channels with the mono normalisation; stereo as left and right, in order, with one gain over
+    /// both. Either way resampled to 16 kHz and not shifted in time (the AAC encoder delay is
+    /// removed by the decoder, as ffmpeg does for .m4a).
+    func testMicrophoneRecordingReachesTheModelInMonoAndStereo() throws {
+        let seconds = 6.0
+        let sources = [pianoLikeSignal(sampleRate: 48_000, seconds: seconds), chirp(sampleRate: 48_000, seconds: seconds)]
+        let references = [pianoLikeSignal(sampleRate: 16_000, seconds: seconds), chirp(sampleRate: 16_000, seconds: seconds)]
+        for format in [RecordingFormat.mono, .stereo] {
+            let name = "\(format)"
+            let url = tempDir.appendingPathComponent("take-\(name).m4a")
+            do {
+                let file = try AVAudioFile(forWriting: url, settings: format.settings)
+                XCTAssertEqual(file.fileFormat.channelCount, AVAudioChannelCount(format.channelCount), name)
+                XCTAssertEqual(file.fileFormat.sampleRate, 48_000, name)
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(sources[0].count)))
+                buffer.frameLength = AVAudioFrameCount(sources[0].count)
+                for channel in 0..<format.channelCount {
+                    for (i, sample) in sources[channel].enumerated() { buffer.floatChannelData![channel][i] = sample }
+                }
+                try file.write(from: buffer)
+            }
+            // The encoder honours the bit rate (128 kbit/s per channel), within container overhead
+            // and rate control.
+            let bytes = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+            let expectedBytes = seconds * Double(128_000 * format.channelCount) / 8
+            XCTAssertEqual(Double(bytes), expectedBytes, accuracy: 0.25 * expectedBytes, name)
 
-        let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
-        XCTAssertNil(audio.right, "A mono recording is duplicated, not stored twice")
-        XCTAssertEqual(audio.sampleRate, 16_000)
-        XCTAssertEqual(Double(audio.sampleCount), 96_000, accuracy: 16)
-        XCTAssertEqual(audio.gain, AudioLoader.normalizationGain(left: audio.left, right: audio.left))
-        XCTAssertEqual((audio.left.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(audio.sampleCount)).squareRoot() * audio.gain, 1, accuracy: 1e-6)
-        for window in modelInput(audio) {
-            XCTAssertEqual(window.left, window.right)
-        }
+            let audio = try AudioLoader.load(url: url, sampleRate: 16_000)
+            XCTAssertEqual(audio.sampleRate, 16_000, name)
+            XCTAssertEqual(Double(audio.sampleCount), 96_000, accuracy: 16, name)
+            XCTAssertEqual(bestLag(audio.left, references[0], maximumLag: 1_000), 0, "\(name): the recording must not be shifted against the source")
+            let right = audio.right ?? audio.left
+            let meanSquare = (audio.left + right).reduce(0.0) { $0 + Double($1) * Double($1) } / Double(2 * audio.sampleCount)
+            XCTAssertEqual(meanSquare.squareRoot() * audio.gain, 1, accuracy: 1e-6, name)
 
-        let reference = pianoLikeSignal(sampleRate: 16_000, seconds: 6)
-        XCTAssertEqual(bestLag(audio.left, reference, maximumLag: 1_000), 0, "The recording must not be shifted against the source")
+            switch format {
+            case .mono:
+                XCTAssertNil(audio.right, "A mono recording is duplicated, not stored twice")
+                XCTAssertEqual(audio.gain, AudioLoader.normalizationGain(left: audio.left, right: audio.left))
+                for window in modelInput(audio) {
+                    XCTAssertEqual(window.left, window.right)
+                }
+            case .stereo:
+                XCTAssertNotNil(audio.right, "A stereo recording keeps both channels")
+                XCTAssertEqual(audio.gain, AudioLoader.normalizationGain(left: audio.left, right: right))
+                XCTAssertEqual(bestLag(right, references[1], maximumLag: 1_000), 0, "The right channel must not be shifted either")
+                // Left is the left source and right the right one, not swapped or mixed.
+                XCTAssertGreaterThan(correlation(audio.left, references[0]), 0.95)
+                XCTAssertGreaterThan(correlation(right, references[1]), 0.95)
+                XCTAssertLessThan(abs(correlation(audio.left, references[1])), 0.2)
+                XCTAssertLessThan(abs(correlation(right, references[0])), 0.2)
+                for (index, window) in modelInput(audio).enumerated() {
+                    XCTAssertNotEqual(window.left, window.right, "window \(index)")
+                }
+            }
+        }
     }
 
     // MARK: - Rust decoder (C API v4)
@@ -790,6 +820,22 @@ final class TranscriptionPipelineTests: XCTestCase {
             if score > best.score { best = (lag, score) }
         }
         return best.lag
+    }
+
+    /// A rising sweep (200 Hz to about 900 Hz over 6 s): unlike a steady tone it correlates with
+    /// itself only at lag 0, so it can stand for a second, distinct channel.
+    private func chirp(sampleRate: Double, seconds: Double) -> [Float] {
+        (0..<Int(sampleRate * seconds)).map { i in
+            let t = Double(i) / sampleRate
+            return Float(0.2 * sin(2 * Double.pi * (200 * t + 60 * t * t)))
+        }
+    }
+
+    /// Normalised correlation (cosine similarity) of two signals over their common length.
+    private func correlation(_ a: [Float], _ b: [Float]) -> Float {
+        let count = min(a.count, b.count)
+        let a = Array(a.prefix(count)), b = Array(b.prefix(count))
+        return vDSP.dot(a, b) / (vDSP.sumOfSquares(a) * vDSP.sumOfSquares(b)).squareRoot()
     }
 
     private func sine(_ frequency: Double, amplitude: Double, sampleRate: Double, seconds: Double) -> [Float] {
