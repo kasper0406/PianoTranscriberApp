@@ -37,6 +37,7 @@
   let osmd = null;
   let laidOutWidth = 0;
   let resizeTimer = null;
+  let hasRendered = false;
 
   function checkDocument(xml) {
     if (typeof xml !== "string" || !xml.startsWith("<?xml")) {
@@ -141,6 +142,7 @@
     osmd.render();
     laidOutWidth = width;
     if (!chooseZoom) window.scrollTo(0, fraction * scrollable());
+    drawTint(false);
   }
 
   // Called from Swift with the MusicXML document as a string (never a URL).
@@ -157,8 +159,151 @@
       });
     }
     await osmd.load(xml);
-    layOutScreen(true);
+    // A corrected score replaces the one on screen: keep the zoom and the reader's place.
+    layOutScreen(!hasRendered);
+    hasRendered = true;
     return document.querySelectorAll("#score svg").length;
+  }
+
+  // Adjust mode (the correction UI). Taps report the nearest bar line or note within a generous
+  // radius, or the measure tapped, to the app; the selected section's measures are tinted.
+  // Measures are identified by their index in the document.
+  let adjustEnabled = false;
+  let tint = null;
+  // CSS pixels: about a fingertip.
+  const tapRadius = 24;
+
+  function measureBoxes() {
+    const svg = document.querySelector("#score svg");
+    if (!svg || !osmd || !osmd.GraphicSheet) return [];
+    const r = svg.getBoundingClientRect();
+    const ox = r.left + window.scrollX, oy = r.top + window.scrollY, k = pixelsPerUnit * osmd.zoom;
+    return osmd.GraphicSheet.MeasureList.map((column, index) => {
+      const staves = (column || []).filter((m) => m && m.PositionAndShape);
+      if (staves.length === 0) return null;
+      const a = staves[0].PositionAndShape, b = staves[staves.length - 1].PositionAndShape;
+      return {
+        index, staves,
+        left: a.AbsolutePosition.x * k + ox,
+        right: (a.AbsolutePosition.x + a.Size.width) * k + ox,
+        top: a.AbsolutePosition.y * k + oy,
+        // Staff lines span four units.
+        bottom: (b.AbsolutePosition.y + 4) * k + oy,
+      };
+    });
+  }
+
+  function nearestBarLine(boxes, x, y) {
+    let best = null;
+    boxes.forEach((b, i) => {
+      if (!b || y < b.top - tapRadius || y > b.bottom + tapRadius) return;
+      // The line a measure starts at; at the end of a system also the line the next measure starts at.
+      const lines = [[b.left, i]];
+      const next = boxes[i + 1];
+      if (next && Math.abs(next.top - b.top) > 1) lines.push([b.right, i + 1]);
+      for (const [lx, index] of lines) {
+        const distance = Math.abs(x - lx);
+        if (distance <= tapRadius && (!best || distance < best.distance)) best = { distance, index };
+      }
+    });
+    return best;
+  }
+
+  function nearestNote(boxes, x, y) {
+    let best = null;
+    for (const b of boxes) {
+      if (!b || x < b.left - tapRadius || x > b.right + tapRadius || y < b.top - 4 * tapRadius || y > b.bottom + 4 * tapRadius) continue;
+      for (const measure of b.staves) {
+        for (const entry of measure.staffEntries || []) {
+          for (const voiceEntry of entry.graphicalVoiceEntries || []) {
+            for (const note of voiceEntry.notes || []) {
+              const source = note.sourceNote;
+              if (!source || source.isRest() || !note.getSVGGElement) continue;
+              // A tied continuation is not where a note starts.
+              if (source.NoteTie && source.NoteTie.StartNote && source.NoteTie.StartNote !== source) continue;
+              const element = note.getSVGGElement();
+              if (!element) continue;
+              const r = element.getBoundingClientRect();
+              const cx = r.left + r.width / 2 + window.scrollX, cy = r.top + r.height / 2 + window.scrollY;
+              const distance = Math.hypot(x - cx, y - cy);
+              if (distance <= tapRadius * 1.25 && (!best || distance < best.distance)) {
+                best = {
+                  distance, index: b.index,
+                  quarter: source.getAbsoluteTimestamp().RealValue * 4,
+                  pitch: source.Pitch ? source.Pitch.getHalfTone() + 12 : null,
+                };
+              }
+            }
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  document.addEventListener("click", (event) => {
+    if (!adjustEnabled || !window.webkit || !window.webkit.messageHandlers.scoreTap) return;
+    const x = event.pageX, y = event.pageY;
+    const boxes = measureBoxes();
+    const line = nearestBarLine(boxes, x, y);
+    const note = nearestNote(boxes, x, y);
+    let message = null;
+    // A bar line wins when it is as close as the note (lines are thin, noteheads are not).
+    if (line && (!note || line.distance <= note.distance + 4)) {
+      message = { kind: "barLine", measureIndex: line.index };
+    } else if (note) {
+      message = { kind: "note", measureIndex: note.index, quarter: note.quarter, pitch: note.pitch };
+    } else {
+      const inside = boxes.find((b) => b && x >= b.left && x <= b.right && y >= b.top - 2 * tapRadius && y <= b.bottom + 2 * tapRadius);
+      if (inside) message = { kind: "measure", measureIndex: inside.index };
+    }
+    if (message) window.webkit.messageHandlers.scoreTap.postMessage(message);
+  });
+
+  function drawTint(reveal) {
+    let layer = document.getElementById("tint");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "tint";
+      layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none";
+      document.body.appendChild(layer);
+    }
+    layer.innerHTML = "";
+    if (!adjustEnabled || !tint) return;
+    const boxes = measureBoxes();
+    const runs = [];
+    for (let i = Math.max(0, tint[0]); i <= Math.min(tint[1], boxes.length - 1); i++) {
+      const b = boxes[i];
+      if (!b) continue;
+      const run = runs[runs.length - 1];
+      if (run && Math.abs(run.top - b.top) < 1) {
+        run.right = b.right;
+        run.bottom = Math.max(run.bottom, b.bottom);
+      } else {
+        runs.push({ left: b.left, right: b.right, top: b.top, bottom: b.bottom });
+      }
+    }
+    for (const run of runs) {
+      const d = document.createElement("div");
+      d.style.cssText = `position:absolute;left:${run.left}px;top:${run.top - 10}px;width:${run.right - run.left}px;` +
+        `height:${run.bottom - run.top + 20}px;background:rgba(0,122,255,0.13);border-radius:6px`;
+      layer.appendChild(d);
+    }
+    if (reveal && runs.length > 0) {
+      const top = runs[0].top - 60, bottom = runs[runs.length - 1].bottom + 40;
+      if (top < window.scrollY || top > window.scrollY + window.innerHeight - 80 ||
+          (bottom > window.scrollY + window.innerHeight && top > window.scrollY + window.innerHeight / 2)) {
+        window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      }
+    }
+  }
+
+  // Called from Swift: adjust mode on or off, and the measures to tint (document indices, -1 for none).
+  function setAdjust(enabled, first, last, reveal) {
+    adjustEnabled = enabled;
+    tint = enabled && first >= 0 ? [first, last] : null;
+    drawTint(reveal);
+    return true;
   }
 
   // For PDF export, in an offscreen view as wide as the paper (96 CSS pixels per inch): lays the

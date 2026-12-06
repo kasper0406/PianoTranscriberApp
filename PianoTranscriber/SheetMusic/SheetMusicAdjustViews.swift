@@ -1,0 +1,246 @@
+//
+//  SheetMusicAdjustViews.swift
+//  PianoTranscriber
+//
+//  The section strip and the section inspector of the sheet music correction UI.
+//
+
+import SwiftUI
+
+/// The whole piece as proportional segments, one per section, labelled with bars, time signature
+/// and key. Scrolls sideways when the sections don't fit.
+struct SectionStrip: View {
+    let model: SheetMusicModel
+    let select: (Int) -> Void
+
+    @State private var width: CGFloat = 0
+    @ScaledMetric(relativeTo: .caption) private var minimumSegmentWidth: CGFloat = 132
+
+    var body: some View {
+        let sections = model.sections
+        let totalBars = max(1, (sections.last?.endBar ?? 1) - (sections.first?.startBar ?? 0))
+        let spacing: CGFloat = 4
+        let available = max(0, width - 24 - spacing * CGFloat(max(0, sections.count - 1)))
+        // Every segment gets the minimum; what is left is shared by bar count. When even the
+        // minimums don't fit, the strip scrolls.
+        let spare = max(0, available - minimumSegmentWidth * CGFloat(sections.count))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: spacing) {
+                    ForEach(sections) { section in
+                        let share = CGFloat(section.endBar - section.startBar) / CGFloat(totalBars)
+                        SectionSegment(section: section, isSelected: section.index == model.selected?.index,
+                                       isUnsure: model.isUnsure(section), count: sections.count) {
+                            select(section.index)
+                        }
+                        .frame(width: minimumSegmentWidth + spare * share)
+                        .id(section.index)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
+            .onChange(of: model.selected?.index) { _, index in
+                guard let index else { return }
+                withAnimation { proxy.scrollTo(index, anchor: .center) }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .background(.bar)
+    }
+}
+
+private struct SectionSegment: View {
+    let section: ScoreSection
+    let isSelected: Bool
+    let isUnsure: Bool
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(section.barsLabel)
+                        .font(.caption.weight(.semibold))
+                    Text("\(section.timeSignature.description) · \(section.key.name)")
+                        .font(.caption)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if !section.pins.isEmpty {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                }
+                if isUnsure {
+                    Image(systemName: "questionmark.circle")
+                        .font(.caption)
+                }
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? Color.accentColor : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint("Shows this section in the inspector")
+    }
+
+    private var accessibilityLabel: String {
+        var parts = ["Section \(section.index + 1) of \(count)",
+                     section.firstMeasure == section.lastMeasure ? "bar \(section.firstMeasure)"
+                         : "bars \(section.firstMeasure) to \(section.lastMeasure)",
+                     section.timeSignature.description, section.key.name]
+        if !section.pins.isEmpty { parts.append("has pinned settings") }
+        if isUnsure { parts.append("time signature unsure") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The settings of the selected section. Each shows the score's value marked "Auto" until the
+/// user picks one, which pins it.
+struct SectionInspector: View {
+    let model: SheetMusicModel
+
+    var body: some View {
+        if let section = model.selected {
+            Form {
+                Section {
+                    timeSignatureRow(section)
+                    keyRow(section)
+                    beatRow(section)
+                    clefRow(section, staff: 1)
+                    clefRow(section, staff: 2)
+                } header: {
+                    header(section)
+                }
+                Section {
+                    Button("Merge with previous") {
+                        model.mergeWithPrevious(section: section.index)
+                    }
+                    .disabled(section.index == 0)
+                    Button("Reset to auto") {
+                        model.reset(section: section.index)
+                    }
+                    .disabled(section.pins.isEmpty)
+                } footer: {
+                    Text("Tap a bar line in the score to split a section there, or a note to start a bar on it.")
+                }
+            }
+            .formStyle(.grouped)
+        } else {
+            ContentUnavailableView("No sections", systemImage: "rectangle.split.3x1")
+        }
+    }
+
+    private func header(_ section: ScoreSection) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Section \(section.index + 1) of \(model.sections.count) · \(section.barsLabel)")
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .textCase(nil)
+            if model.isUnsure(section), let p = model.timeSignatureConfidence(for: section) {
+                Label("The beat tracker gives \(section.timeSignature.description) only \(Int((p * 100).rounded()))% here.",
+                      systemImage: "questionmark.circle")
+                    .font(.footnote)
+                    .textCase(nil)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func update(_ section: ScoreSection, _ change: (inout ScoreCorrections.Pins) -> Void) {
+        var pins = section.pins
+        change(&pins)
+        model.setPins(pins, section: section.index)
+    }
+
+    private func timeSignatureRow(_ section: ScoreSection) -> some View {
+        let pinned = section.pins.timeSignature
+        return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.timeSignature = value } })) {
+            Text(pinned == nil ? "Auto (\(section.timeSignature.description))" : "Auto").tag(String?.none)
+            ForEach(model.timeSignatureChoices(for: section), id: \.label) { choice in
+                Text(choice.label).tag(Optional(choice.label))
+            }
+        } label: {
+            RowLabel(title: "Time signature", isPinned: pinned != nil)
+        }
+        .pickerStyle(.menu)
+        .accessibilityValue(valueDescription(pinned ?? section.timeSignature.description, pinned: pinned != nil))
+    }
+
+    private func keyRow(_ section: ScoreSection) -> some View {
+        let pinned = section.pins.key
+        return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.key = value } })) {
+            Text(pinned == nil ? "Auto (\(section.key.name))" : "Auto").tag(ScoreKey?.none)
+            ForEach(model.keyChoices(for: section), id: \.self) { key in
+                Text(key.name).tag(Optional(key))
+            }
+        } label: {
+            RowLabel(title: "Key", isPinned: pinned != nil)
+        }
+        .pickerStyle(.menu)
+        .accessibilityValue(valueDescription((pinned ?? section.key).name, pinned: pinned != nil))
+    }
+
+    private func beatRow(_ section: ScoreSection) -> some View {
+        let pinned = section.pins.beatScale
+        return VStack(alignment: .leading, spacing: 8) {
+            RowLabel(title: "Beat", isPinned: pinned != nil)
+            Picker("Beat", selection: Binding(get: { pinned }, set: { value in update(section) { $0.beatScale = value } })) {
+                Text("Auto").tag(Double?.none)
+                Text("÷2").tag(Optional(0.5)).accessibilityLabel("Half as many beats")
+                Text("×2").tag(Optional(2.0)).accessibilityLabel("Twice as many beats")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Beat")
+        }
+    }
+
+    private func clefRow(_ section: ScoreSection, staff: Int) -> some View {
+        let pinned = section.pins.clef(staff: staff)
+        let title = staff == 1 ? "Right-hand clef" : "Left-hand clef"
+        return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.setClef(value, staff: staff) } })) {
+            Text(pinned == nil ? "Auto (\(section.clef(staff: staff).name))" : "Auto").tag(ScoreCorrections.Clef?.none)
+            ForEach(ScoreCorrections.Clef.allCases, id: \.self) { clef in
+                Text(clef.name).tag(Optional(clef))
+            }
+        } label: {
+            RowLabel(title: title, isPinned: pinned != nil)
+        }
+        .pickerStyle(.menu)
+        .accessibilityValue(valueDescription(section.clef(staff: staff).name, pinned: pinned != nil))
+    }
+
+    private func valueDescription(_ value: String, pinned: Bool) -> String {
+        pinned ? "\(value), pinned" : "\(value), automatic"
+    }
+}
+
+/// A setting's name with "Auto" or a pin under it.
+private struct RowLabel: View {
+    let title: String
+    let isPinned: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if isPinned {
+                Label("Pinned", systemImage: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+            } else {
+                Text("Auto")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}

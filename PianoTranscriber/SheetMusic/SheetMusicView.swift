@@ -8,40 +8,85 @@ import SwiftUI
 import WebKit
 
 /// Sheet music for a transcription: runs the scorer off the main thread, then shows the score
-/// in a web view with the bundled renderer (OpenSheetMusicDisplay) and shares it as MusicXML.
+/// in a web view with the bundled renderer (OpenSheetMusicDisplay) and shares it as PDF or
+/// MusicXML. "Adjust" opens the correction UI: a strip of sections, the score (tap a bar line or a
+/// note) and an inspector for the selected section. Corrections are saved with the transcription
+/// and every score, PDF and MusicXML is written from the notes plus the corrections.
 struct SheetMusicView: View {
     let transcription: Transcription
     let title: String
 
-    private enum Phase {
-        case scoring(SheetMusicProgress?)
-        case failed(String)
-        case ready(String)
-    }
-
-    @State private var phase: Phase = .scoring(nil)
+    @State private var model: SheetMusicModel
     @State private var renderError: String?
     @State private var attempt = 0
+    @State private var tapChoice: ScoreTapChoice?
+    /// Bumped when a section is picked in the strip, so the score scrolls to it.
+    @State private var revealRequest = 0
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// `storedCorrections` is what the library holds for the transcription; `saveCorrections` is
+    /// called with the corrections after each change that was scored successfully.
+    init(transcription: Transcription, title: String, storedCorrections: Data? = nil,
+         saveCorrections: @escaping (ScoreCorrections) -> Void = { _ in }) {
+        self.transcription = transcription
+        self.title = title
+        _model = State(initialValue: SheetMusicModel(stored: storedCorrections, score: { corrections, progress in
+            try await SheetMusicEngine.shared.sheet(for: transcription, title: title, corrections: corrections, progress: progress)
+        }, save: saveCorrections))
+    }
+
+    private var isCompact: Bool { horizontalSizeClass == .compact }
 
     var body: some View {
         content
             .navigationTitle("Sheet Music")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    if case .ready(let document) = phase {
-                        shareMenu(document)
-                    }
-                }
-            }
+            .toolbar { toolbar }
             .task(id: attempt) {
-                await score()
+                await model.load()
+                #if DEBUG
+                DebugLaunchOptions.applySheetMusicAdjust(model)
+                #endif
             }
+            .onChange(of: model.document) { _, document in
+                guard let document else { return }
+                renderError = nil
+                #if DEBUG
+                DebugLaunchOptions.writeSheetMusicOutput(document, transcription: transcription)
+                Task { await DebugLaunchOptions.writeSheetMusicPDF(SheetMusicPDFExport(title: title, document: document)) }
+                #endif
+            }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if model.isAdjusting {
+                Button {
+                    model.undo()
+                } label: {
+                    Label("Undo", systemImage: "arrow.uturn.backward")
+                }
+                .disabled(!model.canUndo)
+                Button("Done") {
+                    model.isAdjusting = false
+                    tapChoice = nil
+                }
+                .fontWeight(.semibold)
+            } else if case .ready = model.phase, let document = model.document {
+                Button {
+                    model.isAdjusting = true
+                } label: {
+                    Label("Adjust", systemImage: "slider.horizontal.3")
+                }
+                shareMenu(document)
+            }
+        }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch phase {
+        switch model.phase {
         case .scoring(let progress):
             VStack(spacing: 12) {
                 ProgressView(value: progress?.fraction ?? 0)
@@ -54,16 +99,124 @@ struct SheetMusicView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             failure(message)
-        case .ready(let document):
+        case .ready:
             if let renderError {
                 failure(renderError)
-            } else {
-                ScoreWebView(document: document, title: title) { error in
-                    renderError = error
-                }
-                .ignoresSafeArea(edges: .bottom)
+            } else if let document = model.document {
+                ready(document)
             }
         }
+    }
+
+    /// The score, with the section strip above it and the inspector beside it (iPad) or in a
+    /// sheet (iPhone) while adjusting. The web view keeps its place in the hierarchy so switching
+    /// modes never reloads it.
+    private func ready(_ document: String) -> some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if model.isAdjusting {
+                    SectionStrip(model: model) { index in
+                        model.selectedSection = index
+                        revealRequest += 1
+                    }
+                    Divider()
+                }
+                ScoreWebView(document: document, title: title, adjust: adjustState) { error in
+                    renderError = error
+                } onTap: { tap in
+                    handle(tap)
+                }
+                .ignoresSafeArea(edges: model.isAdjusting && !isCompact ? [] : .bottom)
+                .overlay(alignment: .top) { statusOverlay }
+            }
+            if model.isAdjusting && !isCompact {
+                Divider()
+                SectionInspector(model: model)
+                    .frame(width: 340)
+            }
+        }
+        .tapChoiceDialog(isCompact ? .constant(nil) : $tapChoice)
+        .sheet(isPresented: Binding(get: { model.isAdjusting && isCompact }, set: { if !$0 { model.isAdjusting = false } })) {
+            SectionInspector(model: model)
+                .presentationDetents([.fraction(0.45), .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
+                .presentationContentInteraction(.scrolls)
+                .presentationBackground(Color(.systemGroupedBackground))
+                .interactiveDismissDisabled()
+                .tapChoiceDialog($tapChoice)
+        }
+    }
+
+    private var adjustState: ScoreWebView.AdjustState {
+        guard model.isAdjusting, let section = model.selected else { return .off }
+        return ScoreWebView.AdjustState(enabled: true, tint: model.measureIndices(of: section), revealRequest: revealRequest)
+    }
+
+    /// Re-scoring progress and messages, over the top of the score so it stays readable.
+    @ViewBuilder
+    private var statusOverlay: some View {
+        VStack(spacing: 6) {
+            if model.isAdjusting, let updating = model.updating {
+                HStack(spacing: 10) {
+                    ProgressView(value: updating.fraction)
+                        .frame(width: 80)
+                    Text("Updating the score…")
+                        .font(.footnote)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .accessibilityElement(children: .combine)
+            }
+            if model.isAdjusting, let notice = model.notice {
+                Text(notice)
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .task(id: notice) {
+                        AccessibilityNotification.Announcement(notice).post()
+                        try? await Task.sleep(for: .seconds(5))
+                        if model.notice == notice { model.notice = nil }
+                    }
+            }
+        }
+        .padding(.top, 8)
+        .animation(.default, value: model.updating == nil)
+        .animation(.default, value: model.notice)
+    }
+
+    /// Turns a tap in the score into a selection and, where there is something to do there, a
+    /// choice of actions.
+    private func handle(_ tap: ScoreTap) {
+        let measure = model.firstMeasureNumber + tap.measureIndex
+        let bar = max(0, measure - 1)
+        if let index = model.sectionIndex(containingBar: bar) { model.selectedSection = index }
+        var actions: [ScoreTapChoice.Action] = []
+        let title: String
+        switch tap.kind {
+        case .barLine:
+            title = "Bar line before bar \(measure)"
+            if bar > 0, model.barLineSeconds(bar) != nil {
+                if !model.sections.contains(where: { $0.startBar == bar }) {
+                    actions.append(.init(label: "Split section here") { model.split(atBar: bar) })
+                }
+                if let boundary = model.nearbyBoundary(toBar: bar) {
+                    actions.append(.init(label: "Move section start here") {
+                        model.moveStart(ofSection: boundary.index, toBar: bar)
+                        model.selectedSection = boundary.index
+                    })
+                }
+            }
+        case .note(let quarter, let pitch):
+            title = "Note in bar \(measure)"
+            if let note = model.noteOnset(measure: measure, quarter: quarter, pitch: pitch), !note.startsBar {
+                actions.append(.init(label: "Bar starts here") { model.barStarts(atSeconds: note.seconds) })
+            }
+        case .measure:
+            return
+        }
+        if !actions.isEmpty { tapChoice = ScoreTapChoice(title: title, actions: actions) }
     }
 
     /// PDF for reading and printing (forScore, Files, Mail) first; MusicXML for notation editors.
@@ -88,7 +241,6 @@ struct SheetMusicView: View {
         } actions: {
             Button("Try Again") {
                 renderError = nil
-                phase = .scoring(nil)
                 attempt += 1
             }
         }
@@ -102,27 +254,58 @@ struct SheetMusicView: View {
         case .writingScore: "Writing the score…"
         }
     }
+}
 
-    private func score() async {
-        phase = .scoring(nil)
-        do {
-            let document = try await SheetMusicEngine.shared.musicXML(for: transcription, title: title) { progress in
-                Task { @MainActor in
-                    if case .scoring = phase { phase = .scoring(progress) }
-                }
+/// What the score page reports for a tap in adjust mode.
+struct ScoreTap: Equatable {
+    enum Kind: Equatable {
+        /// The bar line where the measure at `measureIndex` starts.
+        case barLine
+        /// A note drawn at `quarter` (quarter notes from the start of the score); `pitch` is MIDI.
+        case note(quarter: Double, pitch: Int?)
+        /// Somewhere in a measure, away from bar lines and notes.
+        case measure
+    }
+
+    var kind: Kind
+    /// Index of the measure in the document (0 is the first measure, a pickup if there is one).
+    var measureIndex: Int
+
+    init?(message: Any) {
+        guard let body = message as? [String: Any], let kind = body["kind"] as? String,
+              let index = (body["measureIndex"] as? NSNumber)?.intValue, index >= 0 else { return nil }
+        measureIndex = index
+        switch kind {
+        case "barLine": self.kind = .barLine
+        case "measure": self.kind = .measure
+        case "note":
+            guard let quarter = (body["quarter"] as? NSNumber)?.doubleValue, quarter.isFinite else { return nil }
+            self.kind = .note(quarter: quarter, pitch: (body["pitch"] as? NSNumber)?.intValue)
+        default: return nil
+        }
+    }
+}
+
+struct ScoreTapChoice: Identifiable {
+    struct Action: Identifiable {
+        let id = UUID()
+        let label: String
+        let perform: () -> Void
+    }
+
+    let id = UUID()
+    let title: String
+    let actions: [Action]
+}
+
+private extension View {
+    func tapChoiceDialog(_ choice: Binding<ScoreTapChoice?>) -> some View {
+        confirmationDialog(choice.wrappedValue?.title ?? "", isPresented: Binding(
+            get: { choice.wrappedValue != nil }, set: { if !$0 { choice.wrappedValue = nil } }),
+                           titleVisibility: .visible, presenting: choice.wrappedValue) { value in
+            ForEach(value.actions) { action in
+                Button(action.label) { action.perform() }
             }
-            try Task.checkCancellation()
-            #if DEBUG
-            DebugLaunchOptions.writeSheetMusicOutput(document, transcription: transcription)
-            #endif
-            phase = .ready(document)
-            #if DEBUG
-            await DebugLaunchOptions.writeSheetMusicPDF(SheetMusicPDFExport(title: title, document: document))
-            #endif
-        } catch is CancellationError {
-            // Leaving the screen cancels scoring; nothing to show.
-        } catch {
-            phase = .failed(error.localizedDescription)
         }
     }
 }
@@ -132,9 +315,22 @@ struct SheetMusicView: View {
 /// rule list blocks every http(s) request, navigation away from the bundle is refused, and the
 /// page's Content-Security-Policy forbids network access.
 struct ScoreWebView: UIViewRepresentable {
+    /// Adjust mode on the page: taps are reported and the selected section's measures tinted.
+    struct AdjustState: Equatable {
+        var enabled: Bool
+        /// Document measure indices to tint.
+        var tint: ClosedRange<Int>?
+        /// A change asks the page to scroll the tint into view.
+        var revealRequest: Int
+
+        static let off = AdjustState(enabled: false, tint: nil, revealRequest: 0)
+    }
+
     let document: String
     let title: String
+    var adjust: AdjustState = .off
     let onError: (String) -> Void
+    var onTap: (ScoreTap) -> Void = { _ in }
 
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
@@ -179,6 +375,9 @@ struct ScoreWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.userContentController.add(TapMessageProxy(context.coordinator), contentWorld: .page, name: "scoreTap")
+        context.coordinator.onTap = onTap
+        context.coordinator.adjust = adjust
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
@@ -191,16 +390,44 @@ struct ScoreWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onError = onError
+        context.coordinator.onTap = onTap
         if context.coordinator.document != document {
+            context.coordinator.adjust = adjust
             context.coordinator.load(document, into: webView)
+        } else if context.coordinator.adjust != adjust {
+            let reveal = context.coordinator.adjust.revealRequest != adjust.revealRequest
+            context.coordinator.adjust = adjust
+            context.coordinator.applyAdjust(in: webView, reveal: reveal)
+        }
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "scoreTap", contentWorld: .page)
+    }
+
+    /// Forwards the page's tap messages without the content controller keeping the coordinator alive.
+    private final class TapMessageProxy: NSObject, WKScriptMessageHandler {
+        weak var coordinator: Coordinator?
+
+        init(_ coordinator: Coordinator) { self.coordinator = coordinator }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            MainActor.assumeIsolated {
+                guard let coordinator, coordinator.adjust.enabled, let tap = ScoreTap(message: message.body) else { return }
+                coordinator.onTap(tap)
+            }
         }
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var onError: (String) -> Void
+        var onTap: (ScoreTap) -> Void = { _ in }
+        var adjust: AdjustState = .off
         private(set) var document: String?
         private var pageLoaded = false
+        /// True once the current document is drawn, so adjust state can be applied to it.
+        private var rendered = false
         /// One automatic reload per document after the web content process dies, so a score that
         /// exhausts the process cannot reload forever.
         private var recoveredDocument: String?
@@ -219,6 +446,7 @@ struct ScoreWebView: UIViewRepresentable {
 
         func load(_ document: String, into webView: WKWebView, after delay: Duration = .zero) {
             self.document = document
+            rendered = false
             if pageLoaded {
                 Task { await render(in: webView) }
                 return
@@ -261,6 +489,10 @@ struct ScoreWebView: UIViewRepresentable {
                 let elapsed = ContinuousClock.now - start
                 ScoreWebView.logger.notice(
                     "Rendered score: svg=\(String(describing: result ?? "nil"), privacy: .public) bytes=\(document.utf8.count, privacy: .public) seconds=\(elapsed.components.seconds, privacy: .public)")
+                if document == self.document {
+                    rendered = true
+                    applyAdjust(in: webView, reveal: false)
+                }
             } catch {
                 ScoreWebView.logger.error("Rendering failed: \(error.localizedDescription, privacy: .public)")
                 // When the web content process dies mid-render WebKit fails the call (often as
@@ -269,6 +501,19 @@ struct ScoreWebView: UIViewRepresentable {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard process == processGeneration, !Self.isProcessTermination(error) else { return }
                 onError("The score could not be drawn.")
+            }
+        }
+
+        /// Tells the page whether taps are reported and which measures to tint.
+        func applyAdjust(in webView: WKWebView, reveal: Bool) {
+            guard rendered else { return }
+            let tint = adjust.tint
+            Task {
+                _ = try? await webView.callAsyncJavaScript(
+                    "return setAdjust(enabled, first, last, reveal);",
+                    arguments: ["enabled": adjust.enabled, "first": tint?.lowerBound ?? -1, "last": tint?.upperBound ?? -1,
+                                "reveal": reveal],
+                    contentWorld: .page)
             }
         }
 
@@ -300,6 +545,7 @@ struct ScoreWebView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             pageLoaded = false
+            rendered = false
             pageLoadEnded()
             processGeneration += 1
             ScoreWebView.logger.error("Web content process ended while showing the score")
@@ -328,6 +574,20 @@ extension DebugLaunchOptions {
         guard !didOpenSheetMusic, UserDefaults.standard.bool(forKey: "PTOpenSheetMusic") else { return false }
         didOpenSheetMusic = true
         return true
+    }
+
+    @MainActor private static var didApplyAdjust = false
+
+    /// Once per launch, after the first scoring: `-PTAdjust YES` opens adjust mode and
+    /// `-PTAdjustSection <n>` selects section n (0-based).
+    @MainActor
+    static func applySheetMusicAdjust(_ model: SheetMusicModel) {
+        guard !didApplyAdjust, case .ready = model.phase else { return }
+        didApplyAdjust = true
+        if UserDefaults.standard.bool(forKey: "PTAdjust") { model.isAdjusting = true }
+        if UserDefaults.standard.object(forKey: "PTAdjustSection") != nil {
+            model.selectedSection = UserDefaults.standard.integer(forKey: "PTAdjustSection")
+        }
     }
 
     /// `-PTSheetMusicOutput <path>` writes every scored MusicXML document to that path, and the
