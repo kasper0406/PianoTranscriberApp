@@ -217,6 +217,28 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(derived().map(\.startBar), [0, 2])
     }
 
+    /// "Bar starts here" is offered for a note drawn on a bar's first beat but played well before
+    /// the bar line (squeezed there), and not for a note played on the bar line.
+    @MainActor
+    func testBarStartsHereIsOfferedByPlayingTimeNotDrawnPosition() async {
+        var result = syntheticResult()
+        func note(_ id: String, pitch: Int, onsetSec: Double, quarter: Double) -> QuantizedNote {
+            QuantizedNote(id: id, pitch: pitch, onsetSec: onsetSec, offsetSec: onsetSec + 0.4, velocity: 64, onsetBeat: quarter,
+                          durationBeat: 1, onsetQuarter: quarter, durationQuarter: 1, measure: Int(quarter / 4) + 1,
+                          beatInMeasure: quarter.truncatingRemainder(dividingBy: 4), staff: 1, underPedal: false, isGrace: false)
+        }
+        // Bar 2 starts at 3 s (quarter 4). Both notes are drawn on its first beat.
+        result.notes = [note("early", pitch: 79, onsetSec: 2.2, quarter: 4), note("onTime", pitch: 63, onsetSec: 3.01, quarter: 4)]
+        let scored = result
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
+        await model.load()
+        let early = model.noteOnset(measure: 2, quarter: 4, pitch: 79)
+        XCTAssertEqual(early?.seconds, 2.2)
+        XCTAssertEqual(early?.startsBar, false)
+        XCTAssertEqual(model.noteOnset(measure: 2, quarter: 4, pitch: 63)?.startsBar, true)
+        XCTAssertNil(model.noteOnset(measure: 2, quarter: 6, pitch: 79), "no note drawn near there")
+    }
+
     func testBarStartsHereIsAskedForOncePerNote() {
         var c = ScoreCorrections()
         XCTAssertTrue(c.addDownbeat(at: 12.5))

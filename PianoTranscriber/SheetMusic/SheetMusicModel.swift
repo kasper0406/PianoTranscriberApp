@@ -223,9 +223,15 @@ final class SheetMusicModel {
             }
             return cost(a) < cost(b)
         }
-        guard let best else { return nil }
-        return (best.onsetSec, best.beatInMeasure < 1e-6 && best.measure >= 1)
+        guard let best, let sheet else { return nil }
+        // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
+        // can be played well before its bar line.
+        let startsBar = sheet.result.grid.downbeatsSec.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
+        return (best.onsetSec, startsBar)
     }
+
+    /// A note this close to a bar line already starts that bar.
+    static let sameOnsetSeconds = 0.08
 
     /// The nearest section start (not the first) within `maxBars` of `bar`, other than at `bar`.
     func nearbyBoundary(toBar bar: Int, maxBars: Int = 4) -> ScoreSection? {
