@@ -32,7 +32,10 @@ struct SheetMusicView: View {
         self.transcription = transcription
         self.title = title
         _model = State(initialValue: SheetMusicModel(stored: storedCorrections, score: { corrections, progress in
-            try await SheetMusicEngine.shared.sheet(for: transcription, title: title, corrections: corrections, progress: progress)
+            #if DEBUG
+            try await DebugLaunchOptions.delaySheetMusicScoring()
+            #endif
+            return try await SheetMusicEngine.shared.sheet(for: transcription, title: title, corrections: corrections, progress: progress)
         }, save: saveCorrections))
     }
 
@@ -615,6 +618,13 @@ extension DebugLaunchOptions {
     }
 
     @MainActor private static var didApplyAdjust = false
+
+    /// `-PTSheetMusicScoreDelay <seconds>` waits that long before each scoring, to try changes
+    /// made while one is still being scored.
+    static func delaySheetMusicScoring() async throws {
+        let seconds = UserDefaults.standard.double(forKey: "PTSheetMusicScoreDelay")
+        if seconds > 0 { try await Task.sleep(for: .seconds(seconds)) }
+    }
 
     /// Once per launch, after the first scoring: `-PTAdjust YES` opens adjust mode and
     /// `-PTAdjustSection <n>` selects section n (0-based).
