@@ -2,7 +2,7 @@
 //  ScoreTypes.swift
 //  PianoTranscriber
 //
-//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.0.1
+//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.1.0
 //  (`scorer/types.py`, `scorer/m2/vocab.py`, `scorer/m2/beatgrid_v2.py`).
 //
 
@@ -72,23 +72,29 @@ enum ScorerVocab {
     static let frameHopSec = 1.0 / 50.0
     static let m1WindowFrames = 1536
     static let m1HopFrames = 768
-    static let m1Stride = 4
-    static let m1Tokens = 384
-    static let m1InputDim = 208
+    /// 50 Hz frames per 25 Hz token.
+    static let m1Stride = 2
+    static let m1Tokens = 768
+    static let m1InputDim = 272
     static let m1GlobalStride = 32
     static let m1GlobalTokens = 192
-    static let m1GlobalDim = 48
+    static let m1GlobalDim = 64
     static let numEventClasses = 3
     static let numIBIBins = 49
     static let numPulseGroupings = 10
-    static let numWrittenTS = 15
+    static let numWrittenTS = 18
+
+    // BeatMetre transformer
+    static let bmMaxBeats = 1024
+    static let bmFeatureDim = 48
 
     static let pulseGroupingBeatsPerBar = [2, 3, 4, 2, 3, 4, 1, 5, 8, 4]
     static let pulseGroupingIsCompound = [false, false, false, true, true, true, false, false, true, false]
     static let pulseGroupingNames = ["2-sim", "3-sim", "4-sim", "2-cmp", "3-cmp", "4-cmp", "1-sim", "5-sim", "8-cmp", "other"]
-    static let writtenTSNames = ["4/4", "3/4", "2/4", "6/8", "2/2", "12/8", "3/8", "9/8", "12/16", "3/2", "6/4", "5/4", "5/8", "24/16", "other"]
+    static let writtenTSNames = ["4/4", "3/4", "2/4", "6/8", "2/2", "12/8", "3/8", "9/8", "12/16", "3/2", "6/4", "5/4",
+                                 "5/8", "24/16", "4/8", "4/2", "6/16", "other"]
 
-    static func writtenTSID(_ label: String) -> Int { writtenTSNames.firstIndex(of: label) ?? 14 }
+    static func writtenTSID(_ label: String) -> Int { writtenTSNames.firstIndex(of: label) ?? 17 }
 
     /// Written time signatures compatible with a decoded pulse grouping (primary first).
     static func compatibleWrittenTSIDs(_ grouping: Int) -> [Int] {
@@ -96,8 +102,8 @@ enum ScorerVocab {
         switch pulseGroupingNames[grouping] {
         case "2-sim": labels = ["2/4", "2/2"]
         case "3-sim": labels = ["3/4", "3/8", "3/2"]
-        case "4-sim": labels = ["4/4"]
-        case "2-cmp": labels = ["6/8", "6/4"]
+        case "4-sim": labels = ["4/4", "4/8", "4/2"]
+        case "2-cmp": labels = ["6/8", "6/4", "6/16"]
         case "3-cmp": labels = ["9/8"]
         case "4-cmp": labels = ["12/8", "12/16"]
         case "1-sim": labels = ["3/8", "2/4"]
@@ -129,26 +135,29 @@ enum ScorerVocab {
     static let m2StrideNotes = 384
     static let m2VoiceLookback = 32
     static let m2VoiceLogits = 34
-    static let m2FeatureDim = 64
+    static let m2Pass1Dim = 64
+    static let m2Pass2ExtraDim = 20
+    static let m2Pass2Dim = 84
+    static let numSpellingSteps = 7
 
     static let onsetOffsetBeats: [Double] = [
         -1.0,
         -0.875, -5.0 / 6.0, -0.75, -2.0 / 3.0, -0.625, -0.5,
-        -0.375, -1.0 / 3.0, -0.25, -1.0 / 6.0, -0.125,
+        -0.375, -1.0 / 3.0, -0.25, -1.0 / 6.0, -0.125, -1.0 / 12.0,
         0.0,
-        0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375,
+        1.0 / 12.0, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375,
         0.5, 0.625, 2.0 / 3.0, 0.75, 5.0 / 6.0, 0.875,
         1.0,
     ]
-    static let onsetClassGrace = 25
-    static let onsetClassFallback = 26
-    static let numOnsetClasses = 27
+    static let onsetClassGrace = 27
+    static let onsetClassFallback = 28
+    static let numOnsetClasses = 29
 
     static let durationQuartersVocab: [Double] = [
-        1.0 / 12.0, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0, 1.25,
+        0.0625, 1.0 / 12.0, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0, 1.25,
         4.0 / 3.0, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 8.0, 0.0,
     ]
-    static let numDurationClasses = 24
+    static let numDurationClasses = 25
 }
 
 /// Contiguous bars `[startBar, endBar)` sharing one pulse grouping and written time signature.
@@ -182,6 +191,8 @@ struct BeatGrid: Sendable {
     var beatConfidences: [Double]
     var dpScore: Double = 0
     var numCandidates: Int = 0
+    /// Numeric entries of the Python grid's `debug` dict that later stages read or tests compare.
+    var debug: [String: Double] = [:]
 
     // Precomputed per beat.
     private(set) var beatBar: [Int] = []
@@ -332,6 +343,8 @@ struct QuantizedNote: Sendable, Equatable {
     var durationQuarter: Double
     var measure: Int
     var beatInMeasure: Double
+    /// Grid divisor of the note's beat (3 for a ternary beat, else 4).
+    var subdivision: Int = 4
     /// 1 = treble (right hand), 2 = bass (left hand).
     var staff: Int
     /// 1 or 2 within the staff.
@@ -361,6 +374,29 @@ struct ScoreResult: Sendable {
     var title: String
     var composer: String
     var pickupQuarters: Double
+    /// `(startBar, endBar, fifths, mode)`, 0-based half-open bars (`metadata["key_segments"]`).
+    var keySegments: [KeySegment] = []
+    /// `(startBar, endBar, beatBPM)` section tempi (`metadata["tempo_segments"]`).
+    var tempoSegments: [TempoSegment] = []
+    /// `(startBar, endBar, quartersPerBeat)` per metre segment (`metadata["metre_qpb_segments"]`).
+    var metreQPBSegments: [(startBar: Int, endBar: Int, quartersPerBeat: Double)] = []
+    /// Seconds of leading silence removed before scoring (`metadata["trim_offset_sec"]`).
+    var trimOffsetSec: Double = 0
+    /// Mean Pass 1 beat-scale probabilities (half, one, double) (`metadata["scale_probs"]`).
+    var scaleProbs: [Float] = []
+}
+
+struct KeySegment: Sendable, Equatable {
+    var startBar: Int
+    var endBar: Int
+    var fifths: Int
+    var mode: String
+}
+
+struct TempoSegment: Sendable, Equatable {
+    var startBar: Int
+    var endBar: Int
+    var bpm: Double
 }
 
 /// Python `round()` / `np.rint`: round half to even.
@@ -379,3 +415,9 @@ struct ScoreResult: Sendable {
 
 /// Python's built-in `max(a, b)`: returns `a` unless `b` is strictly greater (so `max(0.0, -0.0)` is `0.0`).
 @inline(__always) func pyMax(_ a: Double, _ b: Double) -> Double { b > a ? b : a }
+
+/// A Model 2 voice-affinity edge from note `i` back to an earlier note `j` (`edge_sum[(i, j)]`).
+struct VoiceEdge: Hashable, Sendable {
+    var i: Int
+    var j: Int
+}

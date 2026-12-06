@@ -2,9 +2,10 @@
 //  KeyAndSpelling.swift
 //  PianoTranscriber
 //
-//  Key signature estimation (Temperley profiles), Meredith ps13 pitch spelling and pedal-line
-//  simplification, ported from midi-to-score `scorer/pitch.py` and `simplify_pedals`
-//  (`scorer/quantize.py`).
+//  Key signature and key-segment estimation (Temperley profiles), Meredith ps13 and neural pitch
+//  spelling and pedal-line simplification, ported from midi-to-score v0.1.0 `scorer/pitch.py`,
+//  `decode_pitch_spelling_neural` (`scorer/m2/m2_decode.py`), the key-segment spelling step of
+//  `predict_piece_model2` (`scorer/m2/train_model2.py`) and `simplify_pedals` (`scorer/quantize.py`).
 //
 
 import Accelerate
@@ -80,6 +81,271 @@ enum KeyEstimation {
         }
         return (bestFifths, bestMode)
     }
+
+    // MARK: Key segments (`estimate_key_segments`)
+
+    /// `_KEY_STATES`: 0..11 major on tonic 0..11, 12..23 minor on tonic 0..11, as `(mode, fifths)`.
+    private static let keyStates: [(mode: String, fifths: Int)] =
+        (0..<12).map { ("major", majorPCToFifths[$0]!) } + (0..<12).map { ("minor", minorPCToFifths[$0]!) }
+    /// `_STATE_SIG_CLASS`: signature pitch-class collection (`fifths % 12`) of each state.
+    private static let stateSigClass: [Int] = keyStates.map { pythonModulo($0.fifths, 12) }
+    /// `_SIG_CLASS_TO_FIFTHS_STD`.
+    private static let sigClassToFifthsStd = [0, 1, 2, 3, 4, 5, 6, -5, -4, -3, -2, -1]
+
+    /// `_NORM_KEY_PROFILES`: `(24, 12)` row-major unit-norm zero-mean profiles.
+    private static let normKeyProfiles: [Double] = {
+        let maj = normalised(majorProfile)
+        let mn = normalised(minorProfile)
+        var profs = [Double](repeating: 0, count: 24 * 12)
+        for tonic in 0..<12 {
+            for i in 0..<12 {
+                profs[tonic * 12 + i] = maj[pythonModulo(i - tonic, 12)]
+                profs[(12 + tonic) * 12 + i] = mn[pythonModulo(i - tonic, 12)]
+            }
+        }
+        return profs
+    }()
+
+    /// `_NORM_KEY_PROFILES @ v`: numpy's matmul calls BLAS `dgemv` (Accelerate), whose rounding
+    /// differs from 24 separate `ddot`s; `cblas_dgemv` matched `@` on 20,000 random vectors.
+    private static func profileScores(_ v: [Double]) -> [Double] {
+        var y = [Double](repeating: 0, count: 24)
+        cblas_dgemv(CblasRowMajor, CblasNoTrans, 24, 12, 1.0, normKeyProfiles, 12, v, 1, 0.0, &y, 1)
+        return y
+    }
+
+    /// `_resolve_written_fifths`.
+    private static func resolveWrittenFifths(_ sigClass: Int, _ mode: String, initialKey: (fifths: Int, mode: String)?,
+                                             neighborFifths: Int?) -> Int {
+        if let initialKey, pythonModulo(initialKey.fifths, 12) == sigClass {
+            return max(-7, min(7, initialKey.fifths))
+        }
+        if sigClass == 6 {
+            if let neighborFifths { return neighborFifths >= 0 ? 6 : -6 }
+            return mode == "major" ? 6 : -6
+        }
+        return sigClassToFifthsStd[sigClass]
+    }
+
+    /// Port of `estimate_key_segments`: mid-piece key-signature segments over 0-based half-open bars
+    /// (bar 0 is measure 1; a pickup measure 0 folds into bar 0) by a dwell-constrained Viterbi.
+    static func keySegments(_ notes: [QuantizedNote], initialKey: (fifths: Int, mode: String)?, numBars: Int? = nil,
+                            minSegmentBars: Int = 8, switchPenalty: Double = 3.2, relModePenalty: Double = 0.25,
+                            globalPriorWeight: Double = 0.03) -> [KeySegment] {
+        let initKF = initialKey.map { max(-7, min(7, $0.fifths)) } ?? 0
+        let initKM = initialKey?.mode ?? "major"
+
+        if notes.isEmpty {
+            let totalB = numBars.map { max(1, $0) } ?? 1
+            return [KeySegment(startBar: 0, endBar: totalB, fifths: initKF, mode: initKM)]
+        }
+        let maxBar = notes.map { max(0, $0.measure - 1) }.max()!
+        let nBars = max(maxBar + 1, numBars ?? 1)
+
+        var barPC = [Double](repeating: 0, count: nBars * 12)
+        var barAttacks = [Int](repeating: 0, count: nBars)
+        for nt in notes {
+            let b = max(0, min(nBars - 1, nt.measure - 1))
+            let dq = pyMax(nt.durationQuarter, 0.125)
+            let dur = 4.0 < dq ? 4.0 : dq
+            let vel = max(1, min(127, nt.velocity))
+            let velW = 0.5 + 0.5 * (Double(vel) / 127.0)
+            let bassW = nt.pitch < 52 ? 1.25 : 1.0
+            let graceW = nt.isGrace ? 0.25 : 1.0
+            barPC[b * 12 + pythonModulo(nt.pitch, 12)] += dur * velW * bassW * graceW
+            if !nt.isGrace { barAttacks[b] += 1 }
+        }
+
+        var emissions = [Double](repeating: 0, count: nBars * 24)
+        var barInformative = [Bool](repeating: false, count: nBars)
+        for b in 0..<nBars {
+            let row = Array(barPC[(b * 12)..<(b * 12 + 12)])
+            let totalW = numpyPairwiseSum(row)
+            if totalW <= 1e-6 { continue }
+            let mean = numpyMean(row)
+            let centered = row.map { $0 - mean }
+            let std = dot(centered, centered).squareRoot()
+            if std <= 1e-12 { continue }
+            let distinctPCs = row.filter { $0 > 1e-9 }.count
+            let weightConf = totalW / 2.0 < 1.0 ? totalW / 2.0 : 1.0
+            let pcConf = Double(distinctPCs) / 3.0 < 1.0 ? Double(distinctPCs) / 3.0 : 1.0
+            let attackConf = barAttacks[b] > 0 ? (Double(barAttacks[b]) / 2.0 < 1.0 ? Double(barAttacks[b]) / 2.0 : 1.0) : 0.5
+            let conf = weightConf * pcConf * attackConf
+            let scores = profileScores(centered.map { $0 / std })
+            for k in 0..<24 { emissions[b * 24 + k] = scores[k] * conf }
+            if totalW >= 0.25 && distinctPCs >= 2 { barInformative[b] = true }
+        }
+
+        func singleKeyResult() -> [KeySegment] {
+            if initialKey != nil { return [KeySegment(startBar: 0, endBar: nBars, fifths: initKF, mode: initKM)] }
+            // `emissions.sum(axis=0)`: a sequential reduction over bars.
+            var tot = Array(emissions[0..<24])
+            for b in 1..<nBars { for k in 0..<24 { tot[k] += emissions[b * 24 + k] } }
+            let bestK = argmaxFirst(tot)
+            return [KeySegment(startBar: 0, endBar: nBars, fifths: keyStates[bestK].fifths, mode: keyStates[bestK].mode)]
+        }
+
+        let L = max(1, minSegmentBars)
+        if nBars < 2 * L || barInformative.filter({ $0 }).count < L { return singleKeyResult() }
+
+        if initialKey != nil && globalPriorWeight > 0.0 {
+            let initSig = pythonModulo(initKF, 12)
+            for b in 0..<nBars {
+                let w = globalPriorWeight * (barInformative[b] ? 1.0 : 0.0)
+                for k in 0..<24 { emissions[b * 24 + k] = emissions[b * 24 + k] + w * (stateSigClass[k] == initSig ? 1.0 : 0.0) }
+            }
+        }
+
+        // Transition penalties `[prev * 24 + next]`.
+        let negInf = -1e18
+        var samePen = [Double](repeating: negInf, count: 24 * 24)
+        var diffPen = [Double](repeating: negInf, count: 24 * 24)
+        for p in 0..<24 {
+            for q in 0..<24 {
+                if stateSigClass[p] == stateSigClass[q] {
+                    samePen[p * 24 + q] = p == q ? 0.0 : -relModePenalty
+                } else {
+                    diffPen[p * 24 + q] = -switchPenalty
+                }
+            }
+        }
+
+        // Dwell-counter Viterbi; state `(t, key, dwell)` at `(t * 24 + key) * L + dwell`.
+        var dp = [Double](repeating: negInf, count: nBars * 24 * L)
+        var bpK = [Int](repeating: -1, count: nBars * 24 * L)
+        var bpD = [Int](repeating: -1, count: nBars * 24 * L)
+        func at(_ t: Int, _ k: Int, _ d: Int) -> Int { (t * 24 + k) * L + d }
+        for k in 0..<24 { dp[at(0, k, 0)] = emissions[k] }
+
+        /// Best previous key for `next` from dwell `dPrev` under `pen` (`np.argmax` over axis 0).
+        func bestPrev(_ t: Int, _ dPrev: Int, _ next: Int, _ pen: [Double]) -> (k: Int, v: Double) {
+            var bestK = 0
+            var bestV = dp[at(t - 1, 0, dPrev)] + pen[next]
+            for pk in 1..<24 {
+                let v = dp[at(t - 1, pk, dPrev)] + pen[pk * 24 + next]
+                if v > bestV { bestV = v; bestK = pk }
+            }
+            return (bestK, bestV)
+        }
+
+        for t in 1..<nBars {
+            let em = Array(emissions[(t * 24)..<(t * 24 + 24)])
+            // 1. Switch signature class: enters d = 0 from d = L - 1, on informative bars only.
+            if barInformative[t] {
+                for nk in 0..<24 {
+                    let (k, v) = bestPrev(t, L - 1, nk, diffPen)
+                    if v > negInf * 0.5 {
+                        dp[at(t, nk, 0)] = v + em[nk]
+                        bpK[at(t, nk, 0)] = k
+                        bpD[at(t, nk, 0)] = L - 1
+                    }
+                }
+            }
+            // 2. Stay in the signature class: d advances by one.
+            if L > 1 {
+                for dPrev in 0..<(L - 1) {
+                    for nk in 0..<24 {
+                        let (k, v) = bestPrev(t, dPrev, nk, samePen)
+                        if v > negInf * 0.5 {
+                            dp[at(t, nk, dPrev + 1)] = v + em[nk]
+                            bpK[at(t, nk, dPrev + 1)] = k
+                            bpD[at(t, nk, dPrev + 1)] = dPrev
+                        }
+                    }
+                }
+            }
+            // 3. Stay at saturated dwell d = L - 1 (wins exact ties).
+            for nk in 0..<24 {
+                let (k, v) = bestPrev(t, L - 1, nk, samePen)
+                if v > negInf * 0.5 && (v + em[nk]) >= dp[at(t, nk, L - 1)] {
+                    dp[at(t, nk, L - 1)] = v + em[nk]
+                    bpK[at(t, nk, L - 1)] = k
+                    bpD[at(t, nk, L - 1)] = L - 1
+                }
+            }
+        }
+
+        let endScores = (0..<24).map { dp[at(nBars - 1, $0, L - 1)] }
+        if endScores.max()! <= negInf * 0.5 { return singleKeyResult() }
+
+        var pathK = [Int](repeating: 0, count: nBars)
+        var curK = argmaxFirst(endScores)
+        var curD = L - 1
+        for t in stride(from: nBars - 1, through: 0, by: -1) {
+            pathK[t] = curK
+            if t > 0 {
+                let pk = bpK[at(t, curK, curD)], pd = bpD[at(t, curK, curD)]
+                if pk < 0 || pd < 0 { return singleKeyResult() }
+                curK = pk
+                curD = pd
+            }
+        }
+
+        // Merge contiguous bars sharing a signature class.
+        struct Run { var start: Int; var end: Int; var sigClass: Int; var mode: String; var informative: Int }
+        var runs: [Run] = []
+        for (b, k) in pathK.enumerated() {
+            let sc = stateSigClass[k]
+            let infB = barInformative[b] ? 1 : 0
+            if let last = runs.last, last.sigClass == sc {
+                runs[runs.count - 1].end = b + 1
+                runs[runs.count - 1].informative += infB
+            } else {
+                runs.append(Run(start: b, end: b + 1, sigClass: sc, mode: keyStates[k].mode, informative: infB))
+            }
+        }
+
+        // Merge runs with fewer than two informative bars into a neighbour.
+        while runs.count > 1 {
+            guard let weak = runs.firstIndex(where: { $0.informative < 2 }) else { break }
+            if weak > 0 {
+                runs[weak - 1].end = runs[weak].end
+                runs[weak - 1].informative += runs[weak].informative
+                runs.remove(at: weak)
+            } else {
+                runs[1].start = runs[0].start
+                runs[1].informative += runs[0].informative
+                runs.remove(at: 0)
+            }
+        }
+        if runs.count <= 1 { return singleKeyResult() }
+
+        var resolved: [KeySegment] = []
+        for (idx, r) in runs.enumerated() {
+            var nbrF: Int?
+            if let last = resolved.last {
+                nbrF = last.fifths
+            } else if idx + 1 < runs.count {
+                let nxtSC = runs[idx + 1].sigClass
+                if nxtSC != 6 { nbrF = sigClassToFifthsStd[nxtSC] }
+            }
+            let fifthsR = resolveWrittenFifths(r.sigClass, r.mode, initialKey: initialKey, neighborFifths: nbrF)
+            if let last = resolved.last, last.fifths == fifthsR {
+                resolved[resolved.count - 1].endBar = r.end
+            } else {
+                resolved.append(KeySegment(startBar: r.start, endBar: r.end, fifths: fifthsR, mode: r.mode))
+            }
+        }
+        if resolved.count <= 1 { return singleKeyResult() }
+        return resolved
+    }
+
+    /// Port of `key_fifths_for_notes`: the key-signature fifths of each note's measure.
+    static func keyFifthsForNotes(_ notes: [QuantizedNote], segments: [KeySegment], defaultFifths: Int = 0) -> [Int] {
+        if notes.isEmpty { return [] }
+        guard let lastSegment = segments.last else { return Array(repeating: defaultFifths, count: notes.count) }
+        return notes.map { nt in
+            let b0 = max(0, nt.measure - 1)
+            return segments.first { $0.startBar <= b0 && b0 < $0.endBar }?.fifths ?? lastSegment.fifths
+        }
+    }
+
+    /// `np.argmax`: index of the first maximum (no NaNs here).
+    private static func argmaxFirst(_ values: [Double]) -> Int {
+        var best = 0
+        for i in 1..<values.count where values[i] > values[best] { best = i }
+        return best
+    }
 }
 
 struct PitchSpelling: Sendable, Equatable {
@@ -93,6 +359,7 @@ enum PitchSpeller {
     private static let morphToNaturalPC = [0, 2, 4, 5, 7, 9, 11]
     private static let ps13MorphInterval = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6]
 
+    /// `_key_signature_pc_to_morph` / `key_signature_pc_to_step_id`: pitch class -> diatonic step (0 = C).
     static func keySignaturePCToMorph(_ keyFifths: Int) -> [Int] {
         var table = [Int](repeating: 0, count: 12)
         for tpc in (keyFifths - 5)..<(keyFifths + 7) {
@@ -121,11 +388,33 @@ enum PitchSpeller {
         return PitchSpelling(step: morphToStep[morph], alter: diff, octave: octave)
     }
 
-    /// Meredith ps13 spelling of a time-ordered pitch sequence with a light key-signature prior.
-    static func spell(_ pitches: [Int], keyFifths: Int, kPre: Int = 10, kPost: Int = 40,
-                      keyPriorWeight: Double = 2.0) -> [PitchSpelling] {
+    /// Meredith ps13 spelling of a time-ordered pitch sequence with a light key-signature prior
+    /// (`spell_pitches_ps13`). With `noteKeyFifths`, each run of notes sharing a local key is spelled
+    /// on its own.
+    static func spell(_ pitches: [Int], keyFifths inputKeyFifths: Int, noteKeyFifths: [Int]? = nil, kPre: Int = 10,
+                      kPost: Int = 40, keyPriorWeight: Double = 2.0) -> [PitchSpelling] {
         let n = pitches.count
         guard n > 0 else { return [] }
+        var keyFifths = inputKeyFifths
+        if let noteKeyFifths {
+            precondition(noteKeyFifths.count == n, "noteKeyFifths length != pitches length")
+            let firstKF = noteKeyFifths[0]
+            if noteKeyFifths.allSatisfy({ $0 == firstKF }) {
+                keyFifths = firstKF
+            } else {
+                var out: [PitchSpelling] = []
+                var runStart = 0
+                while runStart < n {
+                    let runKF = noteKeyFifths[runStart]
+                    var runEnd = runStart + 1
+                    while runEnd < n && noteKeyFifths[runEnd] == runKF { runEnd += 1 }
+                    out += spell(Array(pitches[runStart..<runEnd]), keyFifths: runKF, kPre: kPre, kPost: kPost,
+                                 keyPriorWeight: keyPriorWeight)
+                    runStart = runEnd
+                }
+                return out
+            }
+        }
         let pcs = pitches.map { pythonModulo($0, 12) }
         let tonicMorph = keySignaturePCToMorph(keyFifths)
         var tonicAssign = [[Int]](repeating: [Int](repeating: 0, count: 12), count: 12)
@@ -158,6 +447,82 @@ enum PitchSpeller {
             }
         }
         return (0..<n).map { spelling(pitch: pitches[$0], morph: morphs[$0]) }
+    }
+
+    // MARK: Neural spelling (`decode_pitch_spelling_neural`)
+
+    /// `spelling_step_to_alter_octave` (`scorer/m2/vocab.py`).
+    static func spellingStepToAlterOctave(pitch: Int, stepID: Int) -> PitchSpelling {
+        let sid = pythonModulo(stepID, 7)
+        let natPC = morphToNaturalPC[sid]
+        let diff = pythonModulo(pythonModulo(pitch, 12) - natPC + 6, 12) - 6
+        let octave = floorDiv(pitch - diff - natPC, 12) - 1
+        return PitchSpelling(step: morphToStep[sid], alter: diff, octave: octave)
+    }
+
+    /// `_VALID_SPELLING_MASK`: `[pitchClass][stepID]` is true when `|alter| <= 2`.
+    private static let validSpellingMask: [[Bool]] = (0..<12).map { pc in
+        (0..<ScorerVocab.numSpellingSteps).map { abs(spellingStepToAlterOctave(pitch: 60 + pc, stepID: $0).alter) <= 2 }
+    }
+
+    /// Port of `decode_pitch_spelling_neural`: argmax of the `n x 7` row-major spelling logits over
+    /// the steps with `|alter| <= 2`, or ps13 in `keyFifths` without logits.
+    static func decodeNeural(_ pitches: [Int], spellingLogits: [Double]?, keyFifths: Int = 0) -> [PitchSpelling] {
+        let n = pitches.count
+        if n == 0 { return [] }
+        guard let logits = spellingLogits else { return spell(pitches, keyFifths: keyFifths) }
+        let w = ScorerVocab.numSpellingSteps
+        precondition(logits.count == n * w)
+        return pitches.enumerated().map { i, p in
+            let valid = validSpellingMask[pythonModulo(p, 12)]
+            let masked = (0..<w).map { valid[$0] ? logits[i * w + $0] : -1e9 }
+            // `np.argmax`: the first NaN if any, else the first maximum.
+            var best = masked.firstIndex { $0.isNaN } ?? 0
+            if !masked[best].isNaN {
+                for s in 1..<w where masked[s] > masked[best] { best = s }
+            }
+            return spellingStepToAlterOctave(pitch: p, stepID: best)
+        }
+    }
+
+    /// The key-segment spelling step of `predict_piece_model2`, run after voice assignment: estimates
+    /// key segments from `estimate_key_segments(qnotes, initial_key=(kf, km))`, adds the +0.75 local-key
+    /// tie-break to a copy of the stitched spelling logits (`n x 7` row-major float64) for notes whose
+    /// segment key differs from the global `keyFifths` when there is more than one segment, decodes
+    /// the spellings with the opening key and writes step/alter/octave into `qnotes`.
+    /// Returns the segments, the opening key (the score's key), the per-note key fifths (only with
+    /// more than one segment) and the effective logits.
+    static func spellWithKeySegments(_ qnotes: inout [QuantizedNote], stitchedSpellingLogits: [Double],
+                                     keyFifths kf: Int, keyMode km: String)
+        -> (segments: [KeySegment], openFifths: Int, openMode: String, noteKeyFifths: [Int]?, effectiveLogits: [Double]) {
+        let segments = KeyEstimation.keySegments(qnotes, initialKey: (kf, km))
+        let openKF = segments.first?.fifths ?? kf
+        let openKM = segments.first?.mode ?? km
+        var logits = stitchedSpellingLogits
+        var noteKFs: [Int]?
+        if segments.count > 1 {
+            let kfs = KeyEstimation.keyFifthsForNotes(qnotes, segments: segments, defaultFifths: openKF)
+            noteKFs = kfs
+            var stepTables: [Int: [Int]] = [:]
+            for (idx, qn) in qnotes.enumerated() where kfs[idx] != kf {
+                let tbl = stepTables[kfs[idx]] ?? keySignaturePCToMorph(kfs[idx])
+                stepTables[kfs[idx]] = tbl
+                logits[idx * ScorerVocab.numSpellingSteps + tbl[pythonModulo(qn.pitch, 12)]] += 0.75
+            }
+        }
+        let spellings = decodeNeural(qnotes.map(\.pitch), spellingLogits: logits, keyFifths: openKF)
+        for i in qnotes.indices {
+            qnotes[i].step = spellings[i].step
+            qnotes[i].alter = spellings[i].alter
+            qnotes[i].octave = spellings[i].octave
+        }
+        return (segments, openKF, openKM, noteKFs, logits)
+    }
+
+    /// Python `a // b` for ints.
+    private static func floorDiv(_ a: Int, _ b: Int) -> Int {
+        let q = a / b
+        return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q
     }
 }
 

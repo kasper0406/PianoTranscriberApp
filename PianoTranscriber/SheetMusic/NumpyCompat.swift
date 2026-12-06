@@ -67,3 +67,37 @@ func numpyHanning(_ m: Int) -> [Float] {
         return Float(0.5 + 0.5 * cos(Double.pi * n / (mm - 1)))
     }
 }
+
+/// Row-major float32 matrix (numpy `float32` 2-D array).
+struct FloatMatrix: Sendable, Equatable {
+    let rows: Int
+    let cols: Int
+    var values: [Float]
+
+    init(rows: Int, cols: Int, repeating value: Float = 0) {
+        self.rows = rows
+        self.cols = cols
+        values = Array(repeating: value, count: rows * cols)
+    }
+
+    init(rows: Int, cols: Int, values: [Float]) {
+        precondition(values.count == rows * cols)
+        self.rows = rows
+        self.cols = cols
+        self.values = values
+    }
+
+    subscript(r: Int, c: Int) -> Float {
+        get { values[r * cols + c] }
+        set { values[r * cols + c] = newValue }
+    }
+}
+
+/// Stable sort (Swift's `sorted` is not guaranteed stable).
+func stableSorted<T>(_ items: [T], by areInIncreasingOrder: (T, T) -> Bool) -> [T] {
+    items.enumerated().sorted { a, b in
+        if areInIncreasingOrder(a.element, b.element) { return true }
+        if areInIncreasingOrder(b.element, a.element) { return false }
+        return a.offset < b.offset
+    }.map(\.element)
+}

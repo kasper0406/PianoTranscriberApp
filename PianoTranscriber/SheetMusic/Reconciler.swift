@@ -2,15 +2,15 @@
 //  Reconciler.swift
 //  PianoTranscriber
 //
-//  Swift wrapper around the midi-to-score Rust semi-Markov reconciler (C ABI v2,
+//  Swift wrapper around the midi-to-score v0.1.0 Rust semi-Markov reconciler (C ABI v3,
 //  model_utils/ScorerReconciler.xcframework) plus the Python-side bar-level written time
 //  signature Viterbi and beat-grid construction (`scorer/m2/reconciler.py`).
 //
 
 import Foundation
 
-/// A user correction the reconciler must honour (Milestone 3 editing). The prototype passes none,
-/// but the API keeps them so later editing can re-run the reconciler with locks.
+/// A user correction the reconciler must honour (`UserOverrideLock`). `timeSec`/`endTimeSec` are in
+/// the reconciler's (trimmed) time frame; `endTimeSec == nil` means until the end of the piece.
 struct ReconcilerLock: Sendable, Equatable {
     enum Kind: Sendable, Equatable {
         case downbeat
@@ -46,7 +46,7 @@ enum ReconcilerError: LocalizedError, Equatable {
 }
 
 enum Reconciler {
-    static let requiredABIVersion: UInt32 = 2
+    static let requiredABIVersion: UInt32 = 3
 
     static func checkABIVersion() throws {
         let version = scorer_reconcile_abi_version()
@@ -64,12 +64,54 @@ enum Reconciler {
         var numCandidates: Int
     }
 
-    /// Runs the Rust DP (`scorer_reconcile_v2`) over the stitched emissions.
+    /// The locks `reconcile_beats_semi_markov` hands to the Rust DP, in the same form: `_parse_user_locks`
+    /// keeps one downbeat / beat lock per frame (the last time given for it, in first-seen order) and
+    /// every grouping / tempo-scale lock in order. Written-TS locks are resolved on the Swift side.
+    /// A negative end time behaves as in Python (`end = frame + 1`); locks with non-finite times are
+    /// dropped (`shift_user_locks` drops them before the reconciler runs in `score_piece_m2`).
+    static func cLocks(_ locks: [ReconcilerLock], frames nFrames: Int) -> [ScorerLockV3] {
+        func frame(_ t: Double) -> Int { max(0, min(nFrames - 1, Int(roundHalfEven(t * ScorerVocab.frameRateHz)))) }
+        var dbFrames: [Int] = [], dbTimes: [Int: Double] = [:]
+        var beatFrames: [Int] = [], beatTimes: [Int: Double] = [:]
+        var ranged: [ScorerLockV3] = []
+        for lock in locks {
+            guard lock.timeSec.isFinite, lock.endTimeSec?.isFinite ?? true else { continue }
+            let f = frame(lock.timeSec)
+            // ffi.rs reads a negative end as open-ended; Python clamps it to `f + 1`, as 0 does here.
+            let end = lock.endTimeSec.map { max(0, $0) } ?? -1
+            switch lock.kind {
+            case .downbeat:
+                if dbTimes.updateValue(lock.timeSec, forKey: f) == nil { dbFrames.append(f) }
+            case .beat:
+                if beatTimes.updateValue(lock.timeSec, forKey: f) == nil { beatFrames.append(f) }
+            case .grouping(let g):
+                ranged.append(ScorerLockV3(kind: UInt32(SCORER_LOCK_GROUPING), time_sec: lock.timeSec, end_time_sec: end,
+                                           int_value: Int32(g), float_value: 0))
+            case .tempoScale(let s):
+                ranged.append(ScorerLockV3(kind: UInt32(SCORER_LOCK_TEMPO_SCALE), time_sec: lock.timeSec, end_time_sec: end,
+                                           int_value: 0, float_value: s))
+            case .writtenTS:
+                break
+            }
+        }
+        let db = dbFrames.map { ScorerLockV3(kind: UInt32(SCORER_LOCK_DOWNBEAT), time_sec: dbTimes[$0]!, end_time_sec: -1,
+                                             int_value: 0, float_value: 0) }
+        let beat = beatFrames.map { ScorerLockV3(kind: UInt32(SCORER_LOCK_BEAT), time_sec: beatTimes[$0]!, end_time_sec: -1,
+                                                 int_value: 0, float_value: 0) }
+        return db + beat + ranged
+    }
+
+    /// Runs the Rust DP (`scorer_reconcile_v3`) over the stitched emissions.
     static func runDP(_ em: BeatEmissions, calibration: ScorerCalibration, locks: [ReconcilerLock]) throws -> DPResult {
         try checkABIVersion()
         let rc = calibration.reconciler
-        var cfg = ScorerReconcileConfigV2(
+        let maxBin = ScorerVocab.numIBIBins - 1
+        let tbMin = min(max(0, rc.tempo_band_min_bin), maxBin)
+        let tbMax = min(max(0, rc.tempo_band_max_bin), maxBin)
+        guard tbMin <= tbMax else { throw ReconcilerError.invalidArguments }
+        var cfg = ScorerReconcileConfigV3(
             max_candidates_per_5min: UInt32(rc.max_candidates_per_5min),
+            candidate_block_size: UInt32(rc.candidate_block_size),
             beam_width: UInt32(rc.beam_width),
             ibi_weight: rc.ibi_weight,
             grouping_weight: rc.grouping_weight,
@@ -80,36 +122,25 @@ enum Reconciler {
             event_logodds_scale: rc.event_logodds_scale,
             downbeat_bonus: rc.downbeat_bonus,
             phase_weight: rc.phase_weight,
-            phase_resync_cost: rc.phase_resync_cost
+            phase_resync_cost: rc.phase_resync_cost,
+            tempo_band_min_bin: UInt32(tbMin),
+            tempo_band_max_bin: UInt32(tbMax),
+            global_phase_align: rc.global_phase_align ? 1 : 0
         )
-        let cLocks: [ScorerLockV2] = locks.compactMap { lock in
-            let end = lock.endTimeSec ?? -1
-            switch lock.kind {
-            case .downbeat:
-                return ScorerLockV2(kind: UInt32(SCORER_LOCK_DOWNBEAT), time_sec: lock.timeSec, end_time_sec: end, int_value: 0, float_value: 0)
-            case .beat:
-                return ScorerLockV2(kind: UInt32(SCORER_LOCK_BEAT), time_sec: lock.timeSec, end_time_sec: end, int_value: 0, float_value: 0)
-            case .grouping(let g):
-                return ScorerLockV2(kind: UInt32(SCORER_LOCK_GROUPING), time_sec: lock.timeSec, end_time_sec: end, int_value: Int32(g), float_value: 0)
-            case .tempoScale(let s):
-                return ScorerLockV2(kind: UInt32(SCORER_LOCK_TEMPO_SCALE), time_sec: lock.timeSec, end_time_sec: end, int_value: 0, float_value: s)
-            case .writtenTS:
-                return nil
-            }
-        }
+        let cLocks = cLocks(locks, frames: em.frames)
         // Every buffer outlives the call: the C function only reads them and copies its results.
         precondition(em.eventProbs.count == em.frames * 3 && em.ibiProbs.count == em.frames * ScorerVocab.numIBIBins
                      && em.subframe.count == em.frames && em.phaseSC.count == em.frames * 2
                      && em.groupingLogits.count == em.tokens * ScorerVocab.numPulseGroupings
                      && em.tsChangeProbs.count == em.tokens)
-        let result: UnsafeMutablePointer<ScorerReconcileResultV2>? = em.eventProbs.withUnsafeBufferPointer { ev in
+        let result: UnsafeMutablePointer<ScorerReconcileResultV3>? = em.eventProbs.withUnsafeBufferPointer { ev in
             em.ibiProbs.withUnsafeBufferPointer { ibi in
                 em.subframe.withUnsafeBufferPointer { sub in
                     em.groupingLogits.withUnsafeBufferPointer { grp in
                         em.tsChangeProbs.withUnsafeBufferPointer { chg in
                             em.phaseSC.withUnsafeBufferPointer { ph in
                                 cLocks.withUnsafeBufferPointer { lk in
-                                    scorer_reconcile_v2(ev.baseAddress, ibi.baseAddress, sub.baseAddress, grp.baseAddress,
+                                    scorer_reconcile_v3(ev.baseAddress, ibi.baseAddress, sub.baseAddress, grp.baseAddress,
                                                         chg.baseAddress, ph.baseAddress, UInt(em.frames), UInt(em.tokens),
                                                         nil, lk.isEmpty ? nil : lk.baseAddress, UInt(lk.count), &cfg)
                                 }
@@ -120,7 +151,7 @@ enum Reconciler {
             }
         }
         guard let result else { throw ReconcilerError.panic(-2) }
-        defer { scorer_reconcile_free_v2(result) }
+        defer { scorer_reconcile_free_v3(result) }
         let r = result.pointee
         switch r.status_code {
         case SCORER_STATUS_OK: break
@@ -143,31 +174,49 @@ enum Reconciler {
         )
     }
 
-    /// `reconcile_beats_semi_markov`: beats, bars and metre segments from the Model 1 emissions.
+    /// `reconcile_beats_semi_markov` (Rust path): beats, bars and metre segments from the Model 1
+    /// emissions. `locks` are in the trimmed time frame (see `SilenceTrimming.shiftLocks`).
     static func reconcile(_ em: BeatEmissions, calibration: ScorerCalibration, locks: [ReconcilerLock] = []) throws -> BeatGrid {
         if em.frames < 20 { return .empty }
         let dp = try runDP(em, calibration: calibration, locks: locks)
         if dp.numCandidates < 2 { return .empty }
-        return buildGrid(dp, writtenTSLogits: em.writtenTSLogits, tokens: em.tokens, locks: locks,
+        return buildGrid(dp, writtenTSLogits: em.writtenTSLogits, tokens: em.tokens, frames: em.frames, locks: locks,
                          writtenTSChangeCost: calibration.reconciler.written_ts_change_cost)
     }
 
-    static func buildGrid(_ dp: DPResult, writtenTSLogits: [Float], tokens: Int, locks: [ReconcilerLock],
+    /// `_build_beat_grid_v2`.
+    static func buildGrid(_ dp: DPResult, writtenTSLogits: [Float], tokens: Int, frames: Int?, locks: [ReconcilerLock],
                           writtenTSChangeCost: Double) -> BeatGrid {
         let segments = resolveWrittenTS(beatsSec: dp.beatsSec, downbeatIndices: dp.downbeatIndices,
                                         barGroupings: dp.barGroupings, writtenTSLogits: writtenTSLogits,
-                                        tokens: tokens, locks: locks, changeCost: writtenTSChangeCost)
+                                        tokens: tokens, frames: frames, locks: locks, changeCost: writtenTSChangeCost)
         let ibis = dp.beatsSec.count > 1 ? (1..<dp.beatsSec.count).map { dp.beatsSec[$0] - dp.beatsSec[$0 - 1] } : [0.5]
-        let bpm = 60.0 / max(numpyMedian(ibis), 1e-3)
-        return BeatGrid(beatsSec: dp.beatsSec, downbeatIndices: dp.downbeatIndices, metreSegments: segments,
-                        pickupBeats: dp.downbeatIndices.first ?? 0, tempoBPMMedian: bpm,
-                        beatConfidences: dp.beatConfidences, dpScore: dp.dpScore, numCandidates: dp.numCandidates)
+        let bpm = 60.0 / pyMax(numpyMedian(ibis), 1e-3)
+        let nb = dp.beatsSec.count
+        var grid = BeatGrid(beatsSec: dp.beatsSec, downbeatIndices: dp.downbeatIndices, metreSegments: segments,
+                            pickupBeats: dp.downbeatIndices.first ?? 0, tempoBPMMedian: bpm,
+                            beatConfidences: dp.beatConfidences, dpScore: dp.dpScore, numCandidates: dp.numCandidates)
+        grid.debug = [
+            "dp_score": dp.dpScore,
+            "dp_score_per_beat": dp.dpScore / Double(max(1, nb)),
+            "num_candidates": Double(dp.numCandidates),
+            "num_beats": Double(nb),
+            "num_bars": Double(dp.downbeatIndices.count),
+            "num_segments": Double(segments.count),
+        ]
+        return grid
+    }
+
+    /// `_compute_tok_stride`: frames per emission token (2 for the 25 Hz Model 1).
+    static func tokenStride(frames: Int, tokens: Int) -> Int {
+        if tokens <= 0 { return ScorerVocab.m1Stride }
+        return max(1, Int(roundHalfEven(Double(frames) / Double(tokens))))
     }
 
     /// `_resolve_written_ts_per_segment`: bar-level Viterbi choosing among the written time
     /// signatures compatible with each run of bars sharing a pulse grouping (2/2 vs 2/4, ...).
     static func resolveWrittenTS(beatsSec: [Double], downbeatIndices: [Int], barGroupings: [Int],
-                                 writtenTSLogits: [Float], tokens nTok: Int, locks: [ReconcilerLock],
+                                 writtenTSLogits: [Float], tokens nTok: Int, frames: Int?, locks: [ReconcilerLock],
                                  changeCost: Double) -> [MetreSegment] {
         let numBars = downbeatIndices.count
         guard numBars > 0 else { return [.fallback] }
@@ -181,8 +230,10 @@ enum Reconciler {
         }
         runs.append((curS, numBars, curG))
 
-        // float64 log-softmax of the written-TS logits per 12.5 Hz token.
+        // float64 log-softmax of the written-TS logits per token (25 Hz for Model 1 v6).
         let nW = ScorerVocab.numWrittenTS
+        precondition(writtenTSLogits.count == nTok * nW)
+        let tokStride = frames.map { tokenStride(frames: $0, tokens: nTok) } ?? ScorerVocab.m1Stride
         var lp = [Double](repeating: 0, count: nTok * nW)
         var row = [Double](repeating: 0, count: nW)
         for t in 0..<nTok {
@@ -195,7 +246,8 @@ enum Reconciler {
 
         var segments: [MetreSegment] = []
         for run in runs {
-            let compat = ScorerVocab.compatibleWrittenTSIDs(run.grouping)
+            let compatAll = ScorerVocab.compatibleWrittenTSIDs(run.grouping).filter { $0 < nW }
+            let compat = compatAll.isEmpty ? [0] : compatAll
             if compat.count == 1 {
                 segments.append(MetreSegment(startBar: run.start, endBar: run.end, pulseGroupingID: run.grouping,
                                              writtenTSID: compat[0],
@@ -210,8 +262,8 @@ enum Reconciler {
                 let b = run.start + bi
                 let tbS = beatsSec[downbeatIndices[b]]
                 let tbE = b + 1 < numBars ? beatsSec[downbeatIndices[b + 1]] : beatsSec[beatsSec.count - 1] + 0.5
-                let tLo = max(0, min(nTok - 1, Int(roundHalfEven(tbS * ScorerVocab.frameRateHz / Double(ScorerVocab.m1Stride)))))
-                let tHi = max(tLo + 1, min(nTok, Int(roundHalfEven(tbE * ScorerVocab.frameRateHz / Double(ScorerVocab.m1Stride)))))
+                let tLo = max(0, min(nTok - 1, Int(roundHalfEven(tbS * ScorerVocab.frameRateHz / Double(tokStride)))))
+                let tHi = max(tLo + 1, min(nTok, Int(roundHalfEven(tbE * ScorerVocab.frameRateHz / Double(tokStride)))))
                 // np.mean(axis=0): sequential over rows, then one division.
                 var acc = [Double](repeating: 0, count: nW)
                 for t in tLo..<tHi { for k in 0..<nW { acc[k] += lp[t * nW + k] } }

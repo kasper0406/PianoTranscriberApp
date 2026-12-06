@@ -2,7 +2,8 @@
 //  MusicXMLWriter.swift
 //  PianoTranscriber
 //
-//  Grand-staff MusicXML 3.1 export, ported from midi-to-score `scorer/musicxml.py`. The output is
+//  Grand-staff MusicXML 3.1 export, ported from midi-to-score v0.1.0 `scorer/musicxml.py`
+//  (`build_musicxml_tree(result, auto_clefs=True)` + `export_musicxml`). The output is
 //  byte-identical to Python's `ElementTree` serialisation after `ET.indent(space="  ")`.
 //
 
@@ -105,6 +106,17 @@ enum MusicXMLWriter {
     ]
     static let decomposeOrder = [96, 72, 48, 36, 24, 18, 12, 9, 8, 6, 4, 3, 2, 1]
 
+    private static let sharpOrder = ["F", "C", "G", "D", "A", "E", "B"]
+    private static let flatOrder = ["B", "E", "A", "D", "G", "C", "F"]
+    private static let alterToAccidental = [-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"]
+    static let stepToDiatonic = ["C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6]
+    private static let stepToPC = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11]
+    private static let pcToDefaultSpelling: [(String, Int)] = [
+        ("C", 0), ("C", 1), ("D", 0), ("E", -1), ("E", 0), ("F", 0),
+        ("F", 1), ("G", 0), ("A", -1), ("A", 0), ("B", -1), ("B", 0),
+    ]
+
+    /// `_decompose_divs`: any positive duration (divisions = 24) as legal note/rest values.
     static func decompose(_ total: Int) -> [Int] {
         var rem = total
         var out: [Int] = []
@@ -118,10 +130,46 @@ enum MusicXMLWriter {
         return out
     }
 
+    /// Python `a % b` for ints (sign of the divisor).
+    @inline(__always) static func floorMod(_ a: Int, _ b: Int) -> Int {
+        let r = a % b
+        return r != 0 && (r < 0) != (b < 0) ? r + b : r
+    }
+
     /// Python `int(round(x))`.
     @inline(__always) static func pyRoundInt(_ x: Double) -> Int { Int(roundHalfEven(x)) }
 
-    private final class Segment {
+    /// Python `max(lo, min(hi, x))` / `np.clip(x, lo, hi)` for finite `x`.
+    @inline(__always) static func clamp(_ x: Double, _ lo: Double, _ hi: Double) -> Double {
+        let upper = x < hi ? x : hi
+        return upper > lo ? upper : lo
+    }
+
+    /// `_resolve_note_spelling`: trust the spelled fields only when they reconstruct `pitch`.
+    static func resolveSpelling(pitch: Int, step: String, alter: Int, octave: Int) -> (step: String, alter: Int, octave: Int) {
+        if let pc = stepToPC[step], (-2...2).contains(alter), 12 * (octave + 1) + pc + alter == pitch {
+            return (step, alter, octave)
+        }
+        let (defStep, defAlter) = pcToDefaultSpelling[floorMod(pitch, 12)]
+        return (defStep, defAlter, (pitch - floorMod(pitch, 12)) / 12 - 1)
+    }
+
+    /// `_key_sig_alters`: key-signature alteration per diatonic step.
+    private static func keySignatureAlters(_ fifths: Int) -> [String: Int] {
+        var alters = ["C": 0, "D": 0, "E": 0, "F": 0, "G": 0, "A": 0, "B": 0]
+        let f = max(-7, min(7, fifths))
+        if f > 0 {
+            for s in sharpOrder.prefix(f) { alters[s] = 1 }
+        } else if f < 0 {
+            for s in flatOrder.prefix(-f) { alters[s] = -1 }
+        }
+        return alters
+    }
+
+    // MARK: - Measure layout and chord records
+
+    /// `_MeasureNoteSeg`.
+    final class Segment {
         var measure: Int
         var onsetDiv: Int
         var globalOnsetDiv: Int
@@ -135,29 +183,32 @@ enum MusicXMLWriter {
         let tieGroupID: Int
         var tieStart = false
         var tieStop = false
+        var accidental: String?
 
-        init(measure: Int, onsetDiv: Int, globalOnsetDiv: Int, durDiv: Int, note: QuantizedNote, tieGroupID: Int) {
+        init(measure: Int, onsetDiv: Int, globalOnsetDiv: Int, durDiv: Int, note: QuantizedNote,
+             spelling: (step: String, alter: Int, octave: Int), tieGroupID: Int) {
             self.measure = measure
             self.onsetDiv = onsetDiv
             self.globalOnsetDiv = globalOnsetDiv
             self.durDiv = durDiv
             pitch = note.pitch
-            step = note.step
-            alter = note.alter
-            octave = note.octave
+            step = spelling.step
+            alter = spelling.alter
+            octave = spelling.octave
             staff = note.staff
             voice = note.voice
             self.tieGroupID = tieGroupID
         }
     }
 
-    private struct ChordRecord {
+    struct ChordRecord {
         var onset: Int
         var duration: Int
         var notes: [Segment]
     }
 
-    private struct MeasureLayout {
+    /// `_MeasureLayout`.
+    struct MeasureLayout {
         var firstMeasure: Int
         var lastMeasure: Int
         var starts: [Int: Int]
@@ -168,6 +219,7 @@ enum MusicXMLWriter {
         func bounds(_ m: Int) -> (Int, Int) { (starts[m]!, ends[m]!) }
         func length(_ m: Int) -> Int { ends[m]! - starts[m]! }
 
+        /// `div_to_measure_rel`.
         func measureAndOffset(_ d: Int) -> (measure: Int, offset: Int) {
             let dc = max(0, min(totalDivs, d))
             if dc == totalDivs { return (lastMeasure, length(lastMeasure)) }
@@ -180,6 +232,10 @@ enum MusicXMLWriter {
         }
     }
 
+    struct MSV: Hashable { var measure: Int, staff: Int, voice: Int }
+    private struct TieKey: Hashable { var group: Int, pitch: Int, staff: Int, voice: Int }
+
+    /// `_time_sig_for_bar`.
     private static func timeSignature(forBar bar: Int, segments: [(startBar: Int, endBar: Int, timeSignature: TimeSignature)],
                                       fallback: TimeSignature) -> TimeSignature {
         if segments.isEmpty { return fallback }
@@ -187,7 +243,8 @@ enum MusicXMLWriter {
         return segments[segments.count - 1].timeSignature
     }
 
-    private static func buildLayout(_ result: ScoreResult) -> MeasureLayout {
+    /// `_build_measure_layout` (`metadata["metre_segments"]` is `grid.measureTimeSignatures`).
+    static func buildLayout(_ result: ScoreResult) -> MeasureLayout {
         let segments = result.grid.measureTimeSignatures
         let fallback = result.grid.timeSignature
         let ts0 = timeSignature(forBar: 0, segments: segments, fallback: fallback)
@@ -228,9 +285,11 @@ enum MusicXMLWriter {
                              timeSignatures: sigs, totalDivs: cur)
     }
 
-    private static func splitNotes(_ result: ScoreResult, layout: MeasureLayout) -> [Int: [Segment]] {
+    /// `_split_notes_into_measures`.
+    static func splitNotes(_ result: ScoreResult, layout: MeasureLayout) -> [Int: [Segment]] {
         var byMeasure: [Int: [Segment]] = [:]
         for (groupID, nt) in result.notes.enumerated() {
+            let spelling = resolveSpelling(pitch: nt.pitch, step: nt.step, alter: nt.alter, octave: nt.octave)
             let on = max(0, pyRoundInt(nt.onsetQuarter * Double(divisionsPerQuarter)))
             let dur = max(1, pyRoundInt(nt.durationQuarter * Double(divisionsPerQuarter)))
             let end = on + dur
@@ -245,7 +304,7 @@ enum MusicXMLWriter {
                 var gCur = curD
                 for p in decompose(segDur) {
                     byMeasure[m, default: []].append(Segment(measure: m, onsetDiv: pCur, globalOnsetDiv: gCur, durDiv: p,
-                                                             note: nt, tieGroupID: groupID))
+                                                             note: nt, spelling: spelling, tieGroupID: groupID))
                     pCur += p
                     gCur += p
                 }
@@ -255,15 +314,14 @@ enum MusicXMLWriter {
         return byMeasure
     }
 
-    private struct MSV: Hashable { var measure: Int, staff: Int, voice: Int }
-    private struct TieKey: Hashable { var group: Int, pitch: Int, staff: Int, voice: Int }
-
-    private static func chordRecords(_ segsByMeasure: [Int: [Segment]], layout: MeasureLayout) -> [MSV: [ChordRecord]] {
+    /// `_build_reconciled_chord_records`.
+    static func chordRecords(_ segsByMeasure: [Int: [Segment]], layout: MeasureLayout) -> [MSV: [ChordRecord]] {
         var records: [MSV: [ChordRecord]] = [:]
         var emittedByGroup: [TieKey: [Segment]] = [:]
         for m in layout.firstMeasure...layout.lastMeasure {
             let (mStart, mEnd) = layout.bounds(m)
             let mLen = mEnd - mStart
+            // Python dict order: (staff, voice) groups in first-appearance order.
             var svOrder: [(Int, Int)] = []
             var bySV: [Int: [Segment]] = [:]
             for seg in segsByMeasure[m] ?? [] {
@@ -330,13 +388,138 @@ enum MusicXMLWriter {
         return records
     }
 
+    // MARK: - Per-bar key, tempo, metre pulse
+
+    /// `_key_for_bar`.
+    private static func key(forBar bar: Int, defaultFifths: Int, defaultMode: String, segments: [KeySegment]) -> (fifths: Int, mode: String) {
+        func validMode(_ m: String) -> String { m == "major" || m == "minor" ? m : "major" }
+        if segments.isEmpty { return (max(-7, min(7, defaultFifths)), defaultMode.isEmpty ? "major" : defaultMode) }
+        for s in segments where s.startBar <= bar && bar < s.endBar {
+            return (max(-7, min(7, s.fifths)), validMode(s.mode))
+        }
+        let last = segments[segments.count - 1]
+        return (max(-7, min(7, last.fifths)), validMode(last.mode))
+    }
+
+    /// `_tempo_for_bar`.
+    private static func tempo(forBar bar: Int, defaultBPM: Double, segments: [TempoSegment]) -> Double {
+        if segments.isEmpty { return clamp(defaultBPM, 20, 300) }
+        for s in segments where s.startBar <= bar && bar < s.endBar { return clamp(s.bpm, 20, 300) }
+        return clamp(segments[segments.count - 1].bpm, 20, 300)
+    }
+
+    /// `_lookup_bar_qpb`.
+    static func quartersPerBeat(forBar bar: Int, defaultQPB: Double,
+                                segments: [(startBar: Int, endBar: Int, quartersPerBeat: Double)]) -> Double {
+        if segments.isEmpty { return pyMax(0.0625, defaultQPB) }
+        for s in segments where s.startBar <= bar && bar < s.endBar { return pyMax(0.0625, s.quartersPerBeat) }
+        return pyMax(0.0625, segments[segments.count - 1].quartersPerBeat)
+    }
+
+    /// `_metronome_beat_unit`.
+    private static func metronomeBeatUnit(_ ts: TimeSignature, qpb: Double?) -> (unit: String, dotted: Bool) {
+        let q: Double
+        if let qpb, qpb > 0 { q = qpb } else { q = ts.quartersPerBeat }
+        let candidates: [(Double, String, Bool)] = [
+            (4.0, "whole", false), (3.0, "half", true), (2.0, "half", false), (1.5, "quarter", true),
+            (1.0, "quarter", false), (0.75, "eighth", true), (0.5, "eighth", false), (0.375, "16th", true),
+            (0.25, "16th", false),
+        ]
+        for (ref, unit, dotted) in candidates where abs(q - ref) <= 1e-3 { return (unit, dotted) }
+        if ts.isCompound { return ts.denominator == 16 ? ("eighth", true) : ("quarter", true) }
+        switch ts.denominator {
+        case 2: return ("half", false)
+        case 8: return ("eighth", false)
+        case 16: return ("16th", false)
+        default: return ("quarter", false)
+        }
+    }
+
+    /// Python `round(x, 2)` (correctly rounded decimal).
+    private static func pyRound2(_ x: Double) -> Double { Double(String(format: "%.2f", x))! }
+
+    /// `_format_sound_tempo`: `<sound tempo>` in quarter notes per minute.
+    static func formatSoundTempo(beatBPM: Double, qpb: Double) -> String {
+        let val = pyRound2(clamp(beatBPM * qpb, 5.0, 1200.0))
+        if abs(val - roundHalfEven(val)) < 1e-6 { return String(pyRoundInt(val)) }
+        var s = String(format: "%.2f", val)
+        while s.hasSuffix("0") { s.removeLast() }
+        while s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    /// `_emit_tempo_direction`.
+    private static func emitTempoDirection(_ parent: XMLNode, unit: String, dotted: Bool, bpm: Int, soundTempo: String) {
+        let direction = parent.add("direction", [("placement", "above")])
+        let met = direction.add("direction-type").add("metronome")
+        met.add("beat-unit", text: unit)
+        if dotted { met.add("beat-unit-dot") }
+        met.add("per-minute", text: String(bpm))
+        direction.add("staff", text: "1")
+        direction.add("sound", [("tempo", soundTempo)])
+    }
+
+    /// `_assign_measure_accidentals`: printed accidentals per (measure, staff) against the measure's key.
+    private static func assignAccidentals(_ records: [MSV: [ChordRecord]], layout: MeasureLayout, keyByMeasure: [Int: (fifths: Int, mode: String)]) {
+        struct Position: Hashable { var step: String, octave: Int }
+        for m in layout.firstMeasure...layout.lastMeasure {
+            let ksAlters = keySignatureAlters(keyByMeasure[m]!.fifths)
+            for staff in [1, 2] {
+                var byOnset: [Int: [Segment]] = [:]
+                for voice in [1, 2] {
+                    for rec in records[MSV(measure: m, staff: staff, voice: voice)] ?? [] {
+                        for seg in rec.notes { byOnset[seg.onsetDiv, default: []].append(seg) }
+                    }
+                }
+                // nil = ambiguous after a simultaneous cross-relation.
+                var activeAlter: [Position: Int?] = [:]
+                for onset in byOnset.keys.sorted() {
+                    let snapshot = activeAlter
+                    var freshByPos: [Position: [Segment]] = [:]
+                    var posOrder: [Position] = []
+                    for seg in byOnset[onset]! {
+                        seg.accidental = nil
+                        if !seg.tieStop {
+                            let pos = Position(step: seg.step, octave: seg.octave)
+                            if freshByPos[pos] == nil { posOrder.append(pos) }
+                            freshByPos[pos, default: []].append(seg)
+                        }
+                    }
+                    for pos in posOrder {
+                        let group = stableSorted(freshByPos[pos]!) { a, b in
+                            (a.voice, a.pitch, a.tieGroupID) < (b.voice, b.pitch, b.tieGroupID)
+                        }
+                        let distinct = Set(group.map(\.alter))
+                        if distinct.count == 1 {
+                            let a = group[0].alter
+                            let expected: Int?
+                            if let entry = snapshot[pos] { expected = entry } else { expected = ksAlters[pos.step] ?? 0 }
+                            if expected == nil || a != expected! { group[0].accidental = alterToAccidental[a] }
+                            activeAlter[pos] = .some(a)
+                        } else {
+                            var seenAlter = Set<Int>()
+                            for s in group where seenAlter.insert(s.alter).inserted {
+                                s.accidental = alterToAccidental[s.alter]
+                            }
+                            activeAlter[pos] = .some(nil)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Note emission
+
     private static func xmlVoice(staff: Int, voice: Int) -> Int {
         staff == 1 ? (voice == 1 ? 1 : 2) : (voice == 1 ? 5 : 6)
     }
 
+    /// `_append_note_element`.
     private static func appendNote(_ parent: XMLNode, isRest: Bool, dur: Int, staff: Int, xmlVoice: Int,
                                    step: String = "C", alter: Int = 0, octave: Int = 4, isChord: Bool = false,
-                                   tieStart: Bool = false, tieStop: Bool = false, beam: String? = nil) {
+                                   tieStart: Bool = false, tieStop: Bool = false, accidental: String? = nil,
+                                   beam: String? = nil) {
         let note = parent.add("note")
         if isChord { note.add("chord") }
         if isRest {
@@ -354,6 +537,7 @@ enum MusicXMLWriter {
         let sym = divToSymbol[dur] ?? ("quarter", 0, nil)
         note.add("type", text: sym.type)
         for _ in 0..<sym.dots { note.add("dot") }
+        if !isRest, let accidental { note.add("accidental", text: accidental) }
         if let tm = sym.timeModification {
             let el = note.add("time-modification")
             el.add("actual-notes", text: String(tm.0))
@@ -380,7 +564,7 @@ enum MusicXMLWriter {
     private static func emitRests(_ parent: XMLNode, gap: Int, staff: Int, xmlVoice: Int, cursor: Int, beatDivs: Int) {
         var rem = gap, pos = cursor
         while rem > 0 {
-            let into = pythonModulo(pos, beatDivs)
+            let into = floorMod(pos, beatDivs)
             let chunk = into != 0 ? min(rem, beatDivs - into) : rem
             for d in decompose(chunk) {
                 appendNote(parent, isRest: true, dur: d, staff: staff, xmlVoice: xmlVoice)
@@ -417,10 +601,53 @@ enum MusicXMLWriter {
         return p
     }
 
-    static func buildTree(_ result: ScoreResult) -> XMLNode {
+    private static func appendClef(_ attributes: XMLNode, staff: Int, clef: Clef) {
+        let el = attributes.add("clef", [("number", String(staff))])
+        el.add("sign", text: clef.sign)
+        el.add("line", text: clef.line)
+    }
+
+    // MARK: - Tree
+
+    /// `build_musicxml_tree(result, auto_clefs)`. `clefSegments` plays the part of `metadata["clef_segments"]`
+    /// (already validated); staves without an explicit entry get estimated (or default) clefs.
+    static func buildTree(_ result: ScoreResult, clefSegments explicitClefs: [Int: [ClefSegment]] = [:],
+                          autoClefs: Bool = true) -> XMLNode {
         let layout = buildLayout(result)
         let records = chordRecords(splitNotes(result, layout: layout), layout: layout)
+        let firstM = layout.firstMeasure, lastM = layout.lastMeasure
         let total = layout.totalDivs
+
+        var autoClefSegments: [Int: [ClefSegment]]?
+        if autoClefs && explicitClefs.count < 2 {
+            autoClefSegments = estimateClefSegments(layout: layout, records: records)
+        }
+        var resolvedClefs: [Int: [ClefSegment]] = [:]
+        for staff in [1, 2] {
+            if let explicit = explicitClefs[staff] {
+                resolvedClefs[staff] = explicit
+            } else if let auto = autoClefSegments {
+                resolvedClefs[staff] = auto[staff]!
+            } else {
+                resolvedClefs[staff] = [ClefSegment(startBar: 0, endBar: lastM, clef: Clef.defaultClef(staff: staff))]
+            }
+        }
+
+        var keyByMeasure: [Int: (fifths: Int, mode: String)] = [:]
+        var tempoByMeasure: [Int: Double] = [:]
+        var qpbByMeasure: [Int: Double] = [:]
+        var clefByMeasure: [Int: (Clef, Clef)] = [:]
+        for m in firstM...lastM {
+            let bar = max(0, m - 1)
+            let ts = layout.timeSignatures[m]!
+            keyByMeasure[m] = key(forBar: bar, defaultFifths: result.keyFifths, defaultMode: result.keyMode, segments: result.keySegments)
+            tempoByMeasure[m] = tempo(forBar: bar, defaultBPM: result.grid.tempoBPMMedian, segments: result.tempoSegments)
+            qpbByMeasure[m] = quartersPerBeat(forBar: bar, defaultQPB: ts.quartersPerBeat, segments: result.metreQPBSegments)
+            clefByMeasure[m] = (Clef.forBar(bar, default: .treble, segments: resolvedClefs[1]!),
+                                Clef.forBar(bar, default: .bass, segments: resolvedClefs[2]!))
+        }
+
+        assignAccidentals(records, layout: layout, keyByMeasure: keyByMeasure)
 
         var pedalEvents: [Int: [(Int, String)]] = [:]
         for pl in result.pedalLines {
@@ -442,45 +669,67 @@ enum MusicXMLWriter {
         let part = root.add("part", [("id", "P1")])
 
         var prevTS: TimeSignature?
-        for m in layout.firstMeasure...layout.lastMeasure {
+        var prevFifths: Int?
+        var prevTempoSig: (String, Bool, Int, String)?
+        var prevClefs: (Clef, Clef)?
+        for m in firstM...lastM {
             let mLen = layout.length(m)
             let ts = layout.timeSignatures[m]!
-            let beatDivs = max(1, pyRoundInt(ts.quartersPerBeat * Double(divisionsPerQuarter)))
+            let qpb = qpbByMeasure[m]!
+            let (fifths, mode) = keyByMeasure[m]!
+            let (clef1, clef2) = clefByMeasure[m]!
+            let rawTempo = clamp(tempoByMeasure[m]!, 20, 300)
+            let bpm = pyRoundInt(rawTempo)
+            let (unit, dotted) = metronomeBeatUnit(ts, qpb: qpb)
+            let soundTempo = formatSoundTempo(beatBPM: rawTempo, qpb: qpb)
+            let tempoSig = (unit, dotted, bpm, soundTempo)
+
+            let beatDivs = max(1, pyRoundInt(qpb * Double(divisionsPerQuarter)))
             var attrs = [("number", String(m))]
             if m == 0 { attrs.append(("implicit", "yes")) }
             let mEl = part.add("measure", attrs)
 
-            if m == layout.firstMeasure {
+            if m == firstM {
                 let a = mEl.add("attributes")
                 a.add("divisions", text: String(divisionsPerQuarter))
                 let key = a.add("key")
-                key.add("fifths", text: String(result.keyFifths))
-                key.add("mode", text: result.keyMode)
+                key.add("fifths", text: String(fifths))
+                key.add("mode", text: mode)
                 let time = a.add("time")
                 time.add("beats", text: String(ts.numerator))
                 time.add("beat-type", text: String(ts.denominator))
                 a.add("staves", text: "2")
-                let c1 = a.add("clef", [("number", "1")])
-                c1.add("sign", text: "G")
-                c1.add("line", text: "2")
-                let c2 = a.add("clef", [("number", "2")])
-                c2.add("sign", text: "F")
-                c2.add("line", text: "4")
-
-                let bpm = pyRoundInt(max(20.0, min(300.0, result.grid.tempoBPMMedian)))
-                let direction = mEl.add("direction", [("placement", "above")])
-                let met = direction.add("direction-type").add("metronome")
-                met.add("beat-unit", text: "quarter")
-                if ts.isCompound { met.add("beat-unit-dot") }
-                met.add("per-minute", text: String(bpm))
-                direction.add("staff", text: "1")
-                direction.add("sound", [("tempo", String(pyRoundInt(Double(bpm) * ts.quartersPerBeat)))])
-            } else if let prevTS, prevTS.numerator != ts.numerator || prevTS.denominator != ts.denominator {
-                let time = mEl.add("attributes").add("time")
-                time.add("beats", text: String(ts.numerator))
-                time.add("beat-type", text: String(ts.denominator))
+                appendClef(a, staff: 1, clef: clef1)
+                appendClef(a, staff: 2, clef: clef2)
+                emitTempoDirection(mEl, unit: unit, dotted: dotted, bpm: bpm, soundTempo: soundTempo)
+            } else {
+                let keyChanged = prevFifths != nil && fifths != prevFifths!
+                let tsChanged = prevTS != nil && (ts.numerator != prevTS!.numerator || ts.denominator != prevTS!.denominator)
+                var changedClefs: [(Int, Clef)] = []
+                if let prevClefs, clef1 != prevClefs.0 { changedClefs.append((1, clef1)) }
+                if let prevClefs, clef2 != prevClefs.1 { changedClefs.append((2, clef2)) }
+                if keyChanged || tsChanged || !changedClefs.isEmpty {
+                    let a = mEl.add("attributes")
+                    if keyChanged {
+                        let key = a.add("key")
+                        key.add("fifths", text: String(fifths))
+                        key.add("mode", text: mode)
+                    }
+                    if tsChanged {
+                        let time = a.add("time")
+                        time.add("beats", text: String(ts.numerator))
+                        time.add("beat-type", text: String(ts.denominator))
+                    }
+                    for (staff, clef) in changedClefs { appendClef(a, staff: staff, clef: clef) }
+                }
+                if let p = prevTempoSig, p != tempoSig {
+                    emitTempoDirection(mEl, unit: unit, dotted: dotted, bpm: bpm, soundTempo: soundTempo)
+                }
             }
             prevTS = ts
+            prevFifths = fifths
+            prevTempoSig = tempoSig
+            prevClefs = (clef1, clef2)
 
             var svOrder = [(1, 1)]
             if !(records[MSV(measure: m, staff: 1, voice: 2)] ?? []).isEmpty { svOrder.append((1, 2)) }
@@ -491,6 +740,7 @@ enum MusicXMLWriter {
                 if svIndex > 0 { mEl.add("backup").add("duration", text: String(mLen)) }
                 let xv = xmlVoice(staff: staff, voice: voice)
                 let recs = records[MSV(measure: m, staff: staff, voice: voice)] ?? []
+                // Stop before start at the same offset so re-pedals close before reopening.
                 var events: [(Int, String)] = []
                 if staff == 2 && voice == 1, let evs = pedalEvents[m], !evs.isEmpty {
                     events = stableSorted(evs) { a, b in
@@ -500,6 +750,7 @@ enum MusicXMLWriter {
                 }
                 var p = 0
 
+                // Beam consecutive eighth-or-shorter records within one beat.
                 var beams = [String?](repeating: nil, count: recs.count)
                 var i = 0
                 while i < recs.count {
@@ -539,7 +790,8 @@ enum MusicXMLWriter {
                     for (c, seg) in rec.notes.enumerated() {
                         appendNote(mEl, isRest: false, dur: rec.duration, staff: staff, xmlVoice: xv,
                                    step: seg.step, alter: seg.alter, octave: seg.octave, isChord: c > 0,
-                                   tieStart: seg.tieStart, tieStop: seg.tieStop, beam: c == 0 ? beams[r] : nil)
+                                   tieStart: seg.tieStart, tieStop: seg.tieStop, accidental: seg.accidental,
+                                   beam: c == 0 ? beams[r] : nil)
                     }
                     cur += rec.duration
                 }
@@ -561,8 +813,16 @@ enum MusicXMLWriter {
         + "<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 3.1 Partwise//EN\" "
         + "\"http://www.musicxml.org/dtds/partwise.dtd\">\n"
 
-    /// The complete `.musicxml` document (declaration, DOCTYPE, body, trailing newline).
+    /// The complete `.musicxml` document (declaration, DOCTYPE, body, trailing newline), clefs estimated.
     static func document(for result: ScoreResult) -> String {
         header + buildTree(result).serialized() + "\n"
+    }
+
+    /// The document with explicit per-staff clefs (`metadata["clef_segments"]`, e.g. from a correction UI).
+    /// Staves missing from `clefSegments` get estimated clefs (or the default treble/bass with
+    /// `autoClefs: false`). Throws `ClefSegmentError` if a staff's segments are invalid.
+    static func document(for result: ScoreResult, clefSegments: [Int: [ClefSegment]]?, autoClefs: Bool = true) throws -> String {
+        let explicit = try validatedClefSegments(clefSegments, numBars: buildLayout(result).lastMeasure)
+        return header + buildTree(result, clefSegments: explicit, autoClefs: autoClefs).serialized() + "\n"
     }
 }

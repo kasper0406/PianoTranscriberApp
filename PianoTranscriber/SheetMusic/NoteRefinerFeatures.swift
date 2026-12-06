@@ -2,8 +2,9 @@
 //  NoteRefinerFeatures.swift
 //  PianoTranscriber
 //
-//  Model 2 (note refiner) inputs, ported from midi-to-score `extract_note_grid_inputs`
-//  (`scorer/m2/train_model2.py`) and `encode_note_window_features` (`scorer/m2/features.py`).
+//  Model 2 (two-pass note refiner) inputs, ported from midi-to-score v0.1.0:
+//  `extract_note_grid_inputs` (`scorer/m2/m2_decode.py`), `encode_note_window_features`
+//  (`scorer/m2/features.py`, Pass 1) and `build_pass2_extra_features` (`scorer/m2/model2_nnx.py`).
 //
 
 import Foundation
@@ -19,31 +20,31 @@ struct NoteGridInputs: Sendable {
 }
 
 enum NoteRefinerFeatures {
-    /// `notes` in reference order.
+    /// `extract_note_grid_inputs`; `notes` in reference order.
     static func gridInputs(_ notes: [ScorerNote], grid: BeatGrid) -> NoteGridInputs {
         let n = notes.count
+        guard n > 0 else {
+            return NoteGridInputs(beatPos: [], beatInBar: [], localIBI: [], groupingIDs: [], quartersPerBeat: [], confidence: [])
+        }
         let onsets = notes.map(\.onset)
         let beats = grid.beatsSec
         let nb = beats.count
         var bPos = [Double](repeating: 0, count: n)
-        var ibis = [Double](repeating: 0.5, count: n)
-        if nb == 0 {
-            bPos = onsets.map { $0 / 0.5 }
-        } else if nb == 1 {
-            bPos = onsets.map { ($0 - beats[0]) / 0.5 }
+        var ibis = [Double](repeating: 0, count: n)
+        if nb < 2 {
+            let ibi0 = 60.0 / pyMax(grid.tempoBPMMedian, 1e-3)
+            let origin = nb == 0 ? 0.0 : beats[0]
+            for i in 0..<n {
+                bPos[i] = nb == 0 ? onsets[i] / ibi0 : (onsets[i] - origin) / ibi0
+                ibis[i] = ibi0
+            }
         } else {
-            let dt0 = max(1e-4, beats[1] - beats[0])
-            let dtn = max(1e-4, beats[nb - 1] - beats[nb - 2])
+            let dt0 = pyMax(1e-4, beats[1] - beats[0])
+            let dtn = pyMax(1e-4, beats[nb - 1] - beats[nb - 2])
             for i in 0..<n {
                 let on = onsets[i]
-                // searchsorted(side="right") - 1
-                var lo = 0, hi = nb
-                while lo < hi {
-                    let mid = (lo + hi) / 2
-                    if beats[mid] <= on { lo = mid + 1 } else { hi = mid }
-                }
-                let idx = min(max(lo - 1, 0), nb - 2)
-                let d0 = max(1e-4, beats[idx + 1] - beats[idx])
+                let idx = min(max(searchSortedRight(beats, on) - 1, 0), nb - 2)
+                let d0 = npMaximum(1e-4, beats[idx + 1] - beats[idx])
                 bPos[i] = Double(idx) + (on - beats[idx]) / d0
                 ibis[i] = d0
                 if on <= beats[0] {
@@ -59,7 +60,7 @@ enum NoteRefinerFeatures {
 
         let dbArr: [Double] = grid.downbeatIndices.isEmpty ? [0.0] : grid.downbeatIndices.map(Double.init)
         let numBars = dbArr.count
-        let seg0 = grid.metreSegments[0]
+        let seg0 = grid.segment(atBeat: 0)
         var barG = [Int](repeating: seg0.pulseGroupingID, count: max(1, numBars))
         var barQPB = [Double](repeating: seg0.quartersPerBeat, count: max(1, numBars))
         for seg in grid.metreSegments {
@@ -70,21 +71,14 @@ enum NoteRefinerFeatures {
         var gIDs = [Int](repeating: 0, count: n)
         var qpbs = [Double](repeating: 0, count: n)
         for i in 0..<n {
-            let key = bPos[i] + 1e-6
-            var lo = 0, hi = numBars
-            while lo < hi {
-                let mid = (lo + hi) / 2
-                if dbArr[mid] <= key { lo = mid + 1 } else { hi = mid }
-            }
-            let barIdx = lo - 1
+            let barIdx = searchSortedRight(dbArr, bPos[i] + 1e-6) - 1
             if barIdx < 0 {
-                let bpb0 = Double(max(1, seg0.beatsPerBar))
-                bib[i] = pythonModulo(bPos[i] - dbArr[0], bpb0)
+                bib[i] = pythonModulo(bPos[i] - dbArr[0], Double(max(1, seg0.beatsPerBar)))
                 gIDs[i] = seg0.pulseGroupingID
                 qpbs[i] = seg0.quartersPerBeat
             } else {
                 let b = min(barIdx, numBars - 1)
-                bib[i] = max(0.0, bPos[i] - dbArr[b])
+                bib[i] = npMaximum(0.0, bPos[i] - dbArr[b])
                 gIDs[i] = barG[b]
                 qpbs[i] = barQPB[b]
             }
@@ -104,7 +98,7 @@ enum NoteRefinerFeatures {
         return NoteGridInputs(beatPos: bPos, beatInBar: bib, localIBI: ibis, groupingIDs: gIDs, quartersPerBeat: qpbs, confidence: confs)
     }
 
-    /// Window start indices over the notes (stride 384, overlap 128).
+    /// Window start indices over the notes (512 notes, stride 384), as in `predict_piece_model2`.
     static func windowStarts(noteCount n: Int) -> [Int] {
         let w = ScorerVocab.m2WindowNotes
         var starts = Array(stride(from: 0, to: max(1, n - w + 1), by: ScorerVocab.m2StrideNotes))
@@ -115,10 +109,10 @@ enum NoteRefinerFeatures {
         return starts
     }
 
-    /// `encode_note_window_features` for `notes[range]`: `[512, 64]` features and valid mask.
-    static func window(notes allNotes: [ScorerNote], range: Range<Int>, pedals: [ScorerPedal], grid g: NoteGridInputs,
-                       offsetSemantics: Double) -> (x: [Float], mask: [Float]) {
-        let W = ScorerVocab.m2WindowNotes, D = ScorerVocab.m2FeatureDim
+    /// `encode_note_window_features` for `notes[range]`: Pass-1 input `x` `[512, 64]` (row-major) and `valid_mask` `[512]`.
+    static func pass1Window(notes allNotes: [ScorerNote], range: Range<Int>, pedals: [ScorerPedal], grid g: NoteGridInputs,
+                            offsetSemantics: Double) -> (x: [Float], mask: [Float]) {
+        let W = ScorerVocab.m2WindowNotes, D = ScorerVocab.m2Pass1Dim
         var feats = [Float](repeating: 0, count: W * D)
         var mask = [Float](repeating: 0, count: W)
         let n = min(range.count, W)
@@ -269,4 +263,215 @@ enum NoteRefinerFeatures {
         }
         return (feats, mask)
     }
+
+    /// `build_pass2_extra_features(..., window_size=None)`: whole-piece `[n, 20]` Pass-2 extra features from the
+    /// Pass-1 onsets (`decode_onsets_structured`), staves (`decode_staves_viterbi`, 0 = treble) and the global key.
+    static func pass2ExtraFeatures(_ notes: [ScorerNote], grid: BeatGrid, onsetBeats ob: [Double], staffIDs: [Int],
+                                   keyFifths: Int, keyMode: String) -> FloatMatrix {
+        let n = notes.count
+        var extra = FloatMatrix(rows: n, cols: ScorerVocab.m2Pass2ExtraDim)
+        guard n > 0 else { return extra }
+        let pitches = notes.map(\.pitch)
+        let onSec = notes.map(\.onset)
+        let durSec = notes.map { npMaximum(0.01, $0.offset - $0.onset) }
+        let st = staffIDs.prefix(n).map { min(max($0, 0), 1) }
+
+        // Bar, beat in bar and beats per bar of each quantised onset.
+        let dbArr: [Double] = grid.downbeatIndices.isEmpty ? [0.0] : grid.downbeatIndices.map(Double.init)
+        let numBars = dbArr.count
+        let seg0 = grid.segment(atBeat: 0)
+        let bpb0 = Double(max(1, seg0.beatsPerBar))
+        var barBPB = [Double](repeating: bpb0, count: max(1, numBars))
+        for seg in grid.metreSegments {
+            let lo = max(0, seg.startBar), hi = min(numBars, seg.endBar)
+            if hi > lo { for b in lo..<hi { barBPB[b] = Double(max(1, seg.beatsPerBar)) } }
+        }
+        var bib = [Double](repeating: 0, count: n)
+        var bpb = [Double](repeating: 0, count: n)
+        for i in 0..<n {
+            let barIdx = searchSortedRight(dbArr, ob[i] + 1e-4) - 1
+            if barIdx < 0 {
+                bib[i] = pythonModulo(ob[i] - dbArr[0], bpb0)
+                bpb[i] = bpb0
+            } else {
+                let b = min(barIdx, numBars - 1)
+                var rel = npMaximum(0.0, ob[i] - dbArr[b])
+                // Wrap trailing notes past the final downbeat bar.
+                if b == numBars - 1 { rel = pythonModulo(rel, barBPB[b]) }
+                bib[i] = rel
+                bpb[i] = barBPB[b]
+            }
+        }
+        let obFrac = ob.prefix(n).map { pythonModulo($0, 1.0) }
+        let distInt = obFrac.map { npMinimum($0, 1.0 - $0) }
+        let distDB = (0..<n).map { npMinimum(bib[$0], npMaximum(0.0, bpb[$0] - bib[$0])) }
+
+        // Same-pitch next onset and next bass onset in beats, in quantised-onset order.
+        let obKey = ob.prefix(n).map { Int(roundHalfEven($0 * 48.0)) }
+        let timeOrder = stableSorted(Array(0..<n)) { obKey[$0] < obKey[$1] }
+        var samePitchNext = [Double](repeating: 8.0, count: n)
+        var lastPitchBeat: [Int: Double] = [:]
+        var nextBass = [Double](repeating: 8.0, count: n)
+        var nextBassVal: Double? = nil
+        var pos = n - 1
+        while pos >= 0 {
+            var lo = pos
+            while lo > 0 && obKey[timeOrder[lo - 1]] == obKey[timeOrder[pos]] { lo -= 1 }
+            for p in lo...pos {
+                let ni = timeOrder[p]
+                if let nxt = lastPitchBeat[pitches[ni]] { samePitchNext[ni] = pyMin(8.0, pyMax(0.0, nxt - ob[ni])) }
+            }
+            for p in lo...pos { lastPitchBeat[pitches[timeOrder[p]]] = ob[timeOrder[p]] }
+            var hasBass = false
+            for p in lo...pos {
+                let ni = timeOrder[p]
+                if let nb = nextBassVal { nextBass[ni] = pyMin(8.0, pyMax(0.0, nb - ob[ni])) }
+                if pitches[ni] < 55 { hasBass = true }
+            }
+            if hasBass { nextBassVal = ob[timeOrder[lo]] }
+            pos = lo - 1
+        }
+
+        // Per-staff chord and melodic / rhythmic context across simultaneous quantised-onset groups.
+        var dpPrev = [Double](repeating: 0, count: n)
+        var dpNext = [Double](repeating: 0, count: n)
+        var ioiPrevB = [Double](repeating: 1, count: n)
+        var ioiNextB = [Double](repeating: 1, count: n)
+        var gapNextS = [Double](repeating: 0.5, count: n)
+        var durOverIOI = [Double](repeating: 1, count: n)
+        var chordSz = [Double](repeating: 1, count: n)
+        var chordRk = [Double](repeating: 0.5, count: n)
+        var isTop = [Double](repeating: 1, count: n)
+        var isBot = [Double](repeating: 1, count: n)
+        // `np.clip`: min(max(x, lo), hi) with `a > b ? a : b` (NaN propagates).
+        func clip(_ x: Double, _ lo: Double, _ hi: Double) -> Double {
+            if x.isNaN { return x }
+            let y = x > lo ? x : lo
+            return y < hi ? y : hi
+        }
+
+        for sID in 0...1 {
+            // `np.lexsort((pitch, key))` over the staff's notes in index order.
+            let sIdx = stableSorted((0..<n).filter { st[$0] == sID }) {
+                obKey[$0] != obKey[$1] ? obKey[$0] < obKey[$1] : pitches[$0] < pitches[$1]
+            }
+            if sIdx.isEmpty { continue }
+            let m = sIdx.count
+            var starts = [0]
+            for k in 1..<max(1, m) where obKey[sIdx[k]] != obKey[sIdx[k - 1]] { starts.append(k) }
+            let ends = Array(starts.dropFirst()) + [m]
+            let nGrp = starts.count
+            let sOb = sIdx.map { ob[$0] }
+            let sOnSec = sIdx.map { onSec[$0] }
+            let sDur = sIdx.map { durSec[$0] }
+            let sPitch = sIdx.map { pitches[$0] }
+            var grpID = [Int](repeating: 0, count: m)
+            var grpBeats = [Double](repeating: 0, count: nGrp)
+            var grpSecs = [Double](repeating: 0, count: nGrp)
+            sOb.withUnsafeBufferPointer { buf in
+                for g in 0..<nGrp {
+                    let a = starts[g], size = ends[g] - starts[g]
+                    for k in a..<ends[g] { grpID[k] = g }
+                    // `np.add.reduceat`: first element plus the pairwise sum of the rest.
+                    grpBeats[g] = (buf[a] + (size > 1 ? numpyPairwiseSum(buf, a + 1, size - 1) : -0.0)) / Double(size)
+                    grpSecs[g] = sOnSec[a..<ends[g]].dropFirst().reduce(sOnSec[a]) { npMinimum($0, $1) }
+                }
+            }
+            for k in 0..<m {
+                let g = grpID[k], size = ends[g] - starts[g], posIn = k - starts[g]
+                let ni = sIdx[k]
+                chordSz[ni] = Double(min(size, 6)) / 6.0
+                chordRk[ni] = size == 1 ? 0.5 : Double(posIn) / max(1.0, Double(size - 1))
+                isBot[ni] = posIn == 0 ? 1 : 0
+                isTop[ni] = posIn == size - 1 ? 1 : 0
+            }
+            guard nGrp > 1 else {
+                for k in 0..<m { durOverIOI[sIdx[k]] = clip(sDur[k] / 0.5, 0.0, 4.0) / 4.0 }
+                continue
+            }
+            let gIOI = (0..<(nGrp - 1)).map { npMaximum(0.0, grpBeats[$0 + 1] - grpBeats[$0]) }
+            for k in 0..<m {
+                let g = grpID[k], ni = sIdx[k]
+                if g > 0 { ioiPrevB[ni] = gIOI[g - 1] }
+                if g < nGrp - 1 {
+                    ioiNextB[ni] = gIOI[g]
+                    let gSec = npMaximum(0.0, grpSecs[g + 1] - sOnSec[k])
+                    gapNextS[ni] = gSec
+                    durOverIOI[ni] = clip(sDur[k] / npMaximum(0.05, gSec), 0.0, 4.0) / 4.0
+                } else {
+                    durOverIOI[ni] = clip(sDur[k] / 0.5, 0.0, 4.0) / 4.0
+                }
+            }
+            // Voice-leading pitch deltas to the nearest pitch of the previous / next group.
+            func nearestDelta(_ k: Int, to g: Int, forward: Bool) -> Double {
+                var best = 0, bestAbs = Int.max
+                for q in starts[g]..<ends[g] {
+                    let d = forward ? sPitch[q] - sPitch[k] : sPitch[k] - sPitch[q]
+                    if abs(d) < bestAbs { bestAbs = abs(d); best = d }
+                }
+                return clip(Double(best) / 24.0, -1.0, 1.0)
+            }
+            for k in 0..<m {
+                let g = grpID[k], ni = sIdx[k]
+                if g > 0 { dpPrev[ni] = nearestDelta(k, to: g - 1, forward: false) }
+                if g < nGrp - 1 { dpNext[ni] = nearestDelta(k, to: g + 1, forward: true) }
+            }
+        }
+
+        let kfNorm = clip(Double(keyFifths) / 7.0, -1.0, 1.0)
+        let kmVal: Float = keyMode.lowercased() == "minor" ? 1 : 0
+        for i in 0..<n {
+            extra[i, 0] = Float(st[i])
+            extra[i, 1] = Float(obFrac[i])
+            extra[i, 2] = Float(clip((bpb[i] - bib[i]) / npMaximum(1.0, bpb[i]), 0.0, 1.0))
+            extra[i, 3] = Float(dpPrev[i])
+            extra[i, 4] = Float(dpNext[i])
+            extra[i, 5] = Float(clip(log1p(npMaximum(0.0, ioiPrevB[i])) / 3.0, 0.0, 2.0))
+            extra[i, 6] = Float(clip(log1p(npMaximum(0.0, ioiNextB[i])) / 3.0, 0.0, 2.0))
+            extra[i, 7] = Float(clip(log1p(npMaximum(0.0, gapNextS[i])) / 2.0, 0.0, 2.0))
+            extra[i, 8] = Float(samePitchNext[i] / 8.0)
+            extra[i, 9] = Float(nextBass[i] / 8.0)
+            extra[i, 10] = Float(chordSz[i])
+            extra[i, 11] = Float(chordRk[i])
+            extra[i, 12] = Float(isTop[i])
+            extra[i, 13] = Float(isBot[i])
+            extra[i, 14] = Float(durOverIOI[i])
+            extra[i, 15] = Float(clip(bib[i] / npMaximum(1.0, bpb[i]), 0.0, 1.0))
+            extra[i, 16] = distDB[i] < 1e-3 ? 1 : 0
+            extra[i, 17] = distInt[i] < 1e-3 ? 1 : 0
+            extra[i, 18] = Float(kfNorm)
+            extra[i, 19] = kmVal
+        }
+        return extra
+    }
+
+    /// Pass-2 input `x` `[512, 84]`: the Pass-1 window features followed by the window's rows of `extra` (zero-padded).
+    static func pass2Window(pass1X: [Float], extra: FloatMatrix, start: Int) -> [Float] {
+        let W = ScorerVocab.m2WindowNotes, d1 = ScorerVocab.m2Pass1Dim, dx = extra.cols, d2 = d1 + dx
+        let cnt = min(W, extra.rows - start)
+        var x = [Float](repeating: 0, count: W * d2)
+        for r in 0..<W {
+            for c in 0..<d1 { x[r * d2 + c] = pass1X[r * d1 + c] }
+            if r < cnt { for c in 0..<dx { x[r * d2 + d1 + c] = extra[start + r, c] } }
+        }
+        return x
+    }
+
+    // MARK: numpy / Python scalar semantics
+
+    /// `np.searchsorted(a, v, side="right")`.
+    private static func searchSortedRight(_ a: [Double], _ v: Double) -> Int {
+        var lo = 0, hi = a.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if a[mid] <= v { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    /// `np.maximum(a, b)` / `np.minimum(a, b)` (first argument wins ties and NaN).
+    @inline(__always) private static func npMaximum(_ a: Double, _ b: Double) -> Double { (a >= b || a.isNaN) ? a : b }
+    @inline(__always) private static func npMinimum(_ a: Double, _ b: Double) -> Double { (a <= b || a.isNaN) ? a : b }
+    /// Python's built-in `min(a, b)`.
+    @inline(__always) private static func pyMin(_ a: Double, _ b: Double) -> Double { b < a ? b : a }
 }

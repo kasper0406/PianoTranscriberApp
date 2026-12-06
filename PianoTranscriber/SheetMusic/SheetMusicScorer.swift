@@ -2,21 +2,26 @@
 //  SheetMusicScorer.swift
 //  PianoTranscriber
 //
-//  The on-device midi-to-score pipeline: transcribed notes and pedals → Model 1 beat tracker →
-//  reconciler → Model 2 note refiner → key, spelling, voices → `ScoreResult` / MusicXML.
-//  Mirrors midi-to-score `score_piece_m2` with `offset_semantics = 1.0` (sustain-extended notes).
+//  The on-device midi-to-score v0.1.0 pipeline: transcribed notes and pedals → silence trimming →
+//  Model 1 beat tracker → reconciler → BeatMetre refiner → Model 2 Pass 1 / Pass 2 → voices, key
+//  segments, spelling → `ScoreResult` / MusicXML. Mirrors midi-to-score `score_piece_m2` as
+//  `score_midi.py --sustain-extended` runs it (`offset_semantics = 1.0`, BeatMetre on, `topk_rerank = 1`).
 //
 
 import CoreML
 import Foundation
 import os
 
-/// Runs the two neural networks of the scorer for one window at a time.
+/// Runs the four neural networks of the scorer for one window at a time (row-major, batch dimension dropped).
 protocol ScoreModelRunner: AnyObject, Sendable {
-    /// Inputs `[1536, 208]`, `[1536]`, `[192, 48]`, `[192]` (row-major, batch dimension dropped).
+    /// Inputs `[1536, 272]`, `[1536]`, `[192, 64]`, `[192]`.
     func beatTracker(x: [Float], mask: [Float], globalX: [Float], globalMask: [Float]) throws -> BeatTrackerWindowOutputs
+    /// Inputs `[1024, 48]`, `[1024]`.
+    func beatMetre(x: [Float], mask: [Float]) throws -> BeatMetreWindowOutputs
     /// Inputs `[512, 64]`, `[512]`.
-    func noteRefiner(x: [Float], mask: [Float]) throws -> NoteRefinerWindowOutputs
+    func noteRefinerPass1(x: [Float], mask: [Float]) throws -> NoteRefinerPass1Outputs
+    /// Inputs `[512, 84]`, `[512]`.
+    func noteRefinerPass2(x: [Float], mask: [Float]) throws -> NoteRefinerPass2Outputs
 }
 
 enum SheetMusicError: LocalizedError, Equatable {
@@ -66,9 +71,14 @@ enum SheetMusicProgress: Equatable, Sendable {
 
 /// Intermediate results kept for tests and diagnostics.
 final class SheetMusicTrace {
+    var trimOffsetSec: Double?
+    var workNotes: [ScorerNote]?
     var beatTrackerFeatures: FloatMatrix?
     var emissions: BeatEmissions?
-    var noteGridInputs: NoteGridInputs?
+    var reconciledGrid: BeatGrid?
+    var beatMetre: BeatMetrePredictions?
+    var refinedGrid: BeatGrid?
+    var noteRefiner: NoteRefinerPrediction?
 }
 
 enum SheetMusicPipeline {
@@ -116,20 +126,26 @@ enum SheetMusicPipeline {
         }
     }
 
-    /// Runs the full pipeline. `progress` is called synchronously from the calling thread.
+    /// Runs the full pipeline. `progress` is called synchronously from the calling thread. `locks` are
+    /// user corrections in the input's time frame (none yet; kept for a correction UI).
     static func score(notes: [ScorerNote], pedals: [ScorerPedal], title: String, composer: String = "",
-                      calibration: ScorerCalibration, runner: ScoreModelRunner,
+                      calibration: ScorerCalibration, runner: ScoreModelRunner, locks: [ReconcilerLock] = [],
                       trace: SheetMusicTrace? = nil,
                       progress: (SheetMusicProgress) -> Void = { _ in }) throws -> ScoreResult {
         try validate(notes: notes, pedals: pedals)
         try Task.checkCancellation()
-        let ordered = notes.sorted(by: ScorerNote.referenceOrder)
-        let orderedPedals = pedals.sorted(by: ScorerPedal.referenceOrder)
+        // Sanitize, sort and trim leading silence; everything below runs in the trimmed time frame.
+        let work = SilenceTrimming.prepare(notes: notes, pedals: pedals)
+        guard !work.notes.isEmpty else { throw SheetMusicError.noNotes }
+        trace?.trimOffsetSec = work.trimOffsetSec
+        trace?.workNotes = work.notes
 
         // Model 1: 50 Hz frame features → overlapping 30.72 s windows → stitched emissions.
         progress(.findingBeats(0))
-        let x = BeatTrackerFeatures.encodePieceFrames(notes: ordered, pedals: orderedPedals, offsetSemantics: offsetSemantics)
+        let x = BeatTrackerFeatures.encodePieceFrames(notes: work.notes, pedals: work.pedals, offsetSemantics: offsetSemantics)
         try Task.checkCancellation()
+        let workLocks = locks.isEmpty ? [] : SilenceTrimming.shiftLocks(
+            locks, deltaSec: -work.trimOffsetSec, activeHorizonSec: Double(x.rows) * ScorerVocab.frameHopSec)
         let global = BeatTrackerFeatures.globalContext(x)
         trace?.beatTrackerFeatures = x
         let starts = BeatTrackerFeatures.windowStarts(totalFrames: x.rows)
@@ -146,51 +162,108 @@ enum SheetMusicPipeline {
         let emissions = BeatTrackerStitching.stitch(m1Outputs, totalFrames: x.rows, calibration: calibration)
         trace?.emissions = emissions
 
+        // Reconciler, then the BeatMetre transformer refines bar phase, grouping and written metre.
         try Task.checkCancellation()
         progress(.placingBars)
-        let grid = try Reconciler.reconcile(emissions, calibration: calibration)
-
-        // Model 2: 512-note windows with beat-grid conditioning → onsets, durations, staves, voices.
-        let gridInputs = NoteRefinerFeatures.gridInputs(ordered, grid: grid)
-        trace?.noteGridInputs = gridInputs
-        let m2Starts = NoteRefinerFeatures.windowStarts(noteCount: ordered.count)
-        var m2Outputs: [(start: Int, outputs: NoteRefinerWindowOutputs)] = []
-        progress(.placingNotes(0))
-        for (i, s) in m2Starts.enumerated() {
+        var grid = try Reconciler.reconcile(emissions, calibration: calibration, locks: workLocks)
+        trace?.reconciledGrid = grid
+        let m1 = BeatMetreM1Inputs(frameCount: emissions.frames, eventProbs: emissions.eventProbs,
+                                   tokenCount: emissions.tokens, groupingLogits: emissions.groupingLogits,
+                                   writtenTSLogits: emissions.writtenTSLogits)
+        let bm = try BeatMetre.predict(notes: work.notes, pedals: work.pedals, beatsSec: grid.beatsSec, m1: m1) { x, mask in
             try Task.checkCancellation()
-            let e = min(ordered.count, s + ScorerVocab.m2WindowNotes)
-            let w = NoteRefinerFeatures.window(notes: ordered, range: s..<e, pedals: orderedPedals, grid: gridInputs,
-                                               offsetSemantics: offsetSemantics)
-            m2Outputs.append((s, try runner.noteRefiner(x: w.x, mask: w.mask)))
-            progress(.placingNotes(Double(i + 1) / Double(m2Starts.count)))
+            return try runner.beatMetre(x: x, mask: mask)
         }
-        try Task.checkCancellation()
-        var qnotes = NoteRefinerDecoding.decode(ordered: ordered, pedals: orderedPedals, grid: grid,
-                                                gridInputs: gridInputs, windows: m2Outputs)
+        trace?.beatMetre = bm
+        // Locks on bar lines or metre are the user's word: keep the reconciled grid as it is.
+        let hasMetreOrPhaseLock = workLocks.contains {
+            switch $0.kind {
+            case .downbeat, .beat, .grouping, .writtenTS: true
+            case .tempoScale: false
+            }
+        }
+        if !hasMetreOrPhaseLock {
+            grid = BeatMetre.refineGrid(grid, predictions: bm, m1: m1)
+        }
+        if grid.beatsSec.isEmpty {
+            grid = fallbackGrid(work.notes, debug: grid.debug)
+        }
+        trace?.refinedGrid = grid
+
+        // Model 2: Pass 1 (onsets, staves) and Pass 2 (durations, voices, spelling) over 512-note windows.
+        let m2Windows = 2 * NoteRefinerFeatures.windowStarts(noteCount: work.notes.count).count
+        var m2Done = 0
+        func m2Step() {
+            m2Done += 1
+            progress(.placingNotes(Double(m2Done) / Double(m2Windows)))
+        }
+        progress(.placingNotes(0))
+        guard let m2 = try NoteRefinerDecoding.predict(
+            notes: work.notes, pedals: work.pedals, grid: grid, offsetSemantics: offsetSemantics,
+            pass1: { x, mask in
+                try Task.checkCancellation()
+                defer { m2Step() }
+                return try runner.noteRefinerPass1(x: x, mask: mask)
+            },
+            keySignature: { KeyEstimation.estimate($0) },
+            pass2: { x, mask in
+                try Task.checkCancellation()
+                defer { m2Step() }
+                return try runner.noteRefinerPass2(x: x, mask: mask)
+            }) else { throw SheetMusicError.noNotes }
+        trace?.noteRefiner = m2
 
         try Task.checkCancellation()
         progress(.writingScore)
-        let key = KeyEstimation.estimate(ordered)
-        let spellings = PitchSpeller.spell(qnotes.map(\.pitch), keyFifths: key.fifths)
-        for i in qnotes.indices {
-            qnotes[i].step = spellings[i].step
-            qnotes[i].alter = spellings[i].alter
-            qnotes[i].octave = spellings[i].octave
-        }
-        return ScoreResult(grid: grid, keyFifths: key.fifths, keyMode: key.mode, notes: qnotes,
-                           pedalLines: PedalLines.simplify(orderedPedals, grid: grid),
-                           title: title, composer: composer,
-                           pickupQuarters: grid.beatToQuarter(Double(grid.pickupBeats)))
+        var qnotes = m2.qnotes
+        VoiceDecoding.assignVoicesStructured(&qnotes, edgeSum: m2.pass2.edgeSum, edgeWeight: m2.pass2.edgeWeight,
+                                             vSpec: m2.pass2.voiceSpec)
+        let key = PitchSpeller.spellWithKeySegments(&qnotes, stitchedSpellingLogits: m2.pass2.spellingLogits,
+                                                    keyFifths: m2.keyFifths, keyMode: m2.keyMode)
+        let result = ScoreResult(
+            grid: grid, keyFifths: key.openFifths, keyMode: key.openMode, notes: qnotes,
+            pedalLines: PedalLines.simplify(work.pedals, grid: grid), title: title, composer: composer,
+            pickupQuarters: grid.beatToQuarter(Double(grid.pickupBeats)),
+            keySegments: key.segments,
+            tempoSegments: MusicXMLWriter.estimateTempoSegments(grid),
+            metreQPBSegments: grid.metreSegments.map { ($0.startBar, $0.endBar, $0.quartersPerBeat) },
+            scaleProbs: m2.pass1.scaleProbs)
+        return SilenceTrimming.restoreTimestamps(result, trimOffsetSec: work.trimOffsetSec)
+    }
+
+    /// `score_piece_m2`'s anchor grid for an ultra-short piece the reconciler finds no beats in:
+    /// beats every 0.5 s from the first onset, a bar every 4 beats.
+    static func fallbackGrid(_ notes: [ScorerNote], debug: [String: Double]) -> BeatGrid {
+        let t0 = notes[0].onset
+        let t1 = pyMax(t0 + 0.5, notes.map(\.offset).max()!)
+        // np.arange(t0, t1 + 0.5, 0.5): length ceil((stop - start) / step); numpy fills from the first
+        // two values, so the step is (t0 + 0.5) - t0.
+        let count = max(0, Int((((t1 + 0.5) - t0) / 0.5).rounded(.up)))
+        let step = (t0 + 0.5) - t0
+        var beats = (0..<count).map { $0 == 1 ? t0 + 0.5 : t0 + Double($0) * step }
+        if beats.count < 2 { beats = [t0, t0 + 0.5] }
+        let downbeats = Array(stride(from: 0, to: beats.count, by: 4))
+        var grid = BeatGrid(beatsSec: beats, downbeatIndices: downbeats,
+                            metreSegments: [MetreSegment(startBar: 0, endBar: max(1, downbeats.count), pulseGroupingID: 2,
+                                                         writtenTSID: 0, quartersPerBeat: 1)],
+                            pickupBeats: 0, tempoBPMMedian: 120, beatConfidences: Array(repeating: 1, count: beats.count))
+        grid.debug = debug
+        return grid
     }
 }
 
 // MARK: - Core ML
 
-/// The bundled Core ML models (`MidiToScore_BeatTracker`, `MidiToScore_NoteRefiner`, FP16 weights,
-/// float32 I/O). Predictions are serialised by the owning actor.
+/// The bundled Core ML models (`MidiToScore_BeatTracker`, `MidiToScore_BeatMetre`,
+/// `MidiToScore_NoteRefinerPass1`, `MidiToScore_NoteRefinerPass2`; FP16 weights, float32 I/O).
+/// Predictions are serialised by the owning actor.
 final class CoreMLScoreModels: ScoreModelRunner, @unchecked Sendable {
+    static let modelNames = ["MidiToScore_BeatTracker", "MidiToScore_BeatMetre",
+                             "MidiToScore_NoteRefinerPass1", "MidiToScore_NoteRefinerPass2"]
     private let beatTrackerModel: MLModel
-    private let noteRefinerModel: MLModel
+    private let beatMetreModel: MLModel
+    private let pass1Model: MLModel
+    private let pass2Model: MLModel
     let computeUnits: MLComputeUnits
 
     static func bundledURL(_ name: String, bundle: Bundle = .main) -> URL? {
@@ -198,15 +271,15 @@ final class CoreMLScoreModels: ScoreModelRunner, @unchecked Sendable {
     }
 
     init(computeUnits: MLComputeUnits, bundle: Bundle = .main) throws {
-        guard let m1 = Self.bundledURL("MidiToScore_BeatTracker", bundle: bundle),
-              let m2 = Self.bundledURL("MidiToScore_NoteRefiner", bundle: bundle) else {
-            throw SheetMusicError.modelNotFound
-        }
+        let urls = Self.modelNames.compactMap { Self.bundledURL($0, bundle: bundle) }
+        guard urls.count == Self.modelNames.count else { throw SheetMusicError.modelNotFound }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         do {
-            beatTrackerModel = try MLModel(contentsOf: m1, configuration: configuration)
-            noteRefinerModel = try MLModel(contentsOf: m2, configuration: configuration)
+            beatTrackerModel = try MLModel(contentsOf: urls[0], configuration: configuration)
+            beatMetreModel = try MLModel(contentsOf: urls[1], configuration: configuration)
+            pass1Model = try MLModel(contentsOf: urls[2], configuration: configuration)
+            pass2Model = try MLModel(contentsOf: urls[3], configuration: configuration)
         } catch {
             throw SheetMusicError.incompatibleModel(error.localizedDescription)
         }
@@ -287,23 +360,53 @@ final class CoreMLScoreModels: ScoreModelRunner, @unchecked Sendable {
                 groupingLogits: try Self.read(out, "grouping_logits", rows: t, cols: ScorerVocab.numPulseGroupings),
                 ibiLogits: try Self.read(out, "ibi_logits", rows: w, cols: ScorerVocab.numIBIBins),
                 phaseSC: try Self.read(out, "phase_sc", rows: w, cols: 2),
+                subbeatLogits: try Self.read(out, "subbeat_logits", rows: w, cols: nil),
                 subframe: try Self.read(out, "subframe", rows: w, cols: nil),
                 tsChangeLogits: try Self.read(out, "ts_change_logits", rows: t, cols: nil),
                 writtenTSLogits: try Self.read(out, "written_ts_logits", rows: t, cols: ScorerVocab.numWrittenTS))
         }
     }
 
-    func noteRefiner(x: [Float], mask: [Float]) throws -> NoteRefinerWindowOutputs {
-        let n = ScorerVocab.m2WindowNotes
+    func beatMetre(x: [Float], mask: [Float]) throws -> BeatMetreWindowOutputs {
+        let n = ScorerVocab.bmMaxBeats
         return try autoreleasepool {
-            let out = try Self.predict(noteRefinerModel, [
-                "x": try Self.multiArray(x, shape: [1, n, ScorerVocab.m2FeatureDim]),
+            let out = try Self.predict(beatMetreModel, [
+                "x_beats": try Self.multiArray(x, shape: [1, n, ScorerVocab.bmFeatureDim]),
                 "valid_mask": try Self.multiArray(mask, shape: [1, n]),
             ])
-            return NoteRefinerWindowOutputs(
+            return BeatMetreWindowOutputs(
+                downbeatLogits: try Self.read(out, "downbeat_logits", rows: n, cols: nil),
+                groupingLogits: try Self.read(out, "grouping_logits", rows: n, cols: ScorerVocab.numPulseGroupings),
+                writtenTSLogits: try Self.read(out, "written_ts_logits", rows: n, cols: ScorerVocab.numWrittenTS),
+                octaveLogits: try Self.read(out, "octave_logits", rows: n, cols: 3))
+        }
+    }
+
+    func noteRefinerPass1(x: [Float], mask: [Float]) throws -> NoteRefinerPass1Outputs {
+        let n = ScorerVocab.m2WindowNotes
+        return try autoreleasepool {
+            let out = try Self.predict(pass1Model, [
+                "x": try Self.multiArray(x, shape: [1, n, ScorerVocab.m2Pass1Dim]),
+                "valid_mask": try Self.multiArray(mask, shape: [1, n]),
+            ])
+            return NoteRefinerPass1Outputs(
                 onsetLogits: try Self.read(out, "onset_logits", rows: n, cols: ScorerVocab.numOnsetClasses),
+                scaleLogits: try Self.read(out, "scale_logits", rows: 3, cols: nil),
+                staffLogits: try Self.read(out, "staff_logits", rows: n, cols: 2))
+        }
+    }
+
+    func noteRefinerPass2(x: [Float], mask: [Float]) throws -> NoteRefinerPass2Outputs {
+        let n = ScorerVocab.m2WindowNotes
+        return try autoreleasepool {
+            let out = try Self.predict(pass2Model, [
+                "x": try Self.multiArray(x, shape: [1, n, ScorerVocab.m2Pass2Dim]),
+                "valid_mask": try Self.multiArray(mask, shape: [1, n]),
+            ])
+            return NoteRefinerPass2Outputs(
+                durationLogQ: try Self.read(out, "duration_log_q", rows: n, cols: nil),
                 durationLogits: try Self.read(out, "duration_logits", rows: n, cols: ScorerVocab.numDurationClasses),
-                staffLogits: try Self.read(out, "staff_logits", rows: n, cols: 2),
+                spellingLogits: try Self.read(out, "spelling_logits", rows: n, cols: ScorerVocab.numSpellingSteps),
                 voiceLogits: try Self.read(out, "voice_logits", rows: n, cols: ScorerVocab.m2VoiceLogits))
         }
     }
