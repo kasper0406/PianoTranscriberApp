@@ -37,6 +37,9 @@ final class TranscriptionRecord {
     /// library offers to transcribe it instead of opening the player. The default lets stores
     /// written before this property existed open unchanged (all their records are transcribed).
     var isTranscribed: Bool = true
+    /// The user's sheet music corrections (`ScoreCorrections.encoded()`), nil for none. Optional
+    /// so stores written before it existed open unchanged.
+    var scoreCorrections: Data?
 
     var source: TranscriptionSource {
         TranscriptionSource(rawValue: sourceRawValue) ?? .imported

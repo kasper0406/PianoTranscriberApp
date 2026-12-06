@@ -681,10 +681,12 @@ enum NoteRefinerDecoding {
     /// Pass-1 windows, Pass-1 stitching and onset / staff decoding, the global key, Pass-2 windows, Pass-2
     /// stitching, durations and quantised notes. `notes` / `pedals` in reference order; `pass1(x, mask)` and
     /// `pass2(x, mask)` run one window; `keySignature(notes)` is `estimate_key_signature`.
-    /// Returns nil for an empty piece.
+    /// `keyOverrides` (bars, from a correction UI) give the notes in their bars that key instead of the
+    /// global one in the Pass-2 features. Returns nil for an empty piece.
     static func predict(notes: [ScorerNote], pedals: [ScorerPedal], grid: BeatGrid, offsetSemantics: Double,
                         pass1: ([Float], [Float]) throws -> NoteRefinerPass1Outputs,
                         keySignature: ([ScorerNote]) -> (fifths: Int, mode: String),
+                        keyOverrides: [KeySegment] = [],
                         pass2: ([Float], [Float]) throws -> NoteRefinerPass2Outputs) rethrows -> NoteRefinerPrediction? {
         let n = notes.count
         guard n > 0 else { return nil }
@@ -699,8 +701,16 @@ enum NoteRefinerDecoding {
         let onsets = decodeOnsets(notes: notes, beatPos: g.beatPos, onsetLogits: p1.onsetLogits, grid: grid)
         let staffIDs = decodeStaves(notes: notes, onsetBeats: onsets.onsetBeats, staffLogits: p1.staffLogits)
         let key = keySignature(notes)
+        var noteKeys: [ScoreKey]?
+        if !keyOverrides.isEmpty {
+            let global = ScoreKey(fifths: key.fifths, mode: key.mode)
+            noteKeys = onsets.onsetBeats.map { beat in
+                let bar = max(0, grid.barAndBeat(beat).measure - 1)
+                return keyOverrides.last { $0.startBar <= bar && bar < $0.endBar }.map { ScoreKey(fifths: $0.fifths, mode: $0.mode) } ?? global
+            }
+        }
         let extra = NoteRefinerFeatures.pass2ExtraFeatures(notes, grid: grid, onsetBeats: onsets.onsetBeats, staffIDs: staffIDs,
-                                                           keyFifths: key.fifths, keyMode: key.mode)
+                                                           keyFifths: key.fifths, keyMode: key.mode, noteKeys: noteKeys)
         let out2 = try zip(starts, x1).map { s, w in
             try pass2(NoteRefinerFeatures.pass2Window(pass1X: w.x, extra: extra, start: s), w.mask)
         }

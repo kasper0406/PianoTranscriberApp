@@ -9,6 +9,7 @@
 //
 
 import CoreML
+import CryptoKit
 import Foundation
 import os
 
@@ -126,12 +127,35 @@ enum SheetMusicPipeline {
         }
     }
 
-    /// Runs the full pipeline. `progress` is called synchronously from the calling thread. `locks` are
-    /// user corrections in the input's time frame (none yet; kept for a correction UI).
+    /// Runs the full pipeline. `progress` is called synchronously from the calling thread. `locks` and
+    /// `keyOverrides` are user corrections in the input's time frame.
     static func score(notes: [ScorerNote], pedals: [ScorerPedal], title: String, composer: String = "",
                       calibration: ScorerCalibration, runner: ScoreModelRunner, locks: [ReconcilerLock] = [],
-                      trace: SheetMusicTrace? = nil,
+                      keyOverrides: [KeyOverride] = [], trace: SheetMusicTrace? = nil,
                       progress: (SheetMusicProgress) -> Void = { _ in }) throws -> ScoreResult {
+        let beats = try findBeats(notes: notes, pedals: pedals, calibration: calibration, runner: runner, trace: trace,
+                                  progress: progress)
+        return try score(beats, title: title, composer: composer, calibration: calibration, runner: runner, locks: locks,
+                         keyOverrides: keyOverrides, trace: trace, progress: progress)
+    }
+
+    /// Everything before the reconciler: no correction changes it, so a correction UI keeps it
+    /// and re-runs only `score(_:...)`.
+    struct FoundBeats: Sendable {
+        /// Sanitized, sorted and trimmed input; everything later runs in this time frame.
+        var notes: [ScorerNote]
+        var pedals: [ScorerPedal]
+        var trimOffsetSec: Double
+        /// 50 Hz frames of the Model 1 input.
+        var frames: Int
+        var emissions: BeatEmissions
+    }
+
+    /// Validation, silence trimming and Model 1 (50 Hz frame features, overlapping 30.72 s windows,
+    /// stitched emissions).
+    static func findBeats(notes: [ScorerNote], pedals: [ScorerPedal], calibration: ScorerCalibration,
+                          runner: ScoreModelRunner, trace: SheetMusicTrace? = nil,
+                          progress: (SheetMusicProgress) -> Void = { _ in }) throws -> FoundBeats {
         try validate(notes: notes, pedals: pedals)
         try Task.checkCancellation()
         // Sanitize, sort and trim leading silence; everything below runs in the trimmed time frame.
@@ -140,12 +164,9 @@ enum SheetMusicPipeline {
         trace?.trimOffsetSec = work.trimOffsetSec
         trace?.workNotes = work.notes
 
-        // Model 1: 50 Hz frame features → overlapping 30.72 s windows → stitched emissions.
         progress(.findingBeats(0))
         let x = BeatTrackerFeatures.encodePieceFrames(notes: work.notes, pedals: work.pedals, offsetSemantics: offsetSemantics)
         try Task.checkCancellation()
-        let workLocks = locks.isEmpty ? [] : SilenceTrimming.shiftLocks(
-            locks, deltaSec: -work.trimOffsetSec, activeHorizonSec: Double(x.rows) * ScorerVocab.frameHopSec)
         let global = BeatTrackerFeatures.globalContext(x)
         trace?.beatTrackerFeatures = x
         let starts = BeatTrackerFeatures.windowStarts(totalFrames: x.rows)
@@ -161,21 +182,26 @@ enum SheetMusicPipeline {
         try Task.checkCancellation()
         let emissions = BeatTrackerStitching.stitch(m1Outputs, totalFrames: x.rows, calibration: calibration)
         trace?.emissions = emissions
+        return FoundBeats(notes: work.notes, pedals: work.pedals, trimOffsetSec: work.trimOffsetSec, frames: x.rows,
+                          emissions: emissions)
+    }
+
+    /// Reconciler, BeatMetre refiner, Model 2, voices, keys and spelling from the Model 1 emissions.
+    static func score(_ beats: FoundBeats, title: String, composer: String = "", calibration: ScorerCalibration,
+                      runner: ScoreModelRunner, locks: [ReconcilerLock] = [], keyOverrides: [KeyOverride] = [],
+                      trace: SheetMusicTrace? = nil, progress: (SheetMusicProgress) -> Void = { _ in }) throws -> ScoreResult {
+        let work = (notes: beats.notes, pedals: beats.pedals, trimOffsetSec: beats.trimOffsetSec)
+        let emissions = beats.emissions
+        let workLocks = locks.isEmpty ? [] : SilenceTrimming.shiftLocks(
+            locks, deltaSec: -work.trimOffsetSec, activeHorizonSec: Double(beats.frames) * ScorerVocab.frameHopSec)
 
         // Reconciler, then the BeatMetre transformer refines bar phase, grouping and written metre.
         try Task.checkCancellation()
         progress(.placingBars)
         var grid = try Reconciler.reconcile(emissions, calibration: calibration, locks: workLocks)
         trace?.reconciledGrid = grid
-        let m1 = BeatMetreM1Inputs(frameCount: emissions.frames, eventProbs: emissions.eventProbs,
-                                   tokenCount: emissions.tokens, groupingLogits: emissions.groupingLogits,
-                                   writtenTSLogits: emissions.writtenTSLogits)
-        let bm = try BeatMetre.predict(notes: work.notes, pedals: work.pedals, beatsSec: grid.beatsSec, m1: m1) { x, mask in
-            try Task.checkCancellation()
-            return try runner.beatMetre(x: x, mask: mask)
-        }
-        trace?.beatMetre = bm
-        // Locks on bar lines or metre are the user's word: keep the reconciled grid as it is.
+        // Locks on bar lines or metre are the user's word: keep the reconciled grid as it is (and
+        // skip the BeatMetre network, whose predictions would go unused).
         let hasMetreOrPhaseLock = workLocks.contains {
             switch $0.kind {
             case .downbeat, .beat, .grouping, .writtenTS: true
@@ -183,12 +209,28 @@ enum SheetMusicPipeline {
             }
         }
         if !hasMetreOrPhaseLock {
+            let m1 = BeatMetreM1Inputs(frameCount: emissions.frames, eventProbs: emissions.eventProbs,
+                                       tokenCount: emissions.tokens, groupingLogits: emissions.groupingLogits,
+                                       writtenTSLogits: emissions.writtenTSLogits)
+            let bm = try BeatMetre.predict(notes: work.notes, pedals: work.pedals, beatsSec: grid.beatsSec, m1: m1) { x, mask in
+                try Task.checkCancellation()
+                return try runner.beatMetre(x: x, mask: mask)
+            }
+            trace?.beatMetre = bm
             grid = BeatMetre.refineGrid(grid, predictions: bm, m1: m1)
         }
         if grid.beatsSec.isEmpty {
             grid = fallbackGrid(work.notes, debug: grid.debug)
         }
         trace?.refinedGrid = grid
+
+        // User keys over the bars nearest their times (trimmed frame), for Pass 2 and the spelling.
+        let keyBars: [KeySegment] = keyOverrides.compactMap { o in
+            let t0 = o.timeSec - work.trimOffsetSec
+            let startBar = o.timeSec <= 0 ? 0 : grid.nearestBar(toSeconds: t0)
+            let endBar = o.endTimeSec.map { grid.nearestBar(toSeconds: $0 - work.trimOffsetSec) } ?? Int.max
+            return endBar > startBar ? KeySegment(startBar: startBar, endBar: endBar, fifths: o.key.fifths, mode: o.key.mode) : nil
+        }
 
         // Model 2: Pass 1 (onsets, staves) and Pass 2 (durations, voices, spelling) over 512-note windows.
         let m2Windows = 2 * NoteRefinerFeatures.windowStarts(noteCount: work.notes.count).count
@@ -206,6 +248,7 @@ enum SheetMusicPipeline {
                 return try runner.noteRefinerPass1(x: x, mask: mask)
             },
             keySignature: { KeyEstimation.estimate($0) },
+            keyOverrides: keyBars,
             pass2: { x, mask in
                 try Task.checkCancellation()
                 defer { m2Step() }
@@ -219,7 +262,7 @@ enum SheetMusicPipeline {
         VoiceDecoding.assignVoicesStructured(&qnotes, edgeSum: m2.pass2.edgeSum, edgeWeight: m2.pass2.edgeWeight,
                                              vSpec: m2.pass2.voiceSpec)
         let key = PitchSpeller.spellWithKeySegments(&qnotes, stitchedSpellingLogits: m2.pass2.spellingLogits,
-                                                    keyFifths: m2.keyFifths, keyMode: m2.keyMode)
+                                                    keyFifths: m2.keyFifths, keyMode: m2.keyMode, keyOverrides: keyBars)
         let result = ScoreResult(
             grid: grid, keyFifths: key.openFifths, keyMode: key.openMode, notes: qnotes,
             pedalLines: PedalLines.simplify(work.pedals, grid: grid), title: title, composer: composer,
@@ -412,10 +455,93 @@ final class CoreMLScoreModels: ScoreModelRunner, @unchecked Sendable {
     }
 }
 
+// MARK: - Memoised model outputs
+
+/// Remembers the outputs of the BeatMetre and note refiner networks by a digest of their inputs, so
+/// re-scoring after a correction runs only the windows whose inputs changed (a key correction, for
+/// example, changes only the Pass 2 inputs). The networks are deterministic for a given compute
+/// unit, so a remembered output is the output the network would give again.
+final class MemoizingScoreModelRunner: ScoreModelRunner, @unchecked Sendable {
+    let base: ScoreModelRunner
+    /// Entries per network before the oldest half is dropped.
+    private let capacity: Int
+    private var beatMetreOutputs = Memo<BeatMetreWindowOutputs>()
+    private var pass1Outputs = Memo<NoteRefinerPass1Outputs>()
+    private var pass2Outputs = Memo<NoteRefinerPass2Outputs>()
+    private(set) var hits = 0
+    private(set) var misses = 0
+
+    private struct Memo<Value> {
+        var values: [SHA256Digest: Value] = [:]
+        var order: [SHA256Digest] = []
+    }
+
+    init(_ base: ScoreModelRunner, capacity: Int = 256) {
+        self.base = base
+        self.capacity = capacity
+    }
+
+    private static func digest(_ x: [Float], _ mask: [Float]) -> SHA256Digest {
+        var hasher = SHA256()
+        x.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        mask.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        return hasher.finalize()
+    }
+
+    private func cached<Value>(_ memo: inout Memo<Value>, _ x: [Float], _ mask: [Float], _ run: () throws -> Value) rethrows -> Value {
+        let key = Self.digest(x, mask)
+        if let value = memo.values[key] {
+            hits += 1
+            return value
+        }
+        misses += 1
+        let value = try run()
+        memo.values[key] = value
+        memo.order.append(key)
+        if memo.order.count > capacity {
+            for old in memo.order.prefix(capacity / 2) { memo.values[old] = nil }
+            memo.order.removeFirst(capacity / 2)
+        }
+        return value
+    }
+
+    func beatTracker(x: [Float], mask: [Float], globalX: [Float], globalMask: [Float]) throws -> BeatTrackerWindowOutputs {
+        try base.beatTracker(x: x, mask: mask, globalX: globalX, globalMask: globalMask)
+    }
+
+    func beatMetre(x: [Float], mask: [Float]) throws -> BeatMetreWindowOutputs {
+        try cached(&beatMetreOutputs, x, mask) { try base.beatMetre(x: x, mask: mask) }
+    }
+
+    func noteRefinerPass1(x: [Float], mask: [Float]) throws -> NoteRefinerPass1Outputs {
+        try cached(&pass1Outputs, x, mask) { try base.noteRefinerPass1(x: x, mask: mask) }
+    }
+
+    func noteRefinerPass2(x: [Float], mask: [Float]) throws -> NoteRefinerPass2Outputs {
+        try cached(&pass2Outputs, x, mask) { try base.noteRefinerPass2(x: x, mask: mask) }
+    }
+}
+
 // MARK: - Engine
 
+/// A transcription scored with the user's corrections, ready to show and share.
+struct ScoredSheet: Sendable {
+    var result: ScoreResult
+    /// The MusicXML document (byte-identical to the uncorrected writer output without corrections).
+    var document: String
+    var corrections: ScoreCorrections
+    var sections: [ScoreSection]
+    /// The estimated clefs before any pinned clef.
+    var autoClefs: [Int: [MusicXMLWriter.ClefSegment]]
+    var evidence: ScoreEvidence
+    /// Wall-clock time of this scoring.
+    var seconds: Double
+}
+
 /// Runs the scorer off the main thread; loads the models once and falls back to the CPU if
-/// another compute unit fails or returns non-finite values.
+/// another compute unit fails or returns non-finite values. Keeps the beat tracker's output for
+/// the transcription it last scored, and the other networks' outputs by input, so re-scoring after
+/// a correction only re-runs what the correction changes.
 actor SheetMusicEngine {
     static let shared = SheetMusicEngine()
 
@@ -442,15 +568,28 @@ actor SheetMusicEngine {
         var computeUnits: MLComputeUnits
         var seconds: Double
         var usedCPUFallback: Bool
+        /// True when the beat tracker's output was reused.
+        var reusedBeats: Bool
     }
 
     private let computeUnits: MLComputeUnits
-    private var models: CoreMLScoreModels?
+    private var models: MemoizingScoreModelRunner?
+    private var modelUnits: MLComputeUnits?
     private var calibration: ScorerCalibration?
+    /// Model 1 output for the transcription scored last (by `Transcription.id`).
+    private var beats: (transcription: UUID, beats: SheetMusicPipeline.FoundBeats)?
     private(set) var lastTimings: Timings?
 
     init(computeUnits: MLComputeUnits = SheetMusicEngine.defaultComputeUnits) {
         self.computeUnits = computeUnits
+    }
+
+    /// At least four beats, at no less than 20 beats per minute (the slowest tempo the writer marks).
+    static func isUsable(_ grid: BeatGrid) -> Bool {
+        let beats = grid.beatsSec
+        guard beats.count >= 4 else { return false }
+        let intervals = zip(beats.dropFirst(), beats).map { $0 - $1 }.sorted()
+        return intervals[intervals.count / 2] <= 3.0
     }
 
     static func loadCalibration(bundle: Bundle = .main) throws -> ScorerCalibration {
@@ -463,13 +602,12 @@ actor SheetMusicEngine {
     /// Scores `transcription` and writes the MusicXML document, all off the main actor.
     func musicXML(for transcription: Transcription, title: String,
                   progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> String {
-        let result = try await score(transcription, title: title, progress: progress)
-        try Task.checkCancellation()
-        return MusicXMLWriter.document(for: result)
+        try await sheet(for: transcription, title: title, progress: progress).document
     }
 
-    func score(_ transcription: Transcription, title: String,
-               progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> ScoreResult {
+    /// Scores `transcription` with `corrections` applied and writes the document.
+    func sheet(for transcription: Transcription, title: String, corrections: ScoreCorrections = ScoreCorrections(),
+               progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> ScoredSheet {
         // A request cancelled while queued behind another should not load models or encode features.
         try Task.checkCancellation()
         let (notes, pedals) = SheetMusicPipeline.notes(from: transcription)
@@ -478,29 +616,68 @@ actor SheetMusicEngine {
         self.calibration = calibration
         let started = ContinuousClock.now
         // After a CPU fallback the cached models are CPU-only; report and retry by what actually runs.
-        var units = models?.computeUnits ?? computeUnits
+        var units = modelUnits ?? computeUnits
         var usedFallback = false
-        var result: ScoreResult
+        let reusedBeats = beats?.transcription == transcription.id
+        let locks = corrections.locks()
+        let keyOverrides = corrections.keyOverrides()
+
+        func run(_ models: MemoizingScoreModelRunner) throws -> (SheetMusicPipeline.FoundBeats, ScoreResult) {
+            let found: SheetMusicPipeline.FoundBeats
+            if let cached = beats, cached.transcription == transcription.id {
+                found = cached.beats
+            } else {
+                found = try SheetMusicPipeline.findBeats(notes: notes, pedals: pedals, calibration: calibration,
+                                                        runner: models, progress: progress)
+                beats = (transcription.id, found)
+            }
+            let result = try SheetMusicPipeline.score(found, title: title, calibration: calibration, runner: models,
+                                                      locks: locks, keyOverrides: keyOverrides, progress: progress)
+            return (found, result)
+        }
+
+        var output: (SheetMusicPipeline.FoundBeats, ScoreResult)
         do {
-            let models = try models ?? CoreMLScoreModels(computeUnits: units)
+            let models = try models ?? MemoizingScoreModelRunner(CoreMLScoreModels(computeUnits: units))
             self.models = models
+            modelUnits = units
             try Task.checkCancellation()
-            result = try SheetMusicPipeline.score(notes: notes, pedals: pedals, title: title, calibration: calibration,
-                                                  runner: models, progress: progress)
+            output = try run(models)
         } catch let error as SheetMusicError where units != .cpuOnly && error.isModelFailure {
             Self.logger.warning("Sheet music failed on \(TranscriptionEngine.describe(units), privacy: .public) (\(error.localizedDescription, privacy: .public)); retrying on cpuOnly")
             try Task.checkCancellation()
             units = .cpuOnly
             usedFallback = true
-            let models = try CoreMLScoreModels(computeUnits: .cpuOnly)
+            let models = MemoizingScoreModelRunner(try CoreMLScoreModels(computeUnits: .cpuOnly))
             self.models = models
-            result = try SheetMusicPipeline.score(notes: notes, pedals: pedals, title: title, calibration: calibration,
-                                                  runner: models, progress: progress)
+            modelUnits = .cpuOnly
+            beats = nil
+            output = try run(models)
         }
+        let (found, result) = output
+        try Task.checkCancellation()
+        // Locks can leave the reconciler a grid with almost no beats (a beat scale the tempo
+        // range can't take): that doesn't fit the beats either.
+        if !locks.isEmpty && !Self.isUsable(result.grid) {
+            throw ReconcilerError.infeasibleLocks
+        }
+        let autoClefs = MusicXMLWriter.estimateClefSegments(for: result)
+        let sections = ScoreSection.derive(result: result, corrections: corrections, autoClefs: autoClefs)
+        let document: String
+        if let clefs = corrections.clefSegments(sections: sections, autoClefs: autoClefs) {
+            document = try MusicXMLWriter.document(for: result, clefSegments: clefs)
+        } else {
+            document = MusicXMLWriter.document(for: result)
+        }
+        let evidence = ScoreEvidence(
+            writtenTSProbs: BeatMetre.softmax(found.emissions.writtenTSLogits, cols: ScorerVocab.numWrittenTS),
+            tokens: found.emissions.tokens, trimOffsetSec: found.trimOffsetSec, notes: notes)
+
         let elapsed = ContinuousClock.now - started
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-        lastTimings = Timings(computeUnits: units, seconds: seconds, usedCPUFallback: usedFallback)
-        Self.logger.info("Scored: notes=\(notes.count) computeUnits=\(TranscriptionEngine.describe(units), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) cpuFallback=\(usedFallback)")
-        return result
+        lastTimings = Timings(computeUnits: units, seconds: seconds, usedCPUFallback: usedFallback, reusedBeats: reusedBeats)
+        Self.logger.notice("Scored: notes=\(notes.count) computeUnits=\(TranscriptionEngine.describe(units), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) cpuFallback=\(usedFallback) reusedBeats=\(reusedBeats) locks=\(locks.count) keys=\(keyOverrides.count) memoHits=\(self.models?.hits ?? 0) memoMisses=\(self.models?.misses ?? 0)")
+        return ScoredSheet(result: result, document: document, corrections: corrections, sections: sections,
+                           autoClefs: autoClefs, evidence: evidence, seconds: seconds)
     }
 }

@@ -79,6 +79,7 @@
 		C0DEC0DE0000000000000075 /* ScorerReconciler.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */; };
 		C0DEC0DE0000000000000077 /* SheetMusicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000076 /* SheetMusicTests.swift */; };
 		C0DEC0DE0000000000000079 /* SheetMusicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000078 /* SheetMusicView.swift */; };
+		C0DEC0DE000000000000008B /* ScoreCorrections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000008A /* ScoreCorrections.swift */; };
 		C0DEC0DE000000000000007B /* MusicXMLExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000007A /* MusicXMLExport.swift */; };
 		C0DEC0DE000000000000007D /* ScorePDFRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000007C /* ScorePDFRenderer.swift */; };
 		C0DEC0DE000000000000007F /* MidiToScore_BeatMetre.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000007E /* MidiToScore_BeatMetre.mlpackage */; };
@@ -186,6 +187,7 @@
 		C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ScorerReconciler.xcframework; path = model_utils/ScorerReconciler.xcframework; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000076 /* SheetMusicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicTests.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000078 /* SheetMusicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicView.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000008A /* ScoreCorrections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreCorrections.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000007A /* MusicXMLExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLExport.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000007C /* ScorePDFRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScorePDFRenderer.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000007E /* MidiToScore_BeatMetre.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_BeatMetre.mlpackage; sourceTree = "<group>"; };
@@ -390,6 +392,7 @@
 				C0DEC0DE000000000000007C /* ScorePDFRenderer.swift */,
 				C0DEC0DE000000000000007A /* MusicXMLExport.swift */,
 				C0DEC0DE0000000000000078 /* SheetMusicView.swift */,
+				C0DEC0DE000000000000008A /* ScoreCorrections.swift */,
 				C0DEC0DE0000000000000069 /* SheetMusicScorer.swift */,
 				C0DEC0DE0000000000000067 /* MusicXMLWriter.swift */,
 				C0DEC0DE0000000000000065 /* KeyAndSpelling.swift */,
@@ -549,6 +552,7 @@
 				C0DEC0DE000000000000007D /* ScorePDFRenderer.swift in Sources */,
 				C0DEC0DE000000000000007B /* MusicXMLExport.swift in Sources */,
 				C0DEC0DE0000000000000079 /* SheetMusicView.swift in Sources */,
+				C0DEC0DE000000000000008B /* ScoreCorrections.swift in Sources */,
 				C0DEC0DE000000000000006E /* MidiToScore_NoteRefinerPass1.mlpackage in Sources */,
 				C0DEC0DE000000000000006C /* MidiToScore_BeatTracker.mlpackage in Sources */,
 				C0DEC0DE000000000000006A /* SheetMusicScorer.swift in Sources */,

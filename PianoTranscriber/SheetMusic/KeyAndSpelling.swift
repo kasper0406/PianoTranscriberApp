@@ -82,6 +82,36 @@ enum KeyEstimation {
         return (bestFifths, bestMode)
     }
 
+    /// The correlations `estimate` compares, for every key: `[0..<12]` major and `[12..<24]` minor
+    /// on tonic pitch class 0...11. Nil without notes or pitch variety. Not part of the reference
+    /// pipeline; the correction UI orders its key choices by it.
+    static func profileCorrelations(_ notes: [ScorerNote]) -> [Double]? {
+        guard !notes.isEmpty else { return nil }
+        var pcWeights = [Double](repeating: 0, count: 12)
+        let tMin = notes.map(\.onset).min()!
+        let tMax = notes.map(\.onset).max()!
+        for n in notes {
+            let dur = min(max(n.duration, 0.05), 1.5)
+            let velW = 0.5 + 0.5 * (Double(max(1, min(127, n.velocity))) / 127.0)
+            let bassW = n.pitch < 52 ? 1.25 : 1.0
+            let cadenceW = (n.onset >= tMax - 2.0 || n.onset <= tMin + 2.0) ? 1.5 : 1.0
+            pcWeights[pythonModulo(n.pitch, 12)] += dur * velW * bassW * cadenceW
+        }
+        let mean = numpyMean(pcWeights)
+        let centred = pcWeights.map { $0 - mean }
+        let std = dot(centred, centred).squareRoot()
+        guard std > 1e-12 else { return nil }
+        return profileScores(centred.map { $0 / std })
+    }
+
+    /// `segments` with the user's keys written over their bars (`overrides` may run past the end).
+    static func applying(_ overrides: [KeySegment], to segments: [KeySegment]) -> [KeySegment] {
+        guard !overrides.isEmpty, !segments.isEmpty else { return segments }
+        let base = segments.map { (start: $0.startBar, end: $0.endBar, value: ScoreKey(fifths: $0.fifths, mode: $0.mode)) }
+        let patches = overrides.map { (start: $0.startBar, end: $0.endBar, value: ScoreKey(fifths: $0.fifths, mode: $0.mode)) }
+        return BarRuns.overlay(base, patches).map { KeySegment(startBar: $0.start, endBar: $0.end, fifths: $0.value.fifths, mode: $0.value.mode) }
+    }
+
     // MARK: Key segments (`estimate_key_segments`)
 
     /// `_KEY_STATES`: 0..11 major on tonic 0..11, 12..23 minor on tonic 0..11, as `(mode, fifths)`.
@@ -492,15 +522,21 @@ enum PitchSpeller {
     /// the spellings with the opening key and writes step/alter/octave into `qnotes`.
     /// Returns the segments, the opening key (the score's key), the per-note key fifths (only with
     /// more than one segment) and the effective logits.
+    ///
+    /// `keyOverrides` (bars, from a correction UI) replace the estimated segments over their bars
+    /// before spelling, and their notes get the local-key tie-break whenever their key differs
+    /// from `keyFifths`. A pinned key is the user's word, so in its bars the notes that belong to
+    /// the key (its scale, plus the raised leading tone in minor) take the key's spelling; other
+    /// notes keep the model's spelling. Without overrides this is exactly the reference step.
     static func spellWithKeySegments(_ qnotes: inout [QuantizedNote], stitchedSpellingLogits: [Double],
-                                     keyFifths kf: Int, keyMode km: String)
+                                     keyFifths kf: Int, keyMode km: String, keyOverrides: [KeySegment] = [])
         -> (segments: [KeySegment], openFifths: Int, openMode: String, noteKeyFifths: [Int]?, effectiveLogits: [Double]) {
-        let segments = KeyEstimation.keySegments(qnotes, initialKey: (kf, km))
+        let segments = KeyEstimation.applying(keyOverrides, to: KeyEstimation.keySegments(qnotes, initialKey: (kf, km)))
         let openKF = segments.first?.fifths ?? kf
         let openKM = segments.first?.mode ?? km
         var logits = stitchedSpellingLogits
         var noteKFs: [Int]?
-        if segments.count > 1 {
+        if segments.count > 1 || !keyOverrides.isEmpty {
             let kfs = KeyEstimation.keyFifthsForNotes(qnotes, segments: segments, defaultFifths: openKF)
             noteKFs = kfs
             var stepTables: [Int: [Int]] = [:]
@@ -508,6 +544,13 @@ enum PitchSpeller {
                 let tbl = stepTables[kfs[idx]] ?? keySignaturePCToMorph(kfs[idx])
                 stepTables[kfs[idx]] = tbl
                 logits[idx * ScorerVocab.numSpellingSteps + tbl[pythonModulo(qn.pitch, 12)]] += 0.75
+            }
+            for (idx, qn) in qnotes.enumerated() {
+                let b0 = max(0, qn.measure - 1)
+                guard let pinned = keyOverrides.last(where: { $0.startBar <= b0 && b0 < $0.endBar }),
+                      let morph = inKeyMorphs(fifths: pinned.fifths, mode: pinned.mode)[pythonModulo(qn.pitch, 12)]
+                else { continue }
+                logits[idx * ScorerVocab.numSpellingSteps + morph] += userKeySpellingBonus
             }
         }
         let spellings = decodeNeural(qnotes.map(\.pitch), spellingLogits: logits, keyFifths: openKF)
@@ -517,6 +560,20 @@ enum PitchSpeller {
             qnotes[i].octave = spellings[i].octave
         }
         return (segments, openKF, openKM, noteKFs, logits)
+    }
+
+    /// Large enough to outweigh any spelling logit gap the model produces (gaps of up to about 17
+    /// were seen when a key far from the music is pinned).
+    static let userKeySpellingBonus = 1000.0
+
+    /// Spelling step (morph) of each pitch class that belongs to the key: the seven scale degrees
+    /// of the key signature and, for a minor key, the raised leading tone.
+    static func inKeyMorphs(fifths: Int, mode: String) -> [Int: Int] {
+        var out: [Int: Int] = [:]
+        var tpcs = Array((fifths - 1)...(fifths + 5))
+        if mode == "minor" { tpcs.append(fifths + 8) }
+        for tpc in tpcs { out[pythonModulo(7 * tpc, 12)] = pythonModulo(4 * tpc, 7) }
+        return out
     }
 
     /// Python `a // b` for ints.

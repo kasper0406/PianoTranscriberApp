@@ -266,8 +266,9 @@ enum NoteRefinerFeatures {
 
     /// `build_pass2_extra_features(..., window_size=None)`: whole-piece `[n, 20]` Pass-2 extra features from the
     /// Pass-1 onsets (`decode_onsets_structured`), staves (`decode_staves_viterbi`, 0 = treble) and the global key.
+    /// `noteKeys` (one per note, from a correction UI) replaces the global key note by note.
     static func pass2ExtraFeatures(_ notes: [ScorerNote], grid: BeatGrid, onsetBeats ob: [Double], staffIDs: [Int],
-                                   keyFifths: Int, keyMode: String) -> FloatMatrix {
+                                   keyFifths: Int, keyMode: String, noteKeys: [ScoreKey]? = nil) -> FloatMatrix {
         let n = notes.count
         var extra = FloatMatrix(rows: n, cols: ScorerVocab.m2Pass2ExtraDim)
         guard n > 0 else { return extra }
@@ -420,6 +421,7 @@ enum NoteRefinerFeatures {
 
         let kfNorm = clip(Double(keyFifths) / 7.0, -1.0, 1.0)
         let kmVal: Float = keyMode.lowercased() == "minor" ? 1 : 0
+        precondition(noteKeys == nil || noteKeys!.count == n)
         for i in 0..<n {
             extra[i, 0] = Float(st[i])
             extra[i, 1] = Float(obFrac[i])
@@ -439,8 +441,13 @@ enum NoteRefinerFeatures {
             extra[i, 15] = Float(clip(bib[i] / npMaximum(1.0, bpb[i]), 0.0, 1.0))
             extra[i, 16] = distDB[i] < 1e-3 ? 1 : 0
             extra[i, 17] = distInt[i] < 1e-3 ? 1 : 0
-            extra[i, 18] = Float(kfNorm)
-            extra[i, 19] = kmVal
+            if let key = noteKeys?[i] {
+                extra[i, 18] = Float(clip(Double(key.fifths) / 7.0, -1.0, 1.0))
+                extra[i, 19] = key.mode.lowercased() == "minor" ? 1 : 0
+            } else {
+                extra[i, 18] = Float(kfNorm)
+                extra[i, 19] = kmVal
+            }
         }
         return extra
     }

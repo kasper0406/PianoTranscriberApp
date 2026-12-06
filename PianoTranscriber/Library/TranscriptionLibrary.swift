@@ -352,6 +352,15 @@ final class TranscriptionLibrary {
         try save()
     }
 
+    /// Stores the sheet music corrections with the record (none when they are empty).
+    func saveScoreCorrections(_ corrections: ScoreCorrections, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil else { return }
+        let data = corrections == ScoreCorrections() ? nil : try corrections.encoded()
+        guard data != record.scoreCorrections else { return }
+        record.scoreCorrections = data
+        try save()
+    }
+
     /// Deletes the record and its audio file.
     func delete(_ record: TranscriptionRecord) throws {
         let audioURL = audioURL(for: record)
