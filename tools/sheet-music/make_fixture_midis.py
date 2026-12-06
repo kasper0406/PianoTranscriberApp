@@ -7,6 +7,10 @@ lightly humanised performance in a different metre, with sustain pedal as CC64:
   waltz_3_4.mid  3/4, ~132 BPM, bass + after-beat chords, pedal per bar          (~45 s)
   jig_6_8.mid    6/8, dotted-quarter ~72 BPM, running eighths in both hands       (~40 s)
   etude_4_4.mid  4/4, ~96 BPM, 16th-note arpeggios over block chords, > 512 notes (~45 s)
+  modulation_4_4.mid
+                 4/4, 16 bars of C major at ~96 BPM, then 16 bars of E-flat major at ~138 BPM
+                 whose last 8 bars put the left hand above middle C: exercises mid-piece key,
+                 tempo and clef changes                                            (~70 s)
 
 Usage: python make_fixture_midis.py OUTPUT_DIR
 """
@@ -144,12 +148,41 @@ def etude(path: Path) -> None:
     perf.write(path)
 
 
+def modulation(path: Path) -> None:
+    perf = Performance(seed=12)
+    first = tempo_curve(16 * 4 + 6, 60 / 96, perf.rng, 0.006)[: 16 * 4]  # drop the ritardando
+    second = tempo_curve(16 * 4, 60 / 138, perf.rng, 0.006)
+    beats = np.concatenate((first, first[-1] + 60 / 96 + (second - second[0])))
+    # I - vi - IV - V, in C major then E-flat major (key signatures 0 and -3).
+    progressions = [
+        [[48, 60, 64, 67], [45, 60, 64, 69], [41, 60, 65, 69], [43, 59, 62, 67]],
+        [[51, 63, 67, 70], [48, 63, 67, 72], [44, 63, 68, 72], [46, 62, 65, 70]],
+    ]
+    for b in range(32):
+        bass, *chord = progressions[b // 16][b % 4]
+        high_left = b >= 24
+        for q in range(4):
+            bi = 4 * b + q
+            t0, t1 = beats[bi], beats[bi + 1]
+            if q in (0, 2):
+                left = [p + 12 for p in chord] if high_left else [bass, bass + 7]
+                for p in left:
+                    perf.note(t0, (beats[bi + 2] - t0) * 0.9, p, 58)
+            # Melody: chord tones an octave up, in eighths.
+            e = (t1 - t0) / 2
+            for k in range(2):
+                perf.note(t0 + k * e, e, chord[(q + k) % 3] + 12, 76 if k == 0 else 62)
+        perf.pedal(beats[4 * b], beats[4 * b + 4])
+    perf.write(path)
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     waltz(out / "waltz_3_4.mid")
     jig(out / "jig_6_8.mid")
     etude(out / "etude_4_4.mid")
+    modulation(out / "modulation_4_4.mid")
     for p in sorted(out.glob("*.mid")):
         print(p)
 

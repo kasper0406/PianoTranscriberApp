@@ -2,373 +2,577 @@
  "cpu": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.05692547559738159,
+    "max_abs": 0.04015922546386719,
     "argmax_agree": [
-     14842,
-     14846
+     20986,
+     20992
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.03043365478515625,
+    "max_abs": 0.028847455978393555,
     "argmax_agree": [
-     3712,
-     3713
+     10488,
+     10497
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.10518455505371094,
+    "max_abs": 0.10814952850341797,
     "argmax_agree": [
-     14770,
-     14846
+     20852,
+     20992
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.02934587001800537,
+    "max_abs": 0.03106226772069931,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.03518962860107422,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.007702574133872986,
+    "max_abs": 0.00844649225473404,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.05965232849121094,
+    "max_abs": 0.0754547119140625,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.03450751304626465,
+    "max_abs": 0.030560970306396484,
     "argmax_agree": [
-     3708,
-     3713
+     10493,
+     10497
     ]
    },
-   "m2.duration_log_q": {
-    "max_abs": 0.014777421951293945,
+   "bm.downbeat_logits": {
+    "max_abs": 0.15043044090270996,
     "argmax_agree": [
      0,
      0
     ]
    },
-   "m2.duration_logits": {
-    "max_abs": 0.08884525299072266,
+   "bm.grouping_logits": {
+    "max_abs": 0.02829265594482422,
     "argmax_agree": [
-     1848,
-     1850
+     418,
+     419
     ]
    },
-   "m2.onset_logits": {
-    "max_abs": 0.08411598205566406,
+   "bm.octave_logits": {
+    "max_abs": 0.017563343048095703,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.staff_logits": {
-    "max_abs": 0.051987648010253906,
+   "bm.written_ts_logits": {
+    "max_abs": 0.024711132049560547,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.voice_logits": {
-    "max_abs": 0.13731956481933594,
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.07738685607910156,
     "argmax_agree": [
-     1797,
-     1850
+     2193,
+     2193
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.03849458694458008,
+    "argmax_agree": [
+     6,
+     6
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.05135393142700195,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.012525558471679688,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.10548210144042969,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.09780120849609375,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.14480972290039062,
+    "argmax_agree": [
+     2161,
+     2193
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 16.82866655755788,
-   "m2": 17.834790982306004
+   "m1": 41.413104510866106,
+   "bm": 34.98191596008837,
+   "m2_pass1": 10.668729490134865,
+   "m2_pass2": 14.380624983459711
   }
  },
  "gpu": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.00984954833984375,
+    "max_abs": 0.006130218505859375,
     "argmax_agree": [
-     14846,
-     14846
+     20989,
+     20992
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.003058314323425293,
+    "max_abs": 0.004016280174255371,
     "argmax_agree": [
-     3712,
-     3713
+     10497,
+     10497
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.01945781707763672,
+    "max_abs": 0.0128631591796875,
     "argmax_agree": [
-     14820,
-     14846
+     20958,
+     20992
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.004079043865203857,
+    "max_abs": 0.004698276519775391,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.006275951862335205,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.001524258404970169,
+    "max_abs": 0.0015282630920410156,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.007090568542480469,
+    "max_abs": 0.00885772705078125,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.003451526165008545,
+    "max_abs": 0.004332304000854492,
     "argmax_agree": [
-     3713,
-     3713
+     10497,
+     10497
     ]
    },
-   "m2.duration_log_q": {
-    "max_abs": 0.0024437308311462402,
+   "bm.downbeat_logits": {
+    "max_abs": 0.03385615348815918,
     "argmax_agree": [
      0,
      0
     ]
    },
-   "m2.duration_logits": {
-    "max_abs": 0.014749646186828613,
+   "bm.grouping_logits": {
+    "max_abs": 0.004197597503662109,
     "argmax_agree": [
-     1849,
-     1850
+     419,
+     419
     ]
    },
-   "m2.onset_logits": {
-    "max_abs": 0.013708829879760742,
+   "bm.octave_logits": {
+    "max_abs": 0.0026989132165908813,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.staff_logits": {
-    "max_abs": 0.008675336837768555,
+   "bm.written_ts_logits": {
+    "max_abs": 0.004328012466430664,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.voice_logits": {
-    "max_abs": 0.036037445068359375,
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.014142543077468872,
     "argmax_agree": [
-     1844,
-     1850
+     2193,
+     2193
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.004961490631103516,
+    "argmax_agree": [
+     6,
+     6
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.009981632232666016,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.0029377341270446777,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.03587913513183594,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.02882671356201172,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.03740978240966797,
+    "argmax_agree": [
+     2184,
+     2193
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 8.359082974493504,
-   "m2": 6.300125038251281
+   "m1": 4.991083522327244,
+   "bm": 2.2548340493813157,
+   "m2_pass1": 1.8958960426971316,
+   "m2_pass2": 2.3296669824048877
   }
  },
  "ane": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.04071378707885742,
+    "max_abs": 0.02950882911682129,
     "argmax_agree": [
-     14843,
-     14846
+     20988,
+     20992
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.010788321495056152,
+    "max_abs": 0.01789546012878418,
     "argmax_agree": [
-     3710,
-     3713
+     10481,
+     10497
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.04994678497314453,
+    "max_abs": 0.07054018974304199,
     "argmax_agree": [
-     14793,
-     14846
+     20870,
+     20992
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.013049852102994919,
+    "max_abs": 0.03920908272266388,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.031208515167236328,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.00563959963619709,
+    "max_abs": 0.008141320198774338,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.01882648468017578,
+    "max_abs": 0.03455018997192383,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.014211416244506836,
+    "max_abs": 0.01958298683166504,
     "argmax_agree": [
-     3713,
-     3713
+     10490,
+     10497
     ]
    },
-   "m2.duration_log_q": {
-    "max_abs": 0.0073855966329574585,
+   "bm.downbeat_logits": {
+    "max_abs": 0.13494694232940674,
     "argmax_agree": [
      0,
      0
     ]
    },
-   "m2.duration_logits": {
-    "max_abs": 0.0510411262512207,
+   "bm.grouping_logits": {
+    "max_abs": 0.008120238780975342,
     "argmax_agree": [
-     1848,
-     1850
+     418,
+     419
     ]
    },
-   "m2.onset_logits": {
-    "max_abs": 0.03615975379943848,
+   "bm.octave_logits": {
+    "max_abs": 0.008054018020629883,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.staff_logits": {
-    "max_abs": 0.025568008422851562,
+   "bm.written_ts_logits": {
+    "max_abs": 0.00887298583984375,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.voice_logits": {
-    "max_abs": 0.08775997161865234,
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.04023432731628418,
     "argmax_agree": [
-     1828,
-     1850
+     2193,
+     2193
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.008013248443603516,
+    "argmax_agree": [
+     6,
+     6
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.026588916778564453,
+    "argmax_agree": [
+     2192,
+     2193
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.007802799344062805,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.05493354797363281,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.08251667022705078,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.12912797927856445,
+    "argmax_agree": [
+     2175,
+     2193
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 4.346958477981389,
-   "m2": 2.932750037871301
+   "m1": 9.302562510129064,
+   "bm": 4.586375085636973,
+   "m2_pass1": 1.8632709980010986,
+   "m2_pass2": 2.5439790333621204
   }
  },
  "all": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.04071378707885742,
+    "max_abs": 0.006130218505859375,
     "argmax_agree": [
-     14843,
-     14846
+     20989,
+     20992
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.010788321495056152,
+    "max_abs": 0.004016280174255371,
     "argmax_agree": [
-     3710,
-     3713
+     10497,
+     10497
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.04994678497314453,
+    "max_abs": 0.0128631591796875,
     "argmax_agree": [
-     14793,
-     14846
+     20958,
+     20992
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.013049852102994919,
+    "max_abs": 0.004698276519775391,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.006275951862335205,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.00563959963619709,
+    "max_abs": 0.0015282630920410156,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.01882648468017578,
+    "max_abs": 0.00885772705078125,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.014211416244506836,
+    "max_abs": 0.004332304000854492,
     "argmax_agree": [
-     3713,
-     3713
+     10497,
+     10497
     ]
    },
-   "m2.duration_log_q": {
-    "max_abs": 0.0024437308311462402,
+   "bm.downbeat_logits": {
+    "max_abs": 0.03385615348815918,
     "argmax_agree": [
      0,
      0
     ]
    },
-   "m2.duration_logits": {
-    "max_abs": 0.014749646186828613,
+   "bm.grouping_logits": {
+    "max_abs": 0.004197597503662109,
     "argmax_agree": [
-     1849,
-     1850
+     419,
+     419
     ]
    },
-   "m2.onset_logits": {
-    "max_abs": 0.013708829879760742,
+   "bm.octave_logits": {
+    "max_abs": 0.0026989132165908813,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.staff_logits": {
-    "max_abs": 0.008675336837768555,
+   "bm.written_ts_logits": {
+    "max_abs": 0.004328012466430664,
     "argmax_agree": [
-     1850,
-     1850
+     419,
+     419
     ]
    },
-   "m2.voice_logits": {
-    "max_abs": 0.036037445068359375,
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.014142543077468872,
     "argmax_agree": [
-     1844,
-     1850
+     2193,
+     2193
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.004961490631103516,
+    "argmax_agree": [
+     6,
+     6
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.009981632232666016,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.0029377341270446777,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.03587913513183594,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.02882671356201172,
+    "argmax_agree": [
+     2193,
+     2193
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.03740978240966797,
+    "argmax_agree": [
+     2184,
+     2193
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 4.475312074646354,
-   "m2": 6.7056670086458325
+   "m1": 5.084021016955376,
+   "bm": 2.077167038805783,
+   "m2_pass1": 1.7753749270923436,
+   "m2_pass2": 2.355770964641124
   }
  }
 }

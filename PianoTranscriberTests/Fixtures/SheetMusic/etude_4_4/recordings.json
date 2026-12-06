@@ -4,371 +4,427 @@
    "offset": 0,
    "shape": [
     1536,
-    208
+    272
    ]
   },
   "m1_0_valid_mask": {
-   "offset": 319488,
+   "offset": 417792,
    "shape": [
     1536
    ]
   },
   "m1_0_x_global": {
-   "offset": 321024,
+   "offset": 419328,
    "shape": [
     192,
-    48
+    64
    ]
   },
   "m1_0_global_mask": {
-   "offset": 330240,
+   "offset": 431616,
    "shape": [
     192
    ]
   },
   "m1_1_x": {
-   "offset": 330432,
+   "offset": 431808,
    "shape": [
     1536,
-    208
+    272
    ]
   },
   "m1_1_valid_mask": {
-   "offset": 649920,
+   "offset": 849600,
    "shape": [
     1536
    ]
   },
   "m1_1_x_global": {
-   "offset": 651456,
+   "offset": 851136,
    "shape": [
     192,
-    48
+    64
    ]
   },
   "m1_1_global_mask": {
-   "offset": 660672,
+   "offset": 863424,
    "shape": [
     192
    ]
   },
   "m1_2_x": {
-   "offset": 660864,
+   "offset": 863616,
    "shape": [
     1536,
-    208
+    272
    ]
   },
   "m1_2_valid_mask": {
-   "offset": 980352,
+   "offset": 1281408,
    "shape": [
     1536
    ]
   },
   "m1_2_x_global": {
-   "offset": 981888,
+   "offset": 1282944,
    "shape": [
     192,
-    48
+    64
    ]
   },
   "m1_2_global_mask": {
-   "offset": 991104,
+   "offset": 1295232,
    "shape": [
     192
    ]
   },
   "m1_0_event_logits": {
-   "offset": 991296,
+   "offset": 1295424,
    "shape": [
     1536,
     3
    ]
   },
   "m1_0_grouping_logits": {
-   "offset": 995904,
+   "offset": 1300032,
    "shape": [
-    384,
+    768,
     10
    ]
   },
   "m1_0_ibi_logits": {
-   "offset": 999744,
+   "offset": 1307712,
    "shape": [
     1536,
     49
    ]
   },
   "m1_0_phase_sc": {
-   "offset": 1075008,
+   "offset": 1382976,
    "shape": [
     1536,
     2
    ]
   },
+  "m1_0_subbeat_logits": {
+   "offset": 1386048,
+   "shape": [
+    1536
+   ]
+  },
   "m1_0_subframe": {
-   "offset": 1078080,
+   "offset": 1387584,
    "shape": [
     1536
    ]
   },
   "m1_0_ts_change_logits": {
-   "offset": 1079616,
+   "offset": 1389120,
    "shape": [
-    384
+    768
    ]
   },
   "m1_0_written_ts_logits": {
-   "offset": 1080000,
+   "offset": 1389888,
    "shape": [
-    384,
-    15
+    768,
+    18
    ]
   },
   "m1_1_event_logits": {
-   "offset": 1085760,
+   "offset": 1403712,
    "shape": [
     1536,
     3
    ]
   },
   "m1_1_grouping_logits": {
-   "offset": 1090368,
+   "offset": 1408320,
    "shape": [
-    384,
+    768,
     10
    ]
   },
   "m1_1_ibi_logits": {
-   "offset": 1094208,
+   "offset": 1416000,
    "shape": [
     1536,
     49
    ]
   },
   "m1_1_phase_sc": {
-   "offset": 1169472,
+   "offset": 1491264,
    "shape": [
     1536,
     2
    ]
   },
+  "m1_1_subbeat_logits": {
+   "offset": 1494336,
+   "shape": [
+    1536
+   ]
+  },
   "m1_1_subframe": {
-   "offset": 1172544,
+   "offset": 1495872,
    "shape": [
     1536
    ]
   },
   "m1_1_ts_change_logits": {
-   "offset": 1174080,
+   "offset": 1497408,
    "shape": [
-    384
+    768
    ]
   },
   "m1_1_written_ts_logits": {
-   "offset": 1174464,
+   "offset": 1498176,
    "shape": [
-    384,
-    15
+    768,
+    18
    ]
   },
   "m1_2_event_logits": {
-   "offset": 1180224,
+   "offset": 1512000,
    "shape": [
     1536,
     3
    ]
   },
   "m1_2_grouping_logits": {
-   "offset": 1184832,
+   "offset": 1516608,
    "shape": [
-    384,
+    768,
     10
    ]
   },
   "m1_2_ibi_logits": {
-   "offset": 1188672,
+   "offset": 1524288,
    "shape": [
     1536,
     49
    ]
   },
   "m1_2_phase_sc": {
-   "offset": 1263936,
+   "offset": 1599552,
    "shape": [
     1536,
     2
    ]
   },
+  "m1_2_subbeat_logits": {
+   "offset": 1602624,
+   "shape": [
+    1536
+   ]
+  },
   "m1_2_subframe": {
-   "offset": 1267008,
+   "offset": 1604160,
    "shape": [
     1536
    ]
   },
   "m1_2_ts_change_logits": {
-   "offset": 1268544,
+   "offset": 1605696,
    "shape": [
-    384
+    768
    ]
   },
   "m1_2_written_ts_logits": {
-   "offset": 1268928,
+   "offset": 1606464,
    "shape": [
-    384,
-    15
+    768,
+    18
    ]
   },
-  "m2_0_x": {
-   "offset": 1274688,
+  "bm_0_x_beats": {
+   "offset": 1620288,
    "shape": [
-    512,
-    64
+    1024,
+    48
    ]
   },
-  "m2_0_valid_mask": {
-   "offset": 1307456,
+  "bm_0_valid_mask": {
+   "offset": 1669440,
    "shape": [
-    512
+    1024
    ]
   },
-  "m2_1_x": {
-   "offset": 1307968,
+  "bm_0_downbeat_logits": {
+   "offset": 1670464,
    "shape": [
-    512,
-    64
+    1024
    ]
   },
-  "m2_1_valid_mask": {
-   "offset": 1340736,
+  "bm_0_grouping_logits": {
+   "offset": 1671488,
    "shape": [
-    512
-   ]
-  },
-  "m2_0_duration_log_q": {
-   "offset": 1341248,
-   "shape": [
-    512
-   ]
-  },
-  "m2_0_duration_logits": {
-   "offset": 1341760,
-   "shape": [
-    512,
-    24
-   ]
-  },
-  "m2_0_onset_logits": {
-   "offset": 1354048,
-   "shape": [
-    512,
-    27
-   ]
-  },
-  "m2_0_staff_logits": {
-   "offset": 1367872,
-   "shape": [
-    512,
-    2
-   ]
-  },
-  "m2_0_voice_logits": {
-   "offset": 1368896,
-   "shape": [
-    512,
-    34
-   ]
-  },
-  "m2_1_duration_log_q": {
-   "offset": 1386304,
-   "shape": [
-    512
-   ]
-  },
-  "m2_1_duration_logits": {
-   "offset": 1386816,
-   "shape": [
-    512,
-    24
-   ]
-  },
-  "m2_1_onset_logits": {
-   "offset": 1399104,
-   "shape": [
-    512,
-    27
-   ]
-  },
-  "m2_1_staff_logits": {
-   "offset": 1412928,
-   "shape": [
-    512,
-    2
-   ]
-  },
-  "m2_1_voice_logits": {
-   "offset": 1413952,
-   "shape": [
-    512,
-    34
-   ]
-  },
-  "emissions_event_logits": {
-   "offset": 1431360,
-   "shape": [
-    2727,
-    3
-   ]
-  },
-  "emissions_event_probs": {
-   "offset": 1439541,
-   "shape": [
-    2727,
-    3
-   ]
-  },
-  "emissions_ibi_probs": {
-   "offset": 1447722,
-   "shape": [
-    2727,
-    49
-   ]
-  },
-  "emissions_phase_sc": {
-   "offset": 1581345,
-   "shape": [
-    2727,
-    2
-   ]
-  },
-  "emissions_subframe": {
-   "offset": 1586799,
-   "shape": [
-    2727
-   ]
-  },
-  "emissions_grouping_logits": {
-   "offset": 1589526,
-   "shape": [
-    682,
+    1024,
     10
    ]
   },
-  "emissions_written_ts_logits": {
-   "offset": 1596346,
+  "bm_0_octave_logits": {
+   "offset": 1681728,
    "shape": [
-    682,
-    15
+    1024,
+    3
    ]
   },
-  "emissions_ts_change_probs": {
-   "offset": 1606576,
+  "bm_0_written_ts_logits": {
+   "offset": 1684800,
    "shape": [
-    682
+    1024,
+    18
+   ]
+  },
+  "m2_pass1_0_x": {
+   "offset": 1703232,
+   "shape": [
+    512,
+    64
+   ]
+  },
+  "m2_pass1_0_valid_mask": {
+   "offset": 1736000,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass1_0_onset_logits": {
+   "offset": 1736512,
+   "shape": [
+    512,
+    29
+   ]
+  },
+  "m2_pass1_0_scale_logits": {
+   "offset": 1751360,
+   "shape": [
+    3
+   ]
+  },
+  "m2_pass1_0_staff_logits": {
+   "offset": 1751363,
+   "shape": [
+    512,
+    2
+   ]
+  },
+  "m2_pass1_1_x": {
+   "offset": 1752387,
+   "shape": [
+    512,
+    64
+   ]
+  },
+  "m2_pass1_1_valid_mask": {
+   "offset": 1785155,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass1_1_onset_logits": {
+   "offset": 1785667,
+   "shape": [
+    512,
+    29
+   ]
+  },
+  "m2_pass1_1_scale_logits": {
+   "offset": 1800515,
+   "shape": [
+    3
+   ]
+  },
+  "m2_pass1_1_staff_logits": {
+   "offset": 1800518,
+   "shape": [
+    512,
+    2
+   ]
+  },
+  "m2_pass2_0_x": {
+   "offset": 1801542,
+   "shape": [
+    512,
+    84
+   ]
+  },
+  "m2_pass2_0_valid_mask": {
+   "offset": 1844550,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass2_0_duration_log_q": {
+   "offset": 1845062,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass2_0_duration_logits": {
+   "offset": 1845574,
+   "shape": [
+    512,
+    25
+   ]
+  },
+  "m2_pass2_0_spelling_logits": {
+   "offset": 1858374,
+   "shape": [
+    512,
+    7
+   ]
+  },
+  "m2_pass2_0_voice_logits": {
+   "offset": 1861958,
+   "shape": [
+    512,
+    34
+   ]
+  },
+  "m2_pass2_1_x": {
+   "offset": 1879366,
+   "shape": [
+    512,
+    84
+   ]
+  },
+  "m2_pass2_1_valid_mask": {
+   "offset": 1922374,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass2_1_duration_log_q": {
+   "offset": 1922886,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass2_1_duration_logits": {
+   "offset": 1923398,
+   "shape": [
+    512,
+    25
+   ]
+  },
+  "m2_pass2_1_spelling_logits": {
+   "offset": 1936198,
+   "shape": [
+    512,
+    7
+   ]
+  },
+  "m2_pass2_1_voice_logits": {
+   "offset": 1939782,
+   "shape": [
+    512,
+    34
    ]
   }
  },
- "m1_windows": [
+ "m1": [
   {
    "start_frame": 0,
    "x": "m1_0_x",
@@ -380,6 +436,7 @@
     "grouping_logits": "m1_0_grouping_logits",
     "ibi_logits": "m1_0_ibi_logits",
     "phase_sc": "m1_0_phase_sc",
+    "subbeat_logits": "m1_0_subbeat_logits",
     "subframe": "m1_0_subframe",
     "ts_change_logits": "m1_0_ts_change_logits",
     "written_ts_logits": "m1_0_written_ts_logits"
@@ -396,13 +453,14 @@
     "grouping_logits": "m1_1_grouping_logits",
     "ibi_logits": "m1_1_ibi_logits",
     "phase_sc": "m1_1_phase_sc",
+    "subbeat_logits": "m1_1_subbeat_logits",
     "subframe": "m1_1_subframe",
     "ts_change_logits": "m1_1_ts_change_logits",
     "written_ts_logits": "m1_1_written_ts_logits"
    }
   },
   {
-   "start_frame": 1192,
+   "start_frame": 1190,
    "x": "m1_2_x",
    "valid_mask": "m1_2_valid_mask",
    "x_global": "m1_2_x_global",
@@ -412,35 +470,64 @@
     "grouping_logits": "m1_2_grouping_logits",
     "ibi_logits": "m1_2_ibi_logits",
     "phase_sc": "m1_2_phase_sc",
+    "subbeat_logits": "m1_2_subbeat_logits",
     "subframe": "m1_2_subframe",
     "ts_change_logits": "m1_2_ts_change_logits",
     "written_ts_logits": "m1_2_written_ts_logits"
    }
   }
  ],
- "m2_windows": [
+ "bm": [
   {
-   "num_notes": 512,
-   "x": "m2_0_x",
-   "valid_mask": "m2_0_valid_mask",
+   "x_beats": "bm_0_x_beats",
+   "valid_mask": "bm_0_valid_mask",
    "outputs": {
-    "duration_log_q": "m2_0_duration_log_q",
-    "duration_logits": "m2_0_duration_logits",
-    "onset_logits": "m2_0_onset_logits",
-    "staff_logits": "m2_0_staff_logits",
-    "voice_logits": "m2_0_voice_logits"
+    "downbeat_logits": "bm_0_downbeat_logits",
+    "grouping_logits": "bm_0_grouping_logits",
+    "octave_logits": "bm_0_octave_logits",
+    "written_ts_logits": "bm_0_written_ts_logits"
+   }
+  }
+ ],
+ "m2_pass1": [
+  {
+   "x": "m2_pass1_0_x",
+   "valid_mask": "m2_pass1_0_valid_mask",
+   "outputs": {
+    "onset_logits": "m2_pass1_0_onset_logits",
+    "scale_logits": "m2_pass1_0_scale_logits",
+    "staff_logits": "m2_pass1_0_staff_logits"
    }
   },
   {
-   "num_notes": 512,
-   "x": "m2_1_x",
-   "valid_mask": "m2_1_valid_mask",
+   "x": "m2_pass1_1_x",
+   "valid_mask": "m2_pass1_1_valid_mask",
    "outputs": {
-    "duration_log_q": "m2_1_duration_log_q",
-    "duration_logits": "m2_1_duration_logits",
-    "onset_logits": "m2_1_onset_logits",
-    "staff_logits": "m2_1_staff_logits",
-    "voice_logits": "m2_1_voice_logits"
+    "onset_logits": "m2_pass1_1_onset_logits",
+    "scale_logits": "m2_pass1_1_scale_logits",
+    "staff_logits": "m2_pass1_1_staff_logits"
+   }
+  }
+ ],
+ "m2_pass2": [
+  {
+   "x": "m2_pass2_0_x",
+   "valid_mask": "m2_pass2_0_valid_mask",
+   "outputs": {
+    "duration_log_q": "m2_pass2_0_duration_log_q",
+    "duration_logits": "m2_pass2_0_duration_logits",
+    "spelling_logits": "m2_pass2_0_spelling_logits",
+    "voice_logits": "m2_pass2_0_voice_logits"
+   }
+  },
+  {
+   "x": "m2_pass2_1_x",
+   "valid_mask": "m2_pass2_1_valid_mask",
+   "outputs": {
+    "duration_log_q": "m2_pass2_1_duration_log_q",
+    "duration_logits": "m2_pass2_1_duration_logits",
+    "spelling_logits": "m2_pass2_1_spelling_logits",
+    "voice_logits": "m2_pass2_1_voice_logits"
    }
   }
  ]
