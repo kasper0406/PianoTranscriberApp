@@ -352,9 +352,11 @@ final class TranscriptionLibrary {
         try save()
     }
 
-    /// Stores the sheet music corrections with the record (none when they are empty).
+    /// Stores the sheet music corrections with the record (none when they are empty). Corrections a
+    /// newer version of the app stored are never replaced.
     func saveScoreCorrections(_ corrections: ScoreCorrections, for record: TranscriptionRecord) throws {
         guard !record.isDeleted, record.modelContext != nil else { return }
+        if let stored = record.scoreCorrections, ScoreCorrections.isFromNewerVersion(stored) { return }
         let data = corrections == ScoreCorrections() ? nil : try corrections.encoded()
         guard data != record.scoreCorrections else { return }
         record.scoreCorrections = data

@@ -69,7 +69,7 @@ private struct SectionSegment: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
-                if !section.pins.isEmpty {
+                if section.hasCorrections {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
                 }
@@ -97,7 +97,7 @@ private struct SectionSegment: View {
                      section.firstMeasure == section.lastMeasure ? "bar \(section.firstMeasure)"
                          : "bars \(section.firstMeasure) to \(section.lastMeasure)",
                      section.timeSignature.description, section.key.name]
-        if !section.pins.isEmpty { parts.append("has pinned settings") }
+        if section.hasCorrections { parts.append("has your changes") }
         if isUnsure { parts.append("time signature unsure") }
         return parts.joined(separator: ", ")
     }
@@ -107,6 +107,9 @@ private struct SectionSegment: View {
 /// user picks one, which pins it.
 struct SectionInspector: View {
     let model: SheetMusicModel
+
+    /// The bar (0-based) "Split at bar" would split at, per section anchor.
+    @State private var splitBar: Int?
 
     var body: some View {
         if let section = model.selected {
@@ -120,6 +123,7 @@ struct SectionInspector: View {
                 } header: {
                     header(section)
                 }
+                barsSection(section)
                 Section {
                     Button("Merge with previous") {
                         model.mergeWithPrevious(section: section.index)
@@ -128,12 +132,13 @@ struct SectionInspector: View {
                     Button("Reset to auto") {
                         model.reset(section: section.index)
                     }
-                    .disabled(section.pins.isEmpty)
+                    .disabled(!section.hasCorrections && model.pins(of: section).isEmpty)
                 } footer: {
-                    Text("Tap a bar line in the score to split a section there, or a note to start a bar on it.")
+                    Text("Tap a bar line in the score to split a section there, or a note to start a bar on it. \"Reset to auto\" also removes the bar starts you set in this section.")
                 }
             }
             .formStyle(.grouped)
+            .onChange(of: section.startSec) { splitBar = nil }
         } else {
             ContentUnavailableView("No sections", systemImage: "rectangle.split.3x1")
         }
@@ -145,6 +150,12 @@ struct SectionInspector: View {
                 .font(.headline)
                 .foregroundStyle(.primary)
                 .textCase(nil)
+            if section.barStarts > 0 {
+                Label(section.barStarts == 1 ? "You set where 1 bar starts here." : "You set where \(section.barStarts) bars start here.",
+                      systemImage: "pin.fill")
+                    .font(.footnote)
+                    .textCase(nil)
+            }
             if model.isUnsure(section), let p = model.timeSignatureConfidence(for: section) {
                 Label("The beat tracker gives \(section.timeSignature.description) only \(Int((p * 100).rounded()))% here.",
                       systemImage: "questionmark.circle")
@@ -155,14 +166,43 @@ struct SectionInspector: View {
         .padding(.bottom, 4)
     }
 
-    private func update(_ section: ScoreSection, _ change: (inout ScoreCorrections.Pins) -> Void) {
-        var pins = section.pins
-        change(&pins)
-        model.setPins(pins, section: section.index)
+    /// Changes one setting on top of every change made so far (even one still being scored).
+    private func update(_ section: ScoreSection, _ change: @escaping (inout ScoreCorrections.Pins) -> Void) {
+        model.updatePins(section: section.index, change)
+    }
+
+    /// Splitting and moving a section start without pointing at the score (VoiceOver, keyboard).
+    @ViewBuilder
+    private func barsSection(_ section: ScoreSection) -> some View {
+        let startRange = model.startBarRange(of: section)
+        let splitRange = model.splitBarRange(of: section)
+        if startRange != nil || splitRange != nil {
+            Section("Bars") {
+                if let startRange {
+                    Stepper(value: Binding(get: { section.startBar }, set: { bar in
+                        model.moveStart(ofSection: section.index, toBar: min(max(bar, startRange.lowerBound), startRange.upperBound))
+                    }), in: startRange) {
+                        Text("Starts at bar \(section.startBar + 1)")
+                    }
+                    .accessibilityValue("Bar \(section.startBar + 1)")
+                }
+                if let splitRange {
+                    let bar = min(max(splitBar ?? splitRange.lowerBound, splitRange.lowerBound), splitRange.upperBound)
+                    Stepper(value: Binding(get: { bar }, set: { splitBar = $0 }), in: splitRange) {
+                        Text("Split at bar \(bar + 1)")
+                    }
+                    .accessibilityValue("Bar \(bar + 1)")
+                    Button("Split section at bar \(bar + 1)") {
+                        model.split(atBar: bar)
+                        splitBar = nil
+                    }
+                }
+            }
+        }
     }
 
     private func timeSignatureRow(_ section: ScoreSection) -> some View {
-        let pinned = section.pins.timeSignature
+        let pinned = model.pins(of: section).timeSignature
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.timeSignature = value } })) {
             Text(pinned == nil ? "Auto (\(section.timeSignature.description))" : "Auto").tag(String?.none)
             ForEach(model.timeSignatureChoices(for: section), id: \.label) { choice in
@@ -176,7 +216,7 @@ struct SectionInspector: View {
     }
 
     private func keyRow(_ section: ScoreSection) -> some View {
-        let pinned = section.pins.key
+        let pinned = model.pins(of: section).key
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.key = value } })) {
             Text(pinned == nil ? "Auto (\(section.key.name))" : "Auto").tag(ScoreKey?.none)
             ForEach(model.keyChoices(for: section), id: \.self) { key in
@@ -190,7 +230,7 @@ struct SectionInspector: View {
     }
 
     private func beatRow(_ section: ScoreSection) -> some View {
-        let pinned = section.pins.beatScale
+        let pinned = model.pins(of: section).beatScale
         return VStack(alignment: .leading, spacing: 8) {
             RowLabel(title: "Beat", isPinned: pinned != nil)
             Picker("Beat", selection: Binding(get: { pinned }, set: { value in update(section) { $0.beatScale = value } })) {
@@ -205,7 +245,7 @@ struct SectionInspector: View {
     }
 
     private func clefRow(_ section: ScoreSection, staff: Int) -> some View {
-        let pinned = section.pins.clef(staff: staff)
+        let pinned = model.pins(of: section).clef(staff: staff)
         let title = staff == 1 ? "Right-hand clef" : "Left-hand clef"
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.setClef(value, staff: staff) } })) {
             Text(pinned == nil ? "Auto (\(section.clef(staff: staff).name))" : "Auto").tag(ScoreCorrections.Clef?.none)
@@ -216,7 +256,7 @@ struct SectionInspector: View {
             RowLabel(title: title, isPinned: pinned != nil)
         }
         .pickerStyle(.menu)
-        .accessibilityValue(valueDescription(section.clef(staff: staff).name, pinned: pinned != nil))
+        .accessibilityValue(valueDescription((pinned ?? section.clef(staff: staff)).name, pinned: pinned != nil))
     }
 
     private func valueDescription(_ value: String, pinned: Bool) -> String {

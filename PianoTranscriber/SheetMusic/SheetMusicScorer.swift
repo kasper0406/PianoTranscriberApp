@@ -225,12 +225,7 @@ enum SheetMusicPipeline {
         trace?.refinedGrid = grid
 
         // User keys over the bars nearest their times (trimmed frame), for Pass 2 and the spelling.
-        let keyBars: [KeySegment] = keyOverrides.compactMap { o in
-            let t0 = o.timeSec - work.trimOffsetSec
-            let startBar = o.timeSec <= 0 ? 0 : grid.nearestBar(toSeconds: t0)
-            let endBar = o.endTimeSec.map { grid.nearestBar(toSeconds: $0 - work.trimOffsetSec) } ?? Int.max
-            return endBar > startBar ? KeySegment(startBar: startBar, endBar: endBar, fifths: o.key.fifths, mode: o.key.mode) : nil
-        }
+        let keyBars = ScoreCorrections.keySegments(keyOverrides, grid: grid, trimOffsetSec: work.trimOffsetSec)
 
         // Model 2: Pass 1 (onsets, staves) and Pass 2 (durations, voices, spelling) over 512-note windows.
         let m2Windows = 2 * NoteRefinerFeatures.windowStarts(noteCount: work.notes.count).count

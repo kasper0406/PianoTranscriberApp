@@ -80,33 +80,64 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertTrue(sections.allSatisfy { $0.pins.isEmpty })
     }
 
-    func testNearestBarSnapsToTheClosestBarLine() {
+    /// A section stored at t starts at the first bar line at or after t − 0.15 s: the bars a lock
+    /// from that time governs.
+    func testSectionStartBarFollowsTheLockRule() {
         let grid = syntheticResult().grid
         // Bar lines at 1, 3, 5, ..., 19 s.
-        XCTAssertEqual(grid.nearestBar(toSeconds: -4), 0)
-        XCTAssertEqual(grid.nearestBar(toSeconds: 1.9), 0)
-        XCTAssertEqual(grid.nearestBar(toSeconds: 2.0), 0, "a tie goes to the earlier bar")
-        XCTAssertEqual(grid.nearestBar(toSeconds: 2.1), 1)
-        XCTAssertEqual(grid.nearestBar(toSeconds: 9), 4)
-        XCTAssertEqual(grid.nearestBar(toSeconds: 500), 9)
-        XCTAssertEqual(BeatGrid.empty.nearestBar(toSeconds: 3), 0)
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: -4), 0)
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 0), 0)
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 1.1), 0, "the 1 s line is within the lead")
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 1.2), 1, "the 1 s line is before the lock: the next bar")
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 2.0), 1)
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 3.0), 1)
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 9), 4)
+        XCTAssertEqual(grid.sectionStartBar(atSeconds: 500), 10, "after the last bar line: no bar")
+        XCTAssertEqual(BeatGrid.empty.sectionStartBar(atSeconds: 3), 0)
+        XCTAssertEqual(ScoreCorrections.lockTime(forStart: 9), 8.85)
+        XCTAssertEqual(ScoreCorrections.lockTime(forStart: 0), 0)
     }
 
-    /// Sections are stored in seconds; after re-scoring moves the bar lines each start snaps to the
-    /// nearest bar line, and a start that lands on the same bar as the one before is not shown.
-    func testStoredSectionStartsSnapToBarLinesAfterBarsMove() {
+    /// Sections are stored in seconds; after re-scoring moves the bar lines each start follows the
+    /// lock rule on the new bar lines, and a section that covers no bar is not shown (the later
+    /// one keeps the bars).
+    func testStoredSectionStartsFollowBarLinesAfterBarsMove() {
         var corrections = ScoreCorrections()
-        corrections.sections = [.init(start: 0), .init(start: 4.9), .init(start: 9.05), .init(start: 9.6)]
+        corrections.sections = [.init(start: 0), .init(start: 4.9), .init(start: 9.05), .init(start: 9.1)]
         let sections = ScoreSection.derive(result: syntheticResult(), corrections: corrections, autoClefs: syntheticClefs)
-        XCTAssertEqual(sections.map(\.startBar), [0, 2, 4], "4.9 s → the 5 s line, 9.05 and 9.6 s → the 9 s line once")
+        XCTAssertEqual(sections.map(\.startBar), [0, 2, 4], "4.9 s → the 5 s line, 9.05 and 9.1 s → the 9 s line once")
         XCTAssertEqual(sections.map(\.endBar), [2, 4, 10])
-        XCTAssertEqual(sections.map(\.startSec), [0, 4.9, 9.05], "the stored anchors are kept, not rewritten")
+        XCTAssertEqual(sections.map(\.startSec), [0, 4.9, 9.1], "the stored anchors are kept; the later of two on one bar wins")
 
-        // The same corrections against a slower, later grid (bar lines at 1.6, 4.0, 6.4, 8.8, 11.2, ... s).
+        // The same corrections against a slower, later grid (bar lines at 1.6, 4.0, 6.4, 8.8, 11.2, ... s):
+        // the 4.0 s line is before a lock from 4.75 s, so that section starts at the 6.4 s line.
         let moved = syntheticResult(bars: 8, offset: 1.6, beatSeconds: 0.6)
         let after = ScoreSection.derive(result: moved, corrections: corrections, autoClefs: syntheticClefs)
-        XCTAssertEqual(after.map(\.startBar), [0, 1, 3])
-        XCTAssertEqual(after.map(\.barsLabel), ["Bar 1", "Bars 2–3", "Bars 4–8"])
+        XCTAssertEqual(after.map(\.startBar), [0, 2, 4])
+        XCTAssertEqual(after.map(\.barsLabel), ["Bars 1–2", "Bars 3–4", "Bars 5–8"])
+    }
+
+    /// Finding 7: sections that land on one bar give the inspector and the score the same key (the
+    /// later section's), and edits from the inspector go to that section.
+    func testSectionsOnOneBarUseOneCollisionRuleForKeysAndPins() {
+        let result = syntheticResult()
+        var c = ScoreCorrections()
+        let aMinor = ScoreKey(fifths: 0, mode: "minor"), dMajor = ScoreKey(fifths: 2, mode: "major")
+        c.sections = [.init(start: 0), .init(start: 5.0, pins: .init(key: aMinor)), .init(start: 5.05, pins: .init(key: dMajor))]
+        let derived = ScoreSection.derive(result: result, corrections: c, autoClefs: syntheticClefs)
+        XCTAssertEqual(derived.map(\.startBar), [0, 2])
+        XCTAssertEqual(derived[1].pins.key, dMajor)
+        let keys = ScoreCorrections.keySegments(c.keyOverrides(), grid: result.grid)
+        XCTAssertEqual(keys, [KeySegment(startBar: 2, endBar: Int.max, fifths: 2, mode: "major")])
+
+        c.updatePins(section: 1, derived: derived) { $0.leftHandClef = .treble }
+        XCTAssertEqual(c.sections[2].pins, .init(key: dMajor, leftHandClef: .treble), "the shown section's pins change")
+        XCTAssertEqual(c.sections[1].pins, .init(key: aMinor))
+        XCTAssertEqual(c.pins(section: 1, derived: derived), .init(key: dMajor, leftHandClef: .treble))
+
+        // Merging the shown sections also removes the hidden one between them.
+        c.mergeWithPrevious(section: 1, derived: derived)
+        XCTAssertEqual(c.sections.map(\.start), [0])
     }
 
     // MARK: - Engine mapping
@@ -119,12 +150,13 @@ final class ScoreCorrectionsTests: XCTestCase {
             .init(start: 75.5, pins: .init(timeSignature: "3/4")),
         ]
         corrections.downbeats = [12.25, 6.5]
+        // Section locks start `boundaryLeadSec` (0.15 s) before the stored bar lines.
         XCTAssertEqual(corrections.locks(), [
-            ReconcilerLock(kind: .grouping(5), timeSec: 0, endTimeSec: 40),
-            ReconcilerLock(kind: .writtenTS(5), timeSec: 0, endTimeSec: 40),
-            ReconcilerLock(kind: .tempoScale(0.5), timeSec: 0, endTimeSec: 40),
-            ReconcilerLock(kind: .grouping(1), timeSec: 75.5, endTimeSec: nil),
-            ReconcilerLock(kind: .writtenTS(1), timeSec: 75.5, endTimeSec: nil),
+            ReconcilerLock(kind: .grouping(5), timeSec: 0, endTimeSec: 39.85),
+            ReconcilerLock(kind: .writtenTS(5), timeSec: 0, endTimeSec: 39.85),
+            ReconcilerLock(kind: .tempoScale(0.5), timeSec: 0, endTimeSec: 39.85),
+            ReconcilerLock(kind: .grouping(1), timeSec: 75.35, endTimeSec: nil),
+            ReconcilerLock(kind: .writtenTS(1), timeSec: 75.35, endTimeSec: nil),
             ReconcilerLock(kind: .downbeat, timeSec: 6.5, endTimeSec: nil),
             ReconcilerLock(kind: .downbeat, timeSec: 12.25, endTimeSec: nil),
         ])
@@ -280,6 +312,52 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertTrue(saved.isEmpty, "loading never writes the stored corrections")
     }
 
+    /// Finding 2: corrections from a newer version are read-only: every edit is refused, nothing
+    /// is saved, and the library never replaces them.
+    @MainActor
+    func testNewerCorrectionsCannotBeEdited() async throws {
+        let newer = Data(#"{"version": 2, "sections": [{"start": 0, "pins": {}}], "downbeats": [3.5], "somethingNew": 1}"#.utf8)
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: newer, score: { c, _ in sheet(syntheticResult(), c) }, save: { saved.append($0) })
+        await model.load()
+        XCTAssertTrue(model.isReadOnly)
+        XCTAssertEqual(SheetMusicModel.readOnlyMessage,
+                       "These corrections were made with a newer version of PianoTranscriber. Update the app to change them.")
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
+        model.setPins(.init(timeSignature: "3/4"), section: 1)
+        model.split(atBar: 2)
+        model.moveStart(ofSection: 2, toBar: 5)
+        model.mergeWithPrevious(section: 1)
+        model.reset(section: 0)
+        model.barStarts(atSeconds: 4.2)
+        model.undo()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.corrections, ScoreCorrections())
+        XCTAssertNil(model.updating)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertTrue(saved.isEmpty, "nothing is saved over the newer corrections")
+        XCTAssertTrue(model.isReadOnly)
+
+        let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ScoreCorrectionsTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: directory)
+        let record = TranscriptionRecord(id: UUID(), title: "Piece", createdAt: .now, duration: 10, source: .imported,
+                                         audioFilename: "a.wav", noteCount: 0, modelIdentifier: "m",
+                                         eventsData: try TranscriptionEvents(notes: [], pedals: []).encoded())
+        container.mainContext.insert(record)
+        record.scoreCorrections = newer
+        var c = ScoreCorrections()
+        c.downbeats = [1.5]
+        try library.saveScoreCorrections(c, for: record)
+        XCTAssertEqual(record.scoreCorrections, newer)
+        try library.saveScoreCorrections(ScoreCorrections(), for: record)
+        XCTAssertEqual(record.scoreCorrections, newer, "not cleared either")
+        XCTAssertTrue(ScoreCorrections.isFromNewerVersion(newer))
+        XCTAssertFalse(ScoreCorrections.isFromNewerVersion(try c.encoded()))
+        XCTAssertFalse(ScoreCorrections.isFromNewerVersion(Data("not json".utf8)))
+    }
+
     @MainActor
     func testLibraryStoresCorrectionsWithTheRecord() throws {
         let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -347,6 +425,220 @@ final class ScoreCorrectionsTests: XCTestCase {
         await model.waitForUpdate()
         XCTAssertEqual(model.sheet?.corrections.sections.first?.pins.timeSignature, "3/4")
         XCTAssertEqual(model.undoStack.count, 2)
+    }
+
+    /// Finding 1: a second setting changed while the first is still being scored is added to it,
+    /// not put in its place, and the inspector shows both at once.
+    @MainActor
+    func testQuickSecondChangeKeepsTheFirst() async throws {
+        let gate = AsyncGate()
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, _ in
+            if c.sections.first?.pins == .init(timeSignature: "2/2") { await gate.wait() }
+            try Task.checkCancellation()
+            return sheet(syntheticResult(), c)
+        }, save: { saved.append($0) })
+        await model.load()
+        let section = try XCTUnwrap(model.selected)
+        model.updatePins(section: section.index) { $0.timeSignature = "2/2" }
+        XCTAssertEqual(model.pins(of: section).timeSignature, "2/2", "the inspector shows the change before it is scored")
+        model.updatePins(section: section.index) { $0.rightHandClef = .bass }
+        XCTAssertEqual(model.pins(of: section), .init(timeSignature: "2/2", rightHandClef: .bass))
+        await gate.open()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.sheet?.corrections.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
+        XCTAssertEqual(model.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
+        XCTAssertEqual(saved.last?.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
+        model.undo()
+        XCTAssertEqual(model.pins(of: try XCTUnwrap(model.selected)), .init(timeSignature: "2/2"), "undo takes back one setting")
+        await model.waitForUpdate()
+    }
+
+    /// Finding 3: a score that a newer change replaced reports nothing, even if it fails as the
+    /// newer change starts, so it can't roll that change back.
+    @MainActor
+    func testReplacedScoreThatFailsCannotUndoTheNewerChange() async throws {
+        let first = AsyncGate(), second = AsyncGate()
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, _ in
+            let pins = c.sections.first?.pins
+            if pins == .init(timeSignature: "2/2") {
+                await first.wait()
+                // Fails without checking for cancellation, as a reconciler that finished anyway would.
+                throw ReconcilerError.infeasibleLocks
+            }
+            if pins == .init(timeSignature: "2/2", rightHandClef: .bass) { await second.wait() }
+            return sheet(syntheticResult(), c)
+        }, save: { saved.append($0) })
+        await model.load()
+        model.updatePins(section: 0) { $0.timeSignature = "2/2" }
+        await Task.yield()
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
+        let wanted = model.corrections
+        // The replaced score fails while the newer one is still running.
+        await first.open()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.corrections, wanted, "the failure of replaced work changes nothing")
+        XCTAssertNil(model.notice)
+        await second.open()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.sheet?.corrections, wanted)
+        XCTAssertEqual(model.corrections, wanted)
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(saved, [wanted])
+        XCTAssertEqual(model.undoStack.count, 2)
+    }
+
+    /// Finding 6: when a change made while an earlier one was still being scored fails, and the
+    /// earlier one fails on its own too, the corrections go back to the last ones that scored.
+    @MainActor
+    func testFailedChangesFallBackToTheLastScoredCorrections() async throws {
+        let gate = AsyncGate()
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, _ in
+            if !c.downbeats.isEmpty {
+                if c.sections.isEmpty { await gate.wait() }
+                try Task.checkCancellation()
+                throw ReconcilerError.infeasibleLocks
+            }
+            return sheet(syntheticResult(), c)
+        }, save: { saved.append($0) })
+        await model.load()
+        let good = model.corrections
+
+        model.barStarts(atSeconds: 4.2)          // doesn't fit, still being scored ...
+        model.updatePins(section: 1) { $0.rightHandClef = .bass }   // ... when this is made
+        await gate.open()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.corrections, good, "neither change is left applied")
+        XCTAssertEqual(model.sheet?.corrections, good)
+        XCTAssertTrue(model.corrections.downbeats.isEmpty)
+        XCTAssertEqual(model.notice, SheetMusicModel.infeasibleMessage)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertTrue(saved.isEmpty)
+
+        // The next change does not inherit the bar start that didn't fit.
+        model.updatePins(section: 2) { $0.key = ScoreKey(fifths: 2, mode: "major") }
+        await model.waitForUpdate()
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertTrue(try XCTUnwrap(saved.last).downbeats.isEmpty)
+        XCTAssertEqual(model.sheet?.corrections, saved.last)
+    }
+
+    /// Finding 10: sharing waits for the change being scored, whether or not adjust mode is still
+    /// open, and a failure after Done is still reported.
+    @MainActor
+    func testSharingWaitsForTheChangeBeingScored() async throws {
+        let gate = AsyncGate()
+        let model = SheetMusicModel(stored: nil, score: { c, _ in
+            if !c.sections.isEmpty { await gate.wait() }
+            if !c.downbeats.isEmpty { throw ReconcilerError.infeasibleLocks }
+            return sheet(syntheticResult(), c)
+        }, save: { _ in })
+        XCTAssertFalse(model.isUpToDate)
+        await model.load()
+        XCTAssertTrue(model.isUpToDate)
+        model.isAdjusting = true
+        model.updatePins(section: 0) { $0.timeSignature = "2/2" }
+        model.isAdjusting = false   // Done
+        XCTAssertFalse(model.isUpToDate, "the document on screen is from before the change")
+        await gate.open()
+        await model.waitForUpdate()
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertEqual(model.sheet?.corrections, model.corrections)
+
+        model.isAdjusting = true
+        model.barStarts(atSeconds: 4.2)
+        model.isAdjusting = false
+        XCTAssertFalse(model.isUpToDate)
+        await model.waitForUpdate()
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertEqual(model.notice, SheetMusicModel.infeasibleMessage, "reported after Done too")
+    }
+
+    /// Finding 11: "Reset to auto" also removes the bar starts set in a section, after reopening
+    /// (with no undo history) too, and the section shows that it has them.
+    @MainActor
+    func testResetRemovesBarStartsInTheSection() async throws {
+        let result = syntheticResult()
+        var c = ScoreCorrections()
+        c.downbeats = [4.2, 10.2]   // bars 1-4 and bars 5-6 (bar lines at 9 and 13 s)
+        let derived = ScoreSection.derive(result: result, corrections: c, autoClefs: syntheticClefs)
+        XCTAssertEqual(derived.map(\.barStarts), [1, 1, 0])
+        XCTAssertEqual(derived.map(\.hasCorrections), [true, true, false])
+        XCTAssertTrue(derived.allSatisfy { $0.pins.isEmpty })
+        // A bar start just before a section's first bar line belongs to it, as its bar does.
+        XCTAssertTrue(derived[1].covers(seconds: 8.9))
+        XCTAssertFalse(derived[0].covers(seconds: 8.9))
+
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: try c.encoded(), score: { c, _ in sheet(result, c) }, save: { saved.append($0) })
+        await model.load()
+        XCTAssertFalse(model.canUndo, "a reopened score has no undo history")
+        model.reset(section: 1)
+        await model.waitForUpdate()
+        XCTAssertEqual(model.corrections.downbeats, [4.2], "only the bar start in that section goes")
+        XCTAssertTrue(model.corrections.sections.isEmpty, "no pins are made up")
+        XCTAssertEqual(saved.last?.downbeats, [4.2])
+        XCTAssertEqual(model.sections.map(\.hasCorrections), [true, false, false])
+    }
+
+    /// Finding 12: splitting and moving a section start by bar number, without pointing at the score.
+    @MainActor
+    func testSplitAndMoveByBarNumber() async throws {
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(syntheticResult(), c) }, save: { _ in })
+        await model.load()
+        let sections = model.sections   // bars 1-4, 5-6, 7-10
+        XCTAssertNil(model.startBarRange(of: sections[0]), "the first section always starts the piece")
+        XCTAssertEqual(model.startBarRange(of: sections[1]), 1...5)
+        XCTAssertEqual(model.startBarRange(of: sections[2]), 5...9)
+        XCTAssertEqual(model.splitBarRange(of: sections[0]), 1...3)
+        XCTAssertEqual(model.splitBarRange(of: sections[2]), 7...9)
+
+        model.split(atBar: 2)
+        await model.waitForUpdate()
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 2, 4, 6])
+        XCTAssertEqual(model.selectedSection, 1)
+        model.moveStart(ofSection: 2, toBar: 5)
+        await model.waitForUpdate()
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 2, 5, 6])
+        XCTAssertNil(model.splitBarRange(of: model.sections[2]), "a one-bar section can't be split")
+    }
+
+    /// Finding 9: taps from the page are checked before any arithmetic: the measure must be in the
+    /// document, the pitch a MIDI note, and only the bundled page counts.
+    func testMalformedTapsAreRejected() throws {
+        func tap(_ body: [String: Any]) -> ScoreTap? { ScoreTap(message: body, measureCount: 10) }
+        XCTAssertEqual(tap(["kind": "barLine", "measureIndex": 3])?.kind, .barLine)
+        XCTAssertEqual(tap(["kind": "note", "measureIndex": 9, "quarter": 12.5, "pitch": 60])?.kind, .note(quarter: 12.5, pitch: 60))
+        XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0, "pitch": NSNull()])?.kind, .note(quarter: 0, pitch: nil))
+        XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0])?.kind, .note(quarter: 0, pitch: nil))
+        XCTAssertEqual(tap(["kind": "measure", "measureIndex": 0])?.kind, .measure)
+
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": 10]), "past the last measure")
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": -1]))
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": 1e300]))
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": Int.max]))
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": 2.5]))
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": "3"]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": 4, "pitch": 128]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": 4, "pitch": -1]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": 4, "pitch": Int.max]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": 4, "pitch": 1e30]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": 4, "pitch": "C4"]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": Double.nan]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": -1]))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 1, "quarter": 1e300]))
+        XCTAssertNil(tap(["kind": "chord", "measureIndex": 1]))
+        XCTAssertNil(ScoreTap(message: ["kind": "barLine", "measureIndex": 0], measureCount: 0), "no document, no taps")
+        XCTAssertNil(ScoreTap(message: "barLine", measureCount: 10))
+
+        let page = try XCTUnwrap(ScoreWebView.pageURL)
+        XCTAssertTrue(ScoreWebView.isBundledPage(page))
+        XCTAssertFalse(ScoreWebView.isBundledPage(page.deletingLastPathComponent().appending(path: "other.html")))
+        XCTAssertFalse(ScoreWebView.isBundledPage(URL(string: "https://example.com/score.html")))
+        XCTAssertFalse(ScoreWebView.isBundledPage(URL(string: "about:blank")))
+        XCTAssertFalse(ScoreWebView.isBundledPage(nil))
     }
 
     /// Contradicting locks (two bar lines a tenth of a second apart) make the reconciler give up,
@@ -435,6 +727,74 @@ final class ScoreCorrectionsTests: XCTestCase {
     }
 
     // MARK: - Engine
+
+    /// Finding 5: a pinned time signature governs every bar its section shows, from the first: on
+    /// the fixture a section stored at 10.018 s (a bar line moves to 9.986 s when it is re-scored)
+    /// shows and gets 3/4 from the same bar.
+    func testPinnedTimeSignatureCoversTheWholeSectionShown() throws {
+        let input = try fixtureInput("fixture")
+        let models = try cpuModels()
+        let cal = try calibration()
+        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        var c = ScoreCorrections()
+        c.sections = [.init(start: 0), .init(start: 10.017549932152033, pins: .init(timeSignature: "3/4"))]
+        let result = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models,
+                                                  locks: c.locks(), keyOverrides: c.keyOverrides())
+        let sections = ScoreSection.derive(result: result, corrections: c, autoClefs: [:])
+        XCTAssertEqual(sections.count, 2)
+        let pinned = try XCTUnwrap(sections.last)
+        // The reconciler starts 3/4 at the 14.0 s bar line (the bar from 8.5 s is before the lock);
+        // the section is shown from there too, not from the 4/4 bar nearest 10.018 s.
+        print("[ScoreCorrections] pinned section from bar \(pinned.startBar) at \(result.grid.downbeatsSec[pinned.startBar]) s")
+        XCTAssertEqual(pinned.timeSignature.description, "3/4")
+        for bar in pinned.startBar..<pinned.endBar {
+            let ts = result.grid.measureTimeSignatures.first { $0.startBar <= bar && bar < $0.endBar }?.timeSignature
+            XCTAssertEqual(ts?.description, "3/4", "bar \(bar)")
+        }
+        XCTAssertNotEqual(sections[0].timeSignature.description, "3/4")
+        let layout = MusicXMLWriter.buildLayout(result)
+        XCTAssertEqual(layout.timeSignatures[pinned.startBar + 1]?.description, "3/4", "the section's first printed measure")
+        XCTAssertNotEqual(layout.timeSignatures[pinned.startBar]?.description, "3/4")
+    }
+
+    /// Finding 4: splitting at a printed bar line puts the change at that printed measure, also with
+    /// a pickup and an irregular first bar (the fixture with a bar start on its second beat).
+    /// Bar lines are stored as the reconciler's bar lines, which the writer turns into measures by
+    /// index; the printed measure's own start (one beat later here) would land a bar later.
+    @MainActor
+    func testSplitAtAPrintedBarLineChangesThatMeasure() async throws {
+        let input = try fixtureInput("fixture")
+        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: input.notes.map {
+            TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity)
+        }, pedals: input.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) })
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        var stored = ScoreCorrections()
+        stored.downbeats = [0.5000142067566048]
+        let model = SheetMusicModel(stored: try stored.encoded(), score: { c, progress in
+            try await engine.sheet(for: transcription, title: "Fixture", corrections: c, progress: progress)
+        }, save: { _ in })
+        await model.load()
+        let before = try XCTUnwrap(model.sheet)
+        XCTAssertEqual(Array(before.result.grid.downbeatIndices.prefix(3)), [1, 4, 8], "a three-beat first bar")
+        XCTAssertGreaterThan(before.result.pickupQuarters, 0)
+        XCTAssertEqual(model.firstMeasureNumber, 0, "measure 0 is the pickup")
+
+        // The bar line before printed measure 2 (document measure index 2).
+        let bar = model.firstMeasureNumber + 2 - 1
+        XCTAssertEqual(model.barLineSeconds(bar), before.result.grid.downbeatsSec[1])
+        model.split(atBar: bar)
+        await model.waitForUpdate()
+        model.updatePins(section: 1) { $0.timeSignature = "3/4" }
+        await model.waitForUpdate()
+        XCTAssertNil(model.notice)
+        let after = try XCTUnwrap(model.sheet)
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 1])
+        let layout = MusicXMLWriter.buildLayout(after.result)
+        XCTAssertEqual(layout.timeSignatures[2]?.description, "3/4", "the change starts at the tapped measure")
+        XCTAssertNotEqual(layout.timeSignatures[1]?.description, "3/4")
+        XCTAssertEqual(model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound, 2,
+                       "and the tint starts there")
+    }
 
     /// Without corrections the engine writes exactly what the uncorrected scorer writes. A change
     /// re-uses the beat tracker's output, and the cached network outputs give the same document as

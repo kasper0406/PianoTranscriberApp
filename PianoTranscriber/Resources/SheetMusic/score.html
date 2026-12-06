@@ -223,7 +223,11 @@
               if (source.NoteTie && source.NoteTie.StartNote && source.NoteTie.StartNote !== source) continue;
               const element = note.getSVGGElement();
               if (!element) continue;
-              const r = element.getBoundingClientRect();
+              // The members of a chord share one group: measure each by its own notehead (the
+              // k-th notehead in the group draws key k of the VexFlow note).
+              const key = note.vfnote ? note.vfnote[1] : 0;
+              const heads = element.querySelectorAll(".vf-notehead");
+              const r = (heads[key] || element).getBoundingClientRect();
               const cx = r.left + r.width / 2 + window.scrollX, cy = r.top + r.height / 2 + window.scrollY;
               const distance = Math.hypot(x - cx, y - cy);
               if (distance <= tapRadius * 1.25 && (!best || distance < best.distance)) {
@@ -241,9 +245,8 @@
     return best;
   }
 
-  document.addEventListener("click", (event) => {
-    if (!adjustEnabled || !window.webkit || !window.webkit.messageHandlers.scoreTap) return;
-    const x = event.pageX, y = event.pageY;
+  // What a tap at page coordinates (x, y) reports, or null.
+  function tapMessageAt(x, y) {
     const boxes = measureBoxes();
     const line = nearestBarLine(boxes, x, y);
     const note = nearestNote(boxes, x, y);
@@ -257,6 +260,12 @@
       const inside = boxes.find((b) => b && x >= b.left && x <= b.right && y >= b.top - 2 * tapRadius && y <= b.bottom + 2 * tapRadius);
       if (inside) message = { kind: "measure", measureIndex: inside.index };
     }
+    return message;
+  }
+
+  document.addEventListener("click", (event) => {
+    if (!adjustEnabled || !window.webkit || !window.webkit.messageHandlers.scoreTap) return;
+    const message = tapMessageAt(event.pageX, event.pageY);
     if (message) window.webkit.messageHandlers.scoreTap.postMessage(message);
   });
 

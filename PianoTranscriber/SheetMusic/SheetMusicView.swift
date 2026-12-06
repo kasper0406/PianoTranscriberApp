@@ -22,6 +22,7 @@ struct SheetMusicView: View {
     @State private var tapChoice: ScoreTapChoice?
     /// Bumped when a section is picked in the strip, so the score scrolls to it.
     @State private var revealRequest = 0
+    @State private var showsReadOnly = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// `storedCorrections` is what the library holds for the transcription; `saveCorrections` is
@@ -42,6 +43,11 @@ struct SheetMusicView: View {
             .navigationTitle("Sheet Music")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
+            .alert("Corrections from a newer version", isPresented: $showsReadOnly) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(SheetMusicModel.readOnlyMessage)
+            }
             .task(id: attempt) {
                 await model.load()
                 #if DEBUG
@@ -75,11 +81,15 @@ struct SheetMusicView: View {
                 .fontWeight(.semibold)
             } else if case .ready = model.phase, let document = model.document {
                 Button {
-                    model.isAdjusting = true
+                    // Corrections saved by a newer version stay as they are: editing them here
+                    // would replace them with what this version understands.
+                    if model.isReadOnly { showsReadOnly = true } else { model.isAdjusting = true }
                 } label: {
                     Label("Adjust", systemImage: "slider.horizontal.3")
                 }
+                // The document on screen may be from before a change that is still being scored.
                 shareMenu(document)
+                    .disabled(!model.isUpToDate)
             }
         }
     }
@@ -149,14 +159,16 @@ struct SheetMusicView: View {
 
     private var adjustState: ScoreWebView.AdjustState {
         guard model.isAdjusting, let section = model.selected else { return .off }
-        return ScoreWebView.AdjustState(enabled: true, tint: model.measureIndices(of: section), revealRequest: revealRequest)
+        return ScoreWebView.AdjustState(enabled: true, tint: model.measureIndices(of: section),
+                                        revealRequest: revealRequest, measureCount: model.documentMeasureCount)
     }
 
-    /// Re-scoring progress and messages, over the top of the score so it stays readable.
+    /// Re-scoring progress and messages, over the top of the score so it stays readable. Shown
+    /// outside adjust mode too: Done does not wait for a change that is still being scored.
     @ViewBuilder
     private var statusOverlay: some View {
         VStack(spacing: 6) {
-            if model.isAdjusting, let updating = model.updating {
+            if let updating = model.updating {
                 HStack(spacing: 10) {
                     ProgressView(value: updating.fraction)
                         .frame(width: 80)
@@ -168,7 +180,7 @@ struct SheetMusicView: View {
                 .background(.regularMaterial, in: Capsule())
                 .accessibilityElement(children: .combine)
             }
-            if model.isAdjusting, let notice = model.notice {
+            if let notice = model.notice {
                 Text(notice)
                     .font(.footnote.weight(.medium))
                     .padding(.horizontal, 14)
@@ -271,16 +283,30 @@ struct ScoreTap: Equatable {
     /// Index of the measure in the document (0 is the first measure, a pickup if there is one).
     var measureIndex: Int
 
-    init?(message: Any) {
+    /// Longest score position accepted, in quarter notes (about 28 hours at 120 bpm).
+    static let maxQuarter = 200_000.0
+
+    /// Reads a message from the page, or nil if it is malformed or out of range: the measure must
+    /// be one of the `measureCount` measures in the document and the pitch a MIDI note number.
+    init?(message: Any, measureCount: Int) {
         guard let body = message as? [String: Any], let kind = body["kind"] as? String,
-              let index = (body["measureIndex"] as? NSNumber)?.intValue, index >= 0 else { return nil }
-        measureIndex = index
+              let indexValue = (body["measureIndex"] as? NSNumber)?.doubleValue,
+              indexValue.isFinite, indexValue >= 0, indexValue < Double(measureCount),
+              indexValue == indexValue.rounded() else { return nil }
+        measureIndex = Int(indexValue)
         switch kind {
         case "barLine": self.kind = .barLine
         case "measure": self.kind = .measure
         case "note":
-            guard let quarter = (body["quarter"] as? NSNumber)?.doubleValue, quarter.isFinite else { return nil }
-            self.kind = .note(quarter: quarter, pitch: (body["pitch"] as? NSNumber)?.intValue)
+            guard let quarter = (body["quarter"] as? NSNumber)?.doubleValue, quarter.isFinite,
+                  quarter >= 0, quarter <= Self.maxQuarter else { return nil }
+            var pitch: Int?
+            if let value = body["pitch"], !(value is NSNull) {
+                guard let number = (value as? NSNumber)?.doubleValue, number.isFinite,
+                      number == number.rounded(), (0...127).contains(number) else { return nil }
+                pitch = Int(number)
+            }
+            self.kind = .note(quarter: quarter, pitch: pitch)
         default: return nil
         }
     }
@@ -322,6 +348,8 @@ struct ScoreWebView: UIViewRepresentable {
         var tint: ClosedRange<Int>?
         /// A change asks the page to scroll the tint into view.
         var revealRequest: Int
+        /// Measures in the document on screen; taps outside them are ignored.
+        var measureCount = 0
 
         static let off = AdjustState(enabled: false, tint: nil, revealRequest: 0)
     }
@@ -413,10 +441,20 @@ struct ScoreWebView: UIViewRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             MainActor.assumeIsolated {
-                guard let coordinator, coordinator.adjust.enabled, let tap = ScoreTap(message: message.body) else { return }
+                // Only the bundled page's main frame reports taps.
+                guard message.frameInfo.isMainFrame, ScoreWebView.isBundledPage(message.frameInfo.request.url),
+                      let coordinator, coordinator.adjust.enabled,
+                      let tap = ScoreTap(message: message.body, measureCount: coordinator.adjust.measureCount)
+                else { return }
                 coordinator.onTap(tap)
             }
         }
+    }
+
+    /// Whether `url` is the bundled score page (the only page whose taps are read).
+    static func isBundledPage(_ url: URL?) -> Bool {
+        guard let url, url.isFileURL, let page = pageURL else { return false }
+        return url.standardizedFileURL.path(percentEncoded: false) == page.standardizedFileURL.path(percentEncoded: false)
     }
 
     @MainActor
@@ -584,7 +622,7 @@ extension DebugLaunchOptions {
     static func applySheetMusicAdjust(_ model: SheetMusicModel) {
         guard !didApplyAdjust, case .ready = model.phase else { return }
         didApplyAdjust = true
-        if UserDefaults.standard.bool(forKey: "PTAdjust") { model.isAdjusting = true }
+        if UserDefaults.standard.bool(forKey: "PTAdjust"), !model.isReadOnly { model.isAdjusting = true }
         if UserDefaults.standard.object(forKey: "PTAdjustSection") != nil {
             model.selectedSection = UserDefaults.standard.integer(forKey: "PTAdjustSection")
         }

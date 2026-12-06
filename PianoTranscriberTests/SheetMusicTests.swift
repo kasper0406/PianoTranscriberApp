@@ -715,6 +715,62 @@ final class SheetMusicTests: XCTestCase {
         XCTAssertEqual(fetchResult as? String, "blocked")
     }
 
+    /// A tap on one note of a chord reports that note, not another member of the chord (they are
+    /// drawn in one SVG group, so each is measured by its own notehead).
+    @MainActor
+    func testTapOnAChordNoteReportsThatNote() async throws {
+        try await onWorkingWebKit(checkTapOnAChordNote)
+    }
+
+    @MainActor
+    private func checkTapOnAChordNote() async throws {
+        // Bar 1: a quarter rest, then C4 + C5 + G5 on beat 2, then a half rest.
+        let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+            <part id="P1"><measure number="1"><attributes><divisions>1</divisions><key><fifths>0</fifths></key>
+            <time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+            <note><rest/><duration>1</duration><type>quarter</type></note>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
+            <note><chord/><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><type>quarter</type></note>
+            <note><chord/><pitch><step>G</step><octave>5</octave></pitch><duration>1</duration><type>quarter</type></note>
+            <note><rest/><duration>2</duration><type>half</type></note>
+            </measure></part></score-partwise>
+            """
+        let page = try XCTUnwrap(ScoreWebView.pageURL)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        try await ScoreWebView.blockNetwork(in: configuration.userContentController)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 800), configuration: configuration)
+        let loaded = NavigationWaiter()
+        webView.navigationDelegate = loaded
+        webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try await loaded.wait()
+        _ = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": xml], contentWorld: .page)
+        // Tap the centre of each notehead, bottom to top.
+        let taps = try await webView.callAsyncJavaScript("""
+            const chord = Array.from(document.querySelectorAll("#score .vf-stavenote"))
+              .find((n) => n.querySelectorAll(".vf-notehead").length === 3);
+            const heads = Array.from(chord.querySelectorAll(".vf-notehead"))
+              .map((h) => h.getBoundingClientRect())
+              .sort((a, b) => b.top - a.top);
+            return heads.map((r) => {
+              const m = tapMessageAt(r.left + r.width / 2 + window.scrollX, r.top + r.height / 2 + window.scrollY);
+              return m ? [m.kind, m.measureIndex, m.quarter, m.pitch] : null;
+            });
+            """, contentWorld: .page)
+        let messages = try XCTUnwrap(taps as? [Any])
+        XCTAssertEqual(messages.count, 3, "\(messages)")
+        let pitches = messages.compactMap { ($0 as? [Any])?[3] as? Int }
+        XCTAssertEqual(pitches, [60, 72, 79], "\(messages)")
+        for message in messages {
+            let fields = try XCTUnwrap(message as? [Any])
+            XCTAssertEqual(fields[0] as? String, "note")
+            XCTAssertEqual(fields[1] as? Int, 0)
+            XCTAssertEqual(fields[2] as? Double, 1)
+        }
+    }
+
     /// A long title wraps (or shrinks) to stay inside a phone-width view instead of running off both edges.
     @MainActor
     func testLongTitleFitsOnPhoneWidth() async throws {

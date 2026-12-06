@@ -88,19 +88,24 @@ enum BarRuns {
 }
 
 extension BeatGrid {
-    /// The bar (0-based, bar 0 is measure 1) whose bar line is closest to `seconds`; ties go to the
-    /// earlier bar. Used to anchor a section start, stored in seconds, to the current bar lines.
-    func nearestBar(toSeconds seconds: Double) -> Int {
+    /// The bar (0-based, bar 0 is measure 1) a section stored at `seconds` starts at: the first bar
+    /// whose bar line is no earlier than `seconds - ScoreCorrections.boundaryLeadSec` (0 for
+    /// `seconds <= 0`; `downbeatsSec.count` when every bar line is earlier).
+    ///
+    /// This is the reconciler's own rule for a lock starting at that time (a bar takes a metre lock
+    /// when its bar line is at or after the lock's start, see `ScoreCorrections.locks()`), so the
+    /// bars shown for a section, the bars its locks govern and the bars its key covers are the same.
+    /// The lead absorbs the small shifts of a bar line between one scoring and the next.
+    func sectionStartBar(atSeconds seconds: Double) -> Int {
+        guard seconds > 0 else { return 0 }
         let lines = downbeatsSec
-        guard !lines.isEmpty else { return 0 }
+        let target = seconds - ScoreCorrections.boundaryLeadSec
         var lo = 0, hi = lines.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if lines[mid] < seconds { lo = mid + 1 } else { hi = mid }
+            if lines[mid] < target { lo = mid + 1 } else { hi = mid }
         }
-        if lo == 0 { return 0 }
-        if lo == lines.count { return lines.count - 1 }
-        return seconds - lines[lo - 1] <= lines[lo] - seconds ? lo - 1 : lo
+        return lo
     }
 }
 
@@ -115,6 +120,15 @@ struct KeyOverride: Sendable, Equatable {
 /// What the user changed, as stored with a transcription.
 struct ScoreCorrections: Codable, Equatable, Sendable {
     static let currentVersion = 1
+
+    /// A section stored at time t covers the bars whose bar line is at or after `t - boundaryLeadSec`
+    /// (see `BeatGrid.sectionStartBar(atSeconds:)`): a section start is a bar line of an earlier
+    /// scoring, and bar lines move by a few hundredths of a second when the piece is scored again.
+    /// Shorter than any bar.
+    static let boundaryLeadSec = 0.15
+
+    /// Where a lock for a section stored at `start` begins.
+    static func lockTime(forStart start: Double) -> Double { start <= 0 ? 0 : start - boundaryLeadSec }
 
     enum Clef: String, Codable, Sendable, CaseIterable {
         case treble, bass
@@ -180,32 +194,60 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         return try JSONDecoder().decode(ScoreCorrections.self, from: data)
     }
 
+    /// True for corrections stored by a newer version of the app.
+    static func isFromNewerVersion(_ data: Data) -> Bool {
+        do {
+            _ = try decode(data)
+            return false
+        } catch DecodingFailure.unsupportedVersion {
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: Engine mapping
 
     private func sectionEnd(_ i: Int) -> Double? { i + 1 < sections.count ? sections[i + 1].start : nil }
 
     /// Reconciler locks in recording time: a pinned time signature is a written-TS lock plus the
     /// grouping lock it needs over the section, a beat scale a tempo-scale lock, and every
-    /// "bar starts here" a downbeat lock.
+    /// "bar starts here" a downbeat lock. Section locks begin `boundaryLeadSec` before the stored
+    /// start, so they govern exactly the bars `ScoreSection.derive` shows for the section.
     func locks() -> [ReconcilerLock] {
         var out: [ReconcilerLock] = []
         for (i, s) in sections.enumerated() {
-            let end = sectionEnd(i)
+            let start = Self.lockTime(forStart: s.start)
+            let end = sectionEnd(i).map(Self.lockTime(forStart:))
+            if let end, end <= start { continue }
             if let label = s.pins.timeSignature, let g = MetreChoice.grouping(for: label), let ts = MetreChoice.writtenTSID(for: label) {
-                out.append(ReconcilerLock(kind: .grouping(g), timeSec: s.start, endTimeSec: end))
-                out.append(ReconcilerLock(kind: .writtenTS(ts), timeSec: s.start, endTimeSec: end))
+                out.append(ReconcilerLock(kind: .grouping(g), timeSec: start, endTimeSec: end))
+                out.append(ReconcilerLock(kind: .writtenTS(ts), timeSec: start, endTimeSec: end))
             }
             if let scale = s.pins.beatScale {
-                out.append(ReconcilerLock(kind: .tempoScale(scale), timeSec: s.start, endTimeSec: end))
+                out.append(ReconcilerLock(kind: .tempoScale(scale), timeSec: start, endTimeSec: end))
             }
         }
         out += downbeats.sorted().map { ReconcilerLock(kind: .downbeat, timeSec: $0, endTimeSec: nil) }
         return out
     }
 
+    /// Pinned keys over their sections' stored times; `keySegments(_:grid:trimOffsetSec:)` turns
+    /// them into bars by the same rule as the sections shown.
     func keyOverrides() -> [KeyOverride] {
         sections.enumerated().compactMap { i, s in
             s.pins.key.map { KeyOverride(timeSec: s.start, endTimeSec: sectionEnd(i), key: $0) }
+        }
+    }
+
+    /// The bars each key override covers on `grid` (whose times are the recording's minus
+    /// `trimOffsetSec`). A section that covers no bar (its start and the next one's fall on the same
+    /// bar line) gives nothing, as it shows no bars.
+    static func keySegments(_ overrides: [KeyOverride], grid: BeatGrid, trimOffsetSec: Double = 0) -> [KeySegment] {
+        overrides.compactMap { o in
+            let startBar = o.timeSec <= 0 ? 0 : grid.sectionStartBar(atSeconds: o.timeSec - trimOffsetSec)
+            let endBar = o.endTimeSec.map { grid.sectionStartBar(atSeconds: $0 - trimOffsetSec) } ?? Int.max
+            return endBar > startBar ? KeySegment(startBar: startBar, endBar: endBar, fifths: o.key.fifths, mode: o.key.mode) : nil
         }
     }
 
@@ -233,9 +275,21 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     }
 
     mutating func setPins(_ pins: Pins, section index: Int, derived: [ScoreSection]) {
+        updatePins(section: index, derived: derived) { $0 = pins }
+    }
+
+    /// Changes the pins these corrections hold for the shown section `index` (which may differ from
+    /// the shown section's pins while an earlier change is still being scored).
+    mutating func updatePins(section index: Int, derived: [ScoreSection], _ change: (inout Pins) -> Void) {
         materialize(derived)
         guard let i = storedIndex(of: index, derived: derived) else { return }
-        sections[i].pins = pins
+        change(&sections[i].pins)
+    }
+
+    /// The pins these corrections hold for the shown section `index`.
+    func pins(section index: Int, derived: [ScoreSection]) -> Pins? {
+        guard !sections.isEmpty else { return derived.indices.contains(index) ? derived[index].pins : nil }
+        return storedIndex(of: index, derived: derived).map { sections[$0].pins }
     }
 
     /// Starts a new section at `seconds` (a bar line); it keeps the pins of the section it splits.
@@ -268,19 +322,24 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         guard index > 0, index < derived.count else { return }
         let earlier = derived[index - 1], later = derived[index]
         materialize(derived)
-        guard let i = storedIndex(of: index, derived: derived), i > 0 else { return }
-        var pins = sections[i - 1].pins
+        guard let i = storedIndex(of: index, derived: derived), let j = storedIndex(of: index - 1, derived: derived), j < i else { return }
+        var pins = sections[j].pins
         if pins.timeSignature == nil && later.timeSignature != earlier.timeSignature {
             pins.timeSignature = earlier.timeSignature.description
         }
         if pins.key == nil && later.key != earlier.key {
             pins.key = earlier.key
         }
-        sections[i - 1].pins = pins
-        sections.remove(at: i)
+        sections[j].pins = pins
+        // Also any section between them that covers no bars.
+        sections.removeSubrange((j + 1)...i)
     }
 
+    /// Back to what the model says for section `index`: no pins, and no "bar starts here" inside it.
     mutating func reset(section index: Int, derived: [ScoreSection]) {
+        guard derived.indices.contains(index) else { return }
+        downbeats.removeAll { derived[index].covers(seconds: $0) }
+        guard !sections.isEmpty || !derived[index].pins.isEmpty else { return }
         materialize(derived)
         guard let i = storedIndex(of: index, derived: derived) else { return }
         sections[i].pins = Pins()
@@ -295,12 +354,13 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         return true
     }
 
-    /// The stored section a derived section stands for (derived sections that collapse onto the
-    /// same bar are not shown, so the indices can differ).
+    /// The stored section a shown section stands for: the last one starting at or before its
+    /// anchor (sections that cover no bars are not shown, so the indices can differ; and while an
+    /// earlier change is still being scored these corrections can hold sections not shown yet).
     private func storedIndex(of derivedIndex: Int, derived: [ScoreSection]) -> Int? {
-        guard derivedIndex < derived.count else { return nil }
-        let start = derivedIndex == 0 ? 0 : derived[derivedIndex].startSec
-        return sections.firstIndex { abs($0.start - start) < 1e-9 } ?? (derivedIndex == 0 ? 0 : nil)
+        guard derived.indices.contains(derivedIndex), !sections.isEmpty else { return nil }
+        let anchor = derived[derivedIndex].startSec
+        return sections.lastIndex { $0.start <= anchor + 1e-9 } ?? 0
     }
 }
 
@@ -317,8 +377,22 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
     /// The estimated clef at the section's first bar, per staff (1 = right hand).
     var autoClefs: [Int: ScoreCorrections.Clef]
     var pins: ScoreCorrections.Pins
+    /// The next section's anchor (nil for the last section).
+    var endSec: Double? = nil
+    /// How many "bar starts here" corrections fall in the section.
+    var barStarts = 0
 
     var id: Int { index }
+    /// Pins or bar starts the user set here ("Reset to auto" removes them).
+    var hasCorrections: Bool { !pins.isEmpty || barStarts > 0 }
+
+    /// Whether a time in the recording belongs to the section, by the rule that places its bars.
+    func covers(seconds t: Double) -> Bool {
+        let lead = ScoreCorrections.boundaryLeadSec
+        let lower = index == 0 ? -Double.infinity : startSec - lead
+        let upper = endSec.map { $0 - lead } ?? .infinity
+        return t >= lower && t < upper
+    }
     /// Measure numbers as printed.
     var firstMeasure: Int { startBar + 1 }
     var lastMeasure: Int { max(startBar + 1, endBar) }
@@ -332,9 +406,12 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
     /// "Bars 25–40 · 12/8 · B♭ major".
     var label: String { "\(barsLabel) · \(timeSignature) · \(key.name)" }
 
-    /// The sections of a scored piece: the stored ones anchored to the nearest bar line, or, with
+    /// The sections of a scored piece: the stored ones, each starting at the bar
+    /// `BeatGrid.sectionStartBar(atSeconds:)` gives (the bars its locks and key govern), or, with
     /// none stored, a section wherever the score's time signature or key changes. Tempo and clef
-    /// changes do not start sections.
+    /// changes do not start sections. A stored section that covers no bars (it and the next fall on
+    /// the same bar line) is not shown: the later one has those bars, as it has for the locks and
+    /// the key.
     static func derive(result: ScoreResult, corrections: ScoreCorrections,
                        autoClefs: [Int: [MusicXMLWriter.ClefSegment]]) -> [ScoreSection] {
         let grid = result.grid
@@ -362,16 +439,16 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
             }
             starts = bars.map { ($0 == 0 ? 0 : seconds(ofBar: $0), $0, ScoreCorrections.Pins()) }
         } else {
+            let bars = corrections.sections.enumerated().map { i, s in i == 0 ? 0 : min(totalBars, grid.sectionStartBar(atSeconds: s.start)) }
             for (i, s) in corrections.sections.enumerated() {
-                let bar = i == 0 ? 0 : grid.nearestBar(toSeconds: s.start)
-                if let last = starts.last, bar <= last.bar { continue }
-                if bar >= totalBars { continue }
-                starts.append((i == 0 ? 0 : s.start, bar, s.pins))
+                let end = i + 1 < bars.count ? bars[i + 1] : totalBars
+                guard end > bars[i] else { continue }
+                starts.append((i == 0 ? 0 : s.start, bars[i], s.pins))
             }
-            if starts.isEmpty { starts = [(0, 0, corrections.sections.first?.pins ?? .init())] }
+            if starts.isEmpty { starts = [(0, 0, corrections.sections.last?.pins ?? .init())] }
         }
 
-        return starts.enumerated().map { i, s in
+        let sections = starts.enumerated().map { i, s in
             let end = i + 1 < starts.count ? starts[i + 1].bar : totalBars
             var clefs: [Int: ScoreCorrections.Clef] = [:]
             for staff in [1, 2] {
@@ -379,7 +456,13 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
                     s.bar, default: MusicXMLWriter.Clef.defaultClef(staff: staff), segments: autoClefs[staff] ?? []))
             }
             return ScoreSection(index: i, startSec: s.sec, startBar: s.bar, endBar: end, timeSignature: timeSignature(atBar: s.bar),
-                                key: key(atBar: s.bar), autoClefs: clefs, pins: s.pins)
+                                key: key(atBar: s.bar), autoClefs: clefs, pins: s.pins,
+                                endSec: i + 1 < starts.count ? starts[i + 1].sec : nil)
+        }
+        return sections.map { section in
+            var section = section
+            section.barStarts = corrections.downbeats.filter { section.covers(seconds: $0) }.count
+            return section
         }
     }
 }
