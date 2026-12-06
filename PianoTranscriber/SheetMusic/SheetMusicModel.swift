@@ -3,7 +3,8 @@
 //  PianoTranscriber
 //
 //  State of the sheet music screen: scoring, the corrections being adjusted, undo, and
-//  re-scoring after each change (the newest change cancels a re-score still running).
+//  re-scoring after each change. Changes are made one at a time: while one is being scored no
+//  other change is accepted, and one that fails puts back the corrections last scored.
 //
 
 import Foundation
@@ -44,11 +45,17 @@ final class SheetMusicModel {
     /// never changed or overwritten (Adjust is unavailable).
     private(set) var ignoredNewerCorrections = false
     var isReadOnly: Bool { ignoredNewerCorrections }
+    /// Bumped whenever a new sheet is shown, so the view can tell when it has drawn it.
+    private(set) var sheetRevision = 0
 
     private let score: Score
     private let save: (ScoreCorrections) -> Void
     private var scoreTask: Task<Void, Never>?
     private var generation = 0
+    /// The scoring now running (load or change), nil when none is; progress from any other is dropped.
+    private var running: Int?
+    /// A change being scored: what to put back if it fails or is abandoned.
+    private var pending: (corrections: ScoreCorrections, undoStack: [ScoreCorrections])?
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
 
@@ -71,13 +78,16 @@ final class SheetMusicModel {
 
     var sections: [ScoreSection] { sheet?.sections ?? [] }
     var document: String? { sheet?.document }
-    var canUndo: Bool { !undoStack.isEmpty && !isReadOnly }
+    var canUndo: Bool { !undoStack.isEmpty && canEdit }
     /// The score on screen includes every change made: nothing is still being scored. Sharing
     /// waits for this, so a PDF or MusicXML never leaves out a change.
     var isUpToDate: Bool {
         guard case .ready = phase, sheet != nil else { return false }
-        return updating == nil
+        return pending == nil && updating == nil
     }
+    /// A change can be made now: the score is ready, nothing is being scored, and the corrections
+    /// are this version's. (The view also waits for the score to be drawn.)
+    var canEdit: Bool { isUpToDate && !isReadOnly }
 
     var selected: ScoreSection? {
         let all = sections
@@ -86,30 +96,46 @@ final class SheetMusicModel {
 
     // MARK: Scoring
 
-    /// Scores with the current corrections (first load or "Try again").
+    /// Scores the corrections last scored or saved (first load or "Try again"). A change still
+    /// being scored is abandoned: it was never saved, so it is not shown either.
     func load() async {
-        scoreTask?.cancel()
+        abandonPending()
         generation += 1
         phase = .scoring(nil)
-        updating = nil
-        await rescore(generation: generation, wanted: corrections, fallback: nil, isLoad: true)
+        await run(generation: generation, wanted: corrections, isLoad: true)
     }
 
-    /// Scores `wanted`; `fallback` is what to try if it fails (the corrections before the change),
-    /// after which a failure falls back to what is on screen (the last corrections that scored).
-    private func rescore(generation mine: Int, wanted: ScoreCorrections, fallback: ScoreCorrections?, isLoad: Bool = false) async {
+    private func abandonPending() {
+        scoreTask?.cancel()
+        scoreTask = nil
+        if let pending {
+            corrections = pending.corrections
+            undoStack = pending.undoStack
+            self.pending = nil
+        }
+        updating = nil
+    }
+
+    /// Scores `wanted`. Only the newest scoring (by generation) may act on its outcome.
+    private func run(generation mine: Int, wanted: ScoreCorrections, isLoad: Bool) async {
         let started = ContinuousClock.now
+        running = mine
+        defer { if running == mine { running = nil } }
         do {
             let sheet = try await score(wanted) { [weak self] progress in
                 Task { @MainActor in
-                    guard let self, self.generation == mine else { return }
-                    if case .scoring = self.phase, isLoad { self.phase = .scoring(progress) } else { self.updating = progress }
+                    // Progress that arrives after its scoring finished (or was replaced) is dropped.
+                    guard let self, self.running == mine else { return }
+                    if isLoad { self.phase = .scoring(progress) } else { self.updating = progress }
                 }
             }
             guard mine == generation, !Task.isCancelled else { return }
+            running = nil
             self.sheet = sheet
+            sheetRevision += 1
             phase = .ready
             updating = nil
+            pending = nil
             selectedSection = min(selectedSection, max(0, sheet.sections.count - 1))
             if !isLoad {
                 let elapsed = ContinuousClock.now - started
@@ -118,8 +144,8 @@ final class SheetMusicModel {
                 save(wanted)
             }
         } catch {
-            // Work a newer change replaced reports nothing: its outcome no longer matters.
             guard mine == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+            running = nil
             if isLoad || sheet == nil {
                 updating = nil
                 phase = .failed(error.localizedDescription)
@@ -128,91 +154,58 @@ final class SheetMusicModel {
             let infeasible = (error as? ReconcilerError) == .infeasibleLocks
             Self.logger.notice("A change could not be applied (\(infeasible ? "infeasible locks" : error.localizedDescription, privacy: .public)); reverting it")
             notice = infeasible ? Self.infeasibleMessage : error.localizedDescription
-            let onScreen = sheet!.corrections
-            if let fallback, fallback != onScreen, fallback != wanted {
-                // An earlier change was still being scored: try it on its own.
-                revert(to: fallback)
-                startRescore(fallback: nil)
-            } else {
-                revert(to: onScreen)
-                updating = nil
-            }
+            abandonPending()
         }
     }
 
-    /// Makes `state` current again and forgets the undo steps after it.
-    private func revert(to state: ScoreCorrections) {
-        corrections = state
-        if let i = undoStack.lastIndex(of: state) { undoStack.removeSubrange(i...) }
-    }
-
-    /// Re-scores the current corrections, replacing any re-score still running. The generation and
-    /// the corrections are taken now, so work started before can't act on anything after this.
-    private func startRescore(fallback: ScoreCorrections?) {
-        scoreTask?.cancel()
-        generation += 1
-        let mine = generation
-        let wanted = corrections
-        if let sheet, sheet.corrections == wanted {
-            // Back to what is on screen (an undo): nothing to score, and it is what is saved.
-            updating = nil
-            scoreTask = nil
-            return
-        }
-        updating = .placingBars
-        scoreTask = Task { [weak self] in
-            await self?.rescore(generation: mine, wanted: wanted, fallback: fallback)
-        }
-    }
-
-    /// Waits for the re-scores in flight, including a retry after a failure (tests).
+    /// Waits for the scoring in flight (tests).
     func waitForUpdate() async {
-        while let task = scoreTask {
-            await task.value
-            if scoreTask == task { break }
-        }
+        await scoreTask?.value
     }
 
     // MARK: Changes
 
-    /// Applies a change to the corrections and re-scores. If the change turns out not to fit the
-    /// beats it is undone and `notice` says so.
+    /// Applies a change to the corrections and re-scores; refused while another change is being
+    /// scored. If the change turns out not to fit the beats it is undone and `notice` says so.
     func change(_ edit: (inout ScoreCorrections, [ScoreSection]) -> Void) {
-        guard !isReadOnly, sheet != nil else { return }
+        guard canEdit else { return }
         var next = corrections
         edit(&next, sections)
         guard next != corrections else { return }
-        let previous = corrections
-        undoStack.append(previous)
-        corrections = next
-        notice = nil
-        startRescore(fallback: previous)
+        pending = (corrections, undoStack)
+        undoStack.append(corrections)
+        apply(next)
     }
 
     func undo() {
-        guard !isReadOnly, let previous = undoStack.popLast() else { return }
-        corrections = previous
+        guard canEdit, let previous = undoStack.last else { return }
+        pending = (corrections, undoStack)
+        undoStack.removeLast()
+        apply(previous)
+    }
+
+    private func apply(_ next: ScoreCorrections) {
+        corrections = next
         notice = nil
-        startRescore(fallback: nil)
+        generation += 1
+        let mine = generation
+        updating = .placingBars
+        scoreTask = Task { [weak self] in
+            await self?.run(generation: mine, wanted: next, isLoad: false)
+        }
     }
 
     func setPins(_ pins: ScoreCorrections.Pins, section: Int) {
         change { c, derived in c.setPins(pins, section: section, derived: derived) }
     }
 
-    /// Changes one setting of a section on top of the changes made so far, including any still
-    /// being scored.
-    func updatePins(section: Int, _ edit: @escaping (inout ScoreCorrections.Pins) -> Void) {
+    /// Changes one setting of a section.
+    func updatePins(section: Int, _ edit: (inout ScoreCorrections.Pins) -> Void) {
         change { c, derived in c.updatePins(section: section, derived: derived, edit) }
     }
 
-    /// A section's settings including changes still being scored, as the inspector shows them.
-    func pins(of section: ScoreSection) -> ScoreCorrections.Pins {
-        corrections.pins(section: section.index, derived: sections) ?? section.pins
-    }
-
     func split(atBar bar: Int) {
-        guard let seconds = barLineSeconds(bar) else { return }
+        guard canEdit, let seconds = barLineSeconds(bar) else { return }
         change { c, derived in c.split(at: seconds, derived: derived) }
         if let index = sections.lastIndex(where: { $0.startBar <= bar }) { selectedSection = index + 1 }
     }
@@ -223,6 +216,7 @@ final class SheetMusicModel {
     }
 
     func mergeWithPrevious(section index: Int) {
+        guard canEdit else { return }
         change { c, derived in c.mergeWithPrevious(section: index, derived: derived) }
         selectedSection = max(0, index - 1)
     }

@@ -130,14 +130,40 @@ final class ScoreCorrectionsTests: XCTestCase {
         let keys = ScoreCorrections.keySegments(c.keyOverrides(), grid: result.grid)
         XCTAssertEqual(keys, [KeySegment(startBar: 2, endBar: Int.max, fifths: 2, mode: "major")])
 
+        // An edit acts on the shown sections: the hidden one goes, the shown one changes.
         c.updatePins(section: 1, derived: derived) { $0.leftHandClef = .treble }
-        XCTAssertEqual(c.sections[2].pins, .init(key: dMajor, leftHandClef: .treble), "the shown section's pins change")
-        XCTAssertEqual(c.sections[1].pins, .init(key: aMinor))
-        XCTAssertEqual(c.pins(section: 1, derived: derived), .init(key: dMajor, leftHandClef: .treble))
+        XCTAssertEqual(c.sections.map(\.start), [0, 5.05])
+        XCTAssertEqual(c.sections[1].pins, .init(key: dMajor, leftHandClef: .treble))
+        XCTAssertFalse(c.sections.contains { $0.pins.key == aMinor })
 
-        // Merging the shown sections also removes the hidden one between them.
-        c.mergeWithPrevious(section: 1, derived: derived)
+        c.mergeWithPrevious(section: 1, derived: ScoreSection.derive(result: result, corrections: c, autoClefs: syntheticClefs))
         XCTAssertEqual(c.sections.map(\.start), [0])
+    }
+
+    /// Review 2, finding 6: a hidden section never blocks an edit the shown sections allow; moving
+    /// the shown boundary back past where the hidden one was stored works.
+    func testHiddenSectionsDoNotBlockMoves() {
+        let result = syntheticResult()
+        var c = ScoreCorrections()
+        c.sections = [.init(start: 0), .init(start: 5.0, pins: .init(timeSignature: "2/2")), .init(start: 5.05, pins: .init(key: ScoreKey(fifths: 2, mode: "major")))]
+        let derived = ScoreSection.derive(result: result, corrections: c, autoClefs: syntheticClefs)
+        XCTAssertEqual(derived.map(\.startBar), [0, 2])
+        XCTAssertEqual(derived.map(\.storedIndex), [0, 2])
+        XCTAssertTrue(c.moveStart(ofSection: 1, to: 3, derived: derived), "back to the 3 s bar line")
+        XCTAssertEqual(c.sections.map(\.start), [0, 3])
+        XCTAssertEqual(c.sections[1].pins, .init(key: ScoreKey(fifths: 2, mode: "major")))
+        XCTAssertEqual(ScoreSection.derive(result: result, corrections: c, autoClefs: syntheticClefs).map(\.startBar), [0, 1])
+
+        // Split and reset act on shown sections too.
+        // Two sections on the 3 s bar line: the later one (3.05 s) is shown, and reset clears it.
+        var d = ScoreCorrections()
+        d.sections = c.sections + [.init(start: 3.05, pins: .init(beatScale: 2))]
+        let shown = ScoreSection.derive(result: result, corrections: d, autoClefs: syntheticClefs)
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(shown[1].pins, .init(beatScale: 2), "the later of two on one bar line is shown")
+        d.reset(section: 1, derived: shown)
+        XCTAssertEqual(d.sections.map(\.start), [0, 3.05])
+        XCTAssertEqual(d.sections[1].pins, .init())
     }
 
     // MARK: - Engine mapping
@@ -410,27 +436,30 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertFalse(model.canUndo)
     }
 
+    /// A change in flight is never replaced by a newer one: the newer one is refused.
     @MainActor
-    func testNewerChangeCancelsTheReScoreInFlight() async throws {
+    func testChangeInFlightIsNotReplaced() async throws {
         let gate = AsyncGate()
+        var saved: [ScoreCorrections] = []
         let model = SheetMusicModel(stored: nil, score: { c, _ in
             if c.sections.first?.pins.timeSignature == "2/2" { await gate.wait() }
             try Task.checkCancellation()
             return sheet(syntheticResult(), c)
-        }, save: { _ in })
+        }, save: { saved.append($0) })
         await model.load()
         model.setPins(.init(timeSignature: "2/2"), section: 0)
         model.setPins(.init(timeSignature: "3/4"), section: 0)
         await gate.open()
         await model.waitForUpdate()
-        XCTAssertEqual(model.sheet?.corrections.sections.first?.pins.timeSignature, "3/4")
-        XCTAssertEqual(model.undoStack.count, 2)
+        XCTAssertEqual(model.sheet?.corrections.sections.first?.pins.timeSignature, "2/2")
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(model.undoStack.count, 1)
     }
 
-    /// Finding 1: a second setting changed while the first is still being scored is added to it,
-    /// not put in its place, and the inspector shows both at once.
+    /// Finding 1 (review 1) and the serial edits of review 2: while one change is being scored no
+    /// other change is taken; once it is scored the next one builds on it.
     @MainActor
-    func testQuickSecondChangeKeepsTheFirst() async throws {
+    func testChangesAreMadeOneAtATime() async throws {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
         let model = SheetMusicModel(stored: nil, score: { c, _ in
@@ -439,90 +468,123 @@ final class ScoreCorrectionsTests: XCTestCase {
             return sheet(syntheticResult(), c)
         }, save: { saved.append($0) })
         await model.load()
-        let section = try XCTUnwrap(model.selected)
-        model.updatePins(section: section.index) { $0.timeSignature = "2/2" }
-        XCTAssertEqual(model.pins(of: section).timeSignature, "2/2", "the inspector shows the change before it is scored")
-        model.updatePins(section: section.index) { $0.rightHandClef = .bass }
-        XCTAssertEqual(model.pins(of: section), .init(timeSignature: "2/2", rightHandClef: .bass))
+        XCTAssertTrue(model.canEdit)
+        model.updatePins(section: 0) { $0.timeSignature = "2/2" }
+        XCTAssertFalse(model.canEdit)
+        XCTAssertNotNil(model.updating)
+        let pending = model.corrections
+
+        // Refused while the first is pending: settings, structure, bar starts and undo.
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
+        model.split(atBar: 2)
+        model.moveStart(ofSection: 1, toBar: 5)
+        model.mergeWithPrevious(section: 1)
+        model.reset(section: 0)
+        model.barStarts(atSeconds: 4.2)
+        model.undo()
+        XCTAssertEqual(model.corrections, pending)
+        XCTAssertEqual(model.undoStack.count, 1)
+        XCTAssertEqual(model.selectedSection, 0)
+
         await gate.open()
         await model.waitForUpdate()
-        XCTAssertEqual(model.sheet?.corrections.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
-        XCTAssertEqual(model.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
-        XCTAssertEqual(saved.last?.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
-        model.undo()
-        XCTAssertEqual(model.pins(of: try XCTUnwrap(model.selected)), .init(timeSignature: "2/2"), "undo takes back one setting")
+        XCTAssertTrue(model.canEdit)
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
         await model.waitForUpdate()
+        XCTAssertEqual(model.sheet?.corrections.sections.first?.pins, .init(timeSignature: "2/2", rightHandClef: .bass))
+        XCTAssertEqual(saved.map { $0.sections.first?.pins }, [.init(timeSignature: "2/2"), .init(timeSignature: "2/2", rightHandClef: .bass)])
+        model.undo()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.sections.first?.pins, .init(timeSignature: "2/2"), "undo takes back one change")
     }
 
-    /// Finding 3: a score that a newer change replaced reports nothing, even if it fails as the
-    /// newer change starts, so it can't roll that change back.
+    /// Review 2, finding 7: progress reported just before a scoring finishes cannot mark the
+    /// score as updating again afterwards (which kept Share disabled).
     @MainActor
-    func testReplacedScoreThatFailsCannotUndoTheNewerChange() async throws {
-        let first = AsyncGate(), second = AsyncGate()
-        var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
-            let pins = c.sections.first?.pins
-            if pins == .init(timeSignature: "2/2") {
-                await first.wait()
-                // Fails without checking for cancellation, as a reconciler that finished anyway would.
-                throw ReconcilerError.infeasibleLocks
+    func testLateProgressDoesNotReopenTheUpdate() async throws {
+        let model = SheetMusicModel(stored: nil, score: { c, progress in
+            progress(.placingNotes(0.5))
+            // A report that reaches the main actor only after the scoring has finished.
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(20))
+                progress(.writingScore)
             }
-            if pins == .init(timeSignature: "2/2", rightHandClef: .bass) { await second.wait() }
             return sheet(syntheticResult(), c)
-        }, save: { saved.append($0) })
+        }, save: { _ in })
         await model.load()
         model.updatePins(section: 0) { $0.timeSignature = "2/2" }
-        await Task.yield()
-        model.updatePins(section: 0) { $0.rightHandClef = .bass }
-        let wanted = model.corrections
-        // The replaced score fails while the newer one is still running.
-        await first.open()
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(model.corrections, wanted, "the failure of replaced work changes nothing")
-        XCTAssertNil(model.notice)
-        await second.open()
         await model.waitForUpdate()
-        XCTAssertEqual(model.sheet?.corrections, wanted)
-        XCTAssertEqual(model.corrections, wanted)
-        XCTAssertNil(model.notice)
-        XCTAssertEqual(saved, [wanted])
-        XCTAssertEqual(model.undoStack.count, 2)
+        // Let the late progress report arrive.
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(model.updating)
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertTrue(model.canEdit)
+        guard case .ready = model.phase else { return XCTFail("\(model.phase)") }
     }
 
-    /// Finding 6: when a change made while an earlier one was still being scored fails, and the
-    /// earlier one fails on its own too, the corrections go back to the last ones that scored.
+    /// Finding 6 (review 1) and 3 (review 2): a change that fails puts back exactly the
+    /// corrections last scored, with their undo history, and nothing else was waiting to be lost.
     @MainActor
-    func testFailedChangesFallBackToTheLastScoredCorrections() async throws {
+    func testFailedChangeRestoresTheLastScoredCorrections() async throws {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
         let model = SheetMusicModel(stored: nil, score: { c, _ in
             if !c.downbeats.isEmpty {
-                if c.sections.isEmpty { await gate.wait() }
-                try Task.checkCancellation()
+                await gate.wait()
                 throw ReconcilerError.infeasibleLocks
             }
             return sheet(syntheticResult(), c)
         }, save: { saved.append($0) })
         await model.load()
+        model.updatePins(section: 1) { $0.rightHandClef = .bass }   // fits
+        await model.waitForUpdate()
         let good = model.corrections
+        XCTAssertEqual(saved, [good])
 
-        model.barStarts(atSeconds: 4.2)          // doesn't fit, still being scored ...
-        model.updatePins(section: 1) { $0.rightHandClef = .bass }   // ... when this is made
+        model.barStarts(atSeconds: 4.2)                              // doesn't fit, still being scored ...
+        model.updatePins(section: 2) { $0.key = ScoreKey(fifths: 2, mode: "major") }   // ... so this is refused
         await gate.open()
         await model.waitForUpdate()
-        XCTAssertEqual(model.corrections, good, "neither change is left applied")
+        XCTAssertEqual(model.corrections, good, "the valid earlier change stays")
         XCTAssertEqual(model.sheet?.corrections, good)
-        XCTAssertTrue(model.corrections.downbeats.isEmpty)
+        XCTAssertEqual(model.undoStack, [ScoreCorrections()], "its undo step too")
         XCTAssertEqual(model.notice, SheetMusicModel.infeasibleMessage)
-        XCTAssertFalse(model.canUndo)
-        XCTAssertTrue(saved.isEmpty)
+        XCTAssertEqual(saved, [good])
+        XCTAssertTrue(model.canEdit)
 
-        // The next change does not inherit the bar start that didn't fit.
         model.updatePins(section: 2) { $0.key = ScoreKey(fifths: 2, mode: "major") }
         await model.waitForUpdate()
-        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved.count, 2)
         XCTAssertTrue(try XCTUnwrap(saved.last).downbeats.isEmpty)
-        XCTAssertEqual(model.sheet?.corrections, saved.last)
+        XCTAssertEqual(saved.last?.sections[1].pins.rightHandClef, .bass)
+    }
+
+    /// Review 2, finding 4: "Try again" while a change is being scored scores the corrections last
+    /// saved, so the screen never shows a change that was not saved.
+    @MainActor
+    func testReloadDuringAChangeScoresTheSavedCorrections() async throws {
+        let gate = AsyncGate()
+        var saved: [ScoreCorrections] = []
+        var scored: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, _ in
+            await MainActor.run { scored.append(c) }
+            if c.sections.first?.pins.rightHandClef == .bass { await gate.wait() }
+            try Task.checkCancellation()
+            return sheet(syntheticResult(), c)
+        }, save: { saved.append($0) })
+        await model.load()
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
+        await Task.yield()
+        await model.load()   // Try again
+        await gate.open()
+        await model.waitForUpdate()
+        XCTAssertEqual(scored.last, ScoreCorrections(), "the reload scores what is saved")
+        XCTAssertEqual(model.corrections, ScoreCorrections())
+        XCTAssertEqual(model.sheet?.corrections, ScoreCorrections())
+        XCTAssertFalse(model.canUndo, "the abandoned change leaves no undo step")
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertTrue(model.sections.allSatisfy { $0.pins.isEmpty })
     }
 
     /// Finding 10: sharing waits for the change being scored, whether or not adjust mode is still
@@ -614,6 +676,10 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0, "pitch": NSNull()])?.kind, .note(quarter: 0, pitch: nil))
         XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0])?.kind, .note(quarter: 0, pitch: nil))
         XCTAssertEqual(tap(["kind": "measure", "measureIndex": 0])?.kind, .measure)
+        XCTAssertEqual(tap(["kind": "barLine", "measureIndex": 3, "revision": 12])?.revision, 12)
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": 3])?.revision, "a tap without a drawing revision is never taken")
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": 3, "revision": 1.5]))
+        XCTAssertNil(tap(["kind": "barLine", "measureIndex": 3, "revision": 1e300]))
 
         XCTAssertNil(tap(["kind": "barLine", "measureIndex": 10]), "past the last measure")
         XCTAssertNil(tap(["kind": "barLine", "measureIndex": -1]))
@@ -727,6 +793,86 @@ final class ScoreCorrectionsTests: XCTestCase {
     }
 
     // MARK: - Engine
+
+    /// Review 2, finding 1: a pinned written metre stays inside its section. Adjacent 2/4 and 2/2
+    /// sections (one pulse grouping, so one written-metre decision per bar): every bar shows its
+    /// own section's pin, including the bar just before the boundary that the 2/2 lock (starting
+    /// 0.15 s before it) overlaps.
+    func testWrittenMetrePinStaysInsideItsSection() throws {
+        let input = try fixtureInput("fixture")
+        let models = try cpuModels()
+        let cal = try calibration()
+        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let auto = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models)
+        var c = ScoreCorrections()
+        c.sections = [.init(start: 0, pins: .init(timeSignature: "2/4")),
+                      .init(start: auto.grid.downbeatsSec[2], pins: .init(timeSignature: "2/2"))]
+        let result = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models,
+                                                  locks: c.locks(), keyOverrides: c.keyOverrides())
+        let sections = ScoreSection.derive(result: result, corrections: c, autoClefs: [:])
+        XCTAssertEqual(sections.count, 2)
+        let tsRuns = result.grid.measureTimeSignatures
+        for section in sections {
+            for bar in section.startBar..<min(section.endBar, result.grid.downbeatsSec.count) {
+                let ts = tsRuns.first { $0.startBar <= bar && bar < $0.endBar }?.timeSignature
+                XCTAssertEqual(ts?.description, section.pins.timeSignature, "bar \(bar) of the section from bar \(section.startBar)")
+            }
+        }
+    }
+
+    /// Review 2, finding 5: printed measures follow the writer's layout (with a pickup and an
+    /// irregular first bar too), and a pinned key reaches the notes of its printed measures only.
+    func testKeyOverridesFollowThePrintedMeasures() throws {
+        // The writer's layout and `PrintedMeasures` agree note for note on real scores.
+        let input = try fixtureInput("fixture")
+        let models = try cpuModels()
+        let cal = try calibration()
+        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let pickup = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models,
+                                                  locks: [ReconcilerLock(kind: .downbeat, timeSec: 0.5000142067566048, endTimeSec: nil)])
+        let plain = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models)
+        for result in [pickup, plain] {
+            let layout = MusicXMLWriter.buildLayout(result)
+            let printed = MusicXMLWriter.PrintedMeasures(grid: result.grid, pickupQuarters: result.pickupQuarters,
+                                                         lastQuarter: result.notes.map(\.onsetQuarter).max() ?? 0)
+            for note in result.notes {
+                let on = MusicXMLWriter.pyRoundInt(note.onsetQuarter * Double(MusicXMLWriter.divisionsPerQuarter))
+                XCTAssertEqual(printed.bar(atQuarter: note.onsetQuarter), max(0, layout.measureAndOffset(on).measure - 1),
+                               "note at quarter \(note.onsetQuarter)")
+            }
+        }
+        let pickupLayout = MusicXMLWriter.buildLayout(pickup)
+        XCTAssertTrue(pickup.notes.contains { note in
+            let on = MusicXMLWriter.pyRoundInt(note.onsetQuarter * Double(MusicXMLWriter.divisionsPerQuarter))
+            return note.measure != pickupLayout.measureAndOffset(on).measure
+        }, "the fixture has notes whose grid bar is not their printed measure")
+
+        // A grid with a one-beat pickup and a three-beat first bar (bar lines at beats 1, 4, 8):
+        // printed measure 2 starts at quarter 5, grid bar 1 at quarter 4.
+        let grid = BeatGrid(beatsSec: (0..<16).map { 0.5 * Double($0) }, downbeatIndices: [1, 4, 8, 12],
+                            metreSegments: [MetreSegment(startBar: 0, endBar: 4, pulseGroupingID: 2, writtenTSID: 0, quartersPerBeat: 1)],
+                            pickupBeats: 1)
+        func note(_ id: String, quarter: Double) -> QuantizedNote {
+            QuantizedNote(id: id, pitch: 66, onsetSec: quarter / 2, offsetSec: quarter / 2 + 0.4, velocity: 64, onsetBeat: quarter,
+                          durationBeat: 1, onsetQuarter: quarter, durationQuarter: 1, measure: grid.barAndBeat(quarter).measure,
+                          beatInMeasure: 0, staff: 1, underPedal: false, isGrace: false)
+        }
+        var qnotes = [note("printedInMeasure1", quarter: 4), note("printedInMeasure2", quarter: 5)]
+        XCTAssertEqual(qnotes.map(\.measure), [2, 2], "both in grid bar 1")
+        let gFlat = KeySegment(startBar: 1, endBar: Int.max, fifths: -6, mode: "major")
+        let keys = NoteRefinerDecoding.noteKeys(onsetBeats: [4, 5], grid: grid, keyOverrides: [gFlat],
+                                                global: ScoreKey(fifths: 2, mode: "major"))
+        XCTAssertEqual(keys, [ScoreKey(fifths: 2, mode: "major"), ScoreKey(fifths: -6, mode: "major")])
+
+        // The model prefers F♯ for both; the pinned G♭ major spells only measure 2's note G♭.
+        var logits = [Double](repeating: 0, count: 2 * ScorerVocab.numSpellingSteps)
+        logits[3] = 5
+        logits[ScorerVocab.numSpellingSteps + 3] = 5
+        let printed = MusicXMLWriter.PrintedMeasures(grid: grid, pickupQuarters: grid.beatToQuarter(1), lastQuarter: 5)
+        _ = PitchSpeller.spellWithKeySegments(&qnotes, stitchedSpellingLogits: logits, keyFifths: 2, keyMode: "major",
+                                              keyOverrides: [gFlat], printedMeasures: printed)
+        XCTAssertEqual(qnotes.map { "\($0.step)\($0.alter)" }, ["F1", "G-1"])
+    }
 
     /// Finding 5: a pinned time signature governs every bar its section shows, from the first: on
     /// the fixture a section stored at 10.018 s (a bar line moves to 9.986 s when it is re-scored)

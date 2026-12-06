@@ -771,6 +771,42 @@ final class SheetMusicTests: XCTestCase {
         }
     }
 
+    /// Taps name the drawing they were made on, and none is named while a new document is being
+    /// drawn, so a tap on the outgoing score is never applied to its replacement.
+    @MainActor
+    func testTapsNameTheDrawingTheyWereMadeOn() async throws {
+        try await onWorkingWebKit(checkTapRevision)
+    }
+
+    @MainActor
+    private func checkTapRevision() async throws {
+        let fx = try SheetMusicFixture.load("fixture")
+        let page = try XCTUnwrap(ScoreWebView.pageURL)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        try await ScoreWebView.blockNetwork(in: configuration.userContentController)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 800), configuration: configuration)
+        let loaded = NavigationWaiter()
+        webView.navigationDelegate = loaded
+        webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        try await loaded.wait()
+        let before = try await webView.callAsyncJavaScript("return scoreRevision === null;", contentWorld: .page)
+        XCTAssertEqual(before as? Bool, true)
+        _ = try await webView.callAsyncJavaScript("return await renderScore(xml, 7);", arguments: ["xml": fx.expectedMusicXML],
+                                                  contentWorld: .page)
+        let drawn = try await webView.callAsyncJavaScript("return scoreRevision;", contentWorld: .page)
+        XCTAssertEqual(drawn as? Int, 7)
+        let next = try await webView.callAsyncJavaScript("""
+            const drawing = renderScore(xml, 8);
+            const during = scoreRevision;
+            await drawing;
+            return [during === null, scoreRevision];
+            """, arguments: ["xml": fx.expectedMusicXML], contentWorld: .page)
+        let values = try XCTUnwrap(next as? [Any])
+        XCTAssertEqual(values.first as? Bool, true, "no drawing is named while one is being drawn")
+        XCTAssertEqual(values.last as? Int, 8)
+    }
+
     /// A long title wraps (or shrinks) to stay inside a phone-width view instead of running off both edges.
     @MainActor
     func testLongTitleFitsOnPhoneWidth() async throws {

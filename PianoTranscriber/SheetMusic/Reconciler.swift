@@ -270,8 +270,11 @@ enum Reconciler {
                 for (ci, w) in compat.enumerated() { barLP[bi][ci] = acc[w] / Double(tHi - tLo) }
                 for lock in locks {
                     guard case .writtenTS(let value) = lock.kind else { continue }
+                    // A bar takes the lock its bar line falls in, as for the grouping lock (and as
+                    // the correction UI places sections), not every lock it overlaps: a lock that
+                    // starts just before a bar line must not reach the bar before it.
                     let lockEnd = lock.endTimeSec ?? 1e9
-                    if tbE > lock.timeSec + 1e-6 && tbS < lockEnd - 1e-6, let ci = compat.firstIndex(of: value) {
+                    if tbS >= lock.timeSec - 1e-6 && tbS < lockEnd - 1e-6, let ci = compat.firstIndex(of: value) {
                         barLocked[bi] = ci
                     }
                 }

@@ -266,11 +266,23 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     }
 
     // MARK: Edits
+    //
+    // Every edit takes the sections as shown (`derived`, from these corrections) and acts on them
+    // index for index: the automatic sections become stored ones, and stored sections that show
+    // no bars are dropped first (on a bar line the later section wins, for the score too).
 
-    /// Fixes the current sections in place, so later edits are anchored to them.
-    private mutating func materialize(_ derived: [ScoreSection]) {
-        guard sections.isEmpty else { return }
-        sections = derived.map { Section(start: $0.index == 0 ? 0 : $0.startSec, pins: $0.pins) }
+    private mutating func alignToShown(_ derived: [ScoreSection]) {
+        if sections.isEmpty {
+            sections = derived.map { Section(start: $0.index == 0 ? 0 : $0.startSec, pins: $0.pins) }
+        } else {
+            let stored = sections
+            sections = derived.compactMap { shown in
+                guard let i = shown.storedIndex, stored.indices.contains(i) else { return nil }
+                var section = stored[i]
+                if shown.index == 0 { section.start = 0 }
+                return section
+            }
+        }
         if sections.isEmpty { sections = [Section(start: 0)] }
     }
 
@@ -278,40 +290,34 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         updatePins(section: index, derived: derived) { $0 = pins }
     }
 
-    /// Changes the pins these corrections hold for the shown section `index` (which may differ from
-    /// the shown section's pins while an earlier change is still being scored).
+    /// Changes the pins of the shown section `index`.
     mutating func updatePins(section index: Int, derived: [ScoreSection], _ change: (inout Pins) -> Void) {
-        materialize(derived)
-        guard let i = storedIndex(of: index, derived: derived) else { return }
-        change(&sections[i].pins)
-    }
-
-    /// The pins these corrections hold for the shown section `index`.
-    func pins(section index: Int, derived: [ScoreSection]) -> Pins? {
-        guard !sections.isEmpty else { return derived.indices.contains(index) ? derived[index].pins : nil }
-        return storedIndex(of: index, derived: derived).map { sections[$0].pins }
+        guard derived.indices.contains(index) else { return }
+        alignToShown(derived)
+        change(&sections[index].pins)
     }
 
     /// Starts a new section at `seconds` (a bar line); it keeps the pins of the section it splits.
     /// Returns false if a section already starts there.
     @discardableResult
     mutating func split(at seconds: Double, derived: [ScoreSection]) -> Bool {
-        materialize(derived)
+        alignToShown(derived)
         guard seconds > 0, !sections.contains(where: { abs($0.start - seconds) < 1e-6 }) else { return false }
         let i = sections.lastIndex { $0.start < seconds } ?? 0
         sections.insert(Section(start: seconds, pins: sections[i].pins), at: i + 1)
         return true
     }
 
-    /// Moves the start of section `index` (not the first) to `seconds`, between its neighbours.
+    /// Moves the start of shown section `index` (not the first) to `seconds`, between its shown
+    /// neighbours.
     @discardableResult
     mutating func moveStart(ofSection index: Int, to seconds: Double, derived: [ScoreSection]) -> Bool {
-        materialize(derived)
-        guard index > 0, let i = storedIndex(of: index, derived: derived), i > 0 else { return false }
-        let lower = sections[i - 1].start
-        let upper = i + 1 < sections.count ? sections[i + 1].start : .infinity
+        guard index > 0, derived.indices.contains(index) else { return false }
+        alignToShown(derived)
+        let lower = sections[index - 1].start
+        let upper = index + 1 < sections.count ? sections[index + 1].start : .infinity
         guard seconds > lower, seconds < upper else { return false }
-        sections[i].start = seconds
+        sections[index].start = seconds
         return true
     }
 
@@ -321,28 +327,25 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     mutating func mergeWithPrevious(section index: Int, derived: [ScoreSection]) {
         guard index > 0, index < derived.count else { return }
         let earlier = derived[index - 1], later = derived[index]
-        materialize(derived)
-        guard let i = storedIndex(of: index, derived: derived), let j = storedIndex(of: index - 1, derived: derived), j < i else { return }
-        var pins = sections[j].pins
+        alignToShown(derived)
+        var pins = sections[index - 1].pins
         if pins.timeSignature == nil && later.timeSignature != earlier.timeSignature {
             pins.timeSignature = earlier.timeSignature.description
         }
         if pins.key == nil && later.key != earlier.key {
             pins.key = earlier.key
         }
-        sections[j].pins = pins
-        // Also any section between them that covers no bars.
-        sections.removeSubrange((j + 1)...i)
+        sections[index - 1].pins = pins
+        sections.remove(at: index)
     }
 
     /// Back to what the model says for section `index`: no pins, and no "bar starts here" inside it.
     mutating func reset(section index: Int, derived: [ScoreSection]) {
         guard derived.indices.contains(index) else { return }
         downbeats.removeAll { derived[index].covers(seconds: $0) }
-        guard !sections.isEmpty || !derived[index].pins.isEmpty else { return }
-        materialize(derived)
-        guard let i = storedIndex(of: index, derived: derived) else { return }
-        sections[i].pins = Pins()
+        guard !derived[index].pins.isEmpty else { return }
+        alignToShown(derived)
+        sections[index].pins = Pins()
     }
 
     /// Asks for a bar line at the onset of a note. Returns false if one is already asked for there.
@@ -352,15 +355,6 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         downbeats.append(seconds)
         downbeats.sort()
         return true
-    }
-
-    /// The stored section a shown section stands for: the last one starting at or before its
-    /// anchor (sections that cover no bars are not shown, so the indices can differ; and while an
-    /// earlier change is still being scored these corrections can hold sections not shown yet).
-    private func storedIndex(of derivedIndex: Int, derived: [ScoreSection]) -> Int? {
-        guard derived.indices.contains(derivedIndex), !sections.isEmpty else { return nil }
-        let anchor = derived[derivedIndex].startSec
-        return sections.lastIndex { $0.start <= anchor + 1e-9 } ?? 0
     }
 }
 
@@ -377,6 +371,8 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
     /// The estimated clef at the section's first bar, per staff (1 = right hand).
     var autoClefs: [Int: ScoreCorrections.Clef]
     var pins: ScoreCorrections.Pins
+    /// The stored section shown here (nil for an automatic section).
+    var storedIndex: Int? = nil
     /// The next section's anchor (nil for the last section).
     var endSec: Double? = nil
     /// How many "bar starts here" corrections fall in the section.
@@ -429,7 +425,7 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
         }
         func seconds(ofBar bar: Int) -> Double { bar < lines.count ? lines[bar] : (lines.last ?? 0) }
 
-        var starts: [(sec: Double, bar: Int, pins: ScoreCorrections.Pins)] = []
+        var starts: [(sec: Double, bar: Int, pins: ScoreCorrections.Pins, stored: Int?)] = []
         if corrections.sections.isEmpty {
             var bars: [Int] = [0]
             for bar in 1..<totalBars {
@@ -437,15 +433,18 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
                     bars.append(bar)
                 }
             }
-            starts = bars.map { ($0 == 0 ? 0 : seconds(ofBar: $0), $0, ScoreCorrections.Pins()) }
+            starts = bars.map { ($0 == 0 ? 0 : seconds(ofBar: $0), $0, ScoreCorrections.Pins(), nil) }
         } else {
             let bars = corrections.sections.enumerated().map { i, s in i == 0 ? 0 : min(totalBars, grid.sectionStartBar(atSeconds: s.start)) }
             for (i, s) in corrections.sections.enumerated() {
                 let end = i + 1 < bars.count ? bars[i + 1] : totalBars
                 guard end > bars[i] else { continue }
-                starts.append((i == 0 ? 0 : s.start, bars[i], s.pins))
+                starts.append((i == 0 ? 0 : s.start, bars[i], s.pins, i))
             }
-            if starts.isEmpty { starts = [(0, 0, corrections.sections.last?.pins ?? .init())] }
+            if starts.isEmpty {
+                let last = corrections.sections.count - 1
+                starts = [(0, 0, corrections.sections[last].pins, last)]
+            }
         }
 
         let sections = starts.enumerated().map { i, s in
@@ -456,7 +455,7 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
                     s.bar, default: MusicXMLWriter.Clef.defaultClef(staff: staff), segments: autoClefs[staff] ?? []))
             }
             return ScoreSection(index: i, startSec: s.sec, startBar: s.bar, endBar: end, timeSignature: timeSignature(atBar: s.bar),
-                                key: key(atBar: s.bar), autoClefs: clefs, pins: s.pins,
+                                key: key(atBar: s.bar), autoClefs: clefs, pins: s.pins, storedIndex: s.stored,
                                 endSec: i + 1 < starts.count ? starts[i + 1].sec : nil)
         }
         return sections.map { section in

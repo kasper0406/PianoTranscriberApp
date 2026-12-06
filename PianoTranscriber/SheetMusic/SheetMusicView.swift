@@ -23,6 +23,8 @@ struct SheetMusicView: View {
     /// Bumped when a section is picked in the strip, so the score scrolls to it.
     @State private var revealRequest = 0
     @State private var showsReadOnly = false
+    /// The model's sheet revision the web view has drawn; editing waits for the latest.
+    @State private var renderedRevision = -1
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// `storedCorrections` is what the library holds for the transcription; `saveCorrections` is
@@ -40,6 +42,9 @@ struct SheetMusicView: View {
     }
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
+
+    /// Changes are made one at a time: not while one is being scored, nor before its score is drawn.
+    private var canEdit: Bool { model.canEdit && renderedRevision == model.sheetRevision }
 
     var body: some View {
         content
@@ -76,7 +81,7 @@ struct SheetMusicView: View {
                 } label: {
                     Label("Undo", systemImage: "arrow.uturn.backward")
                 }
-                .disabled(!model.canUndo)
+                .disabled(!model.canUndo || !canEdit)
                 Button("Done") {
                     model.isAdjusting = false
                     tapChoice = nil
@@ -134,23 +139,25 @@ struct SheetMusicView: View {
                     }
                     Divider()
                 }
-                ScoreWebView(document: document, title: title, adjust: adjustState) { error in
+                ScoreWebView(document: document, revision: model.sheetRevision, title: title, adjust: adjustState) { error in
                     renderError = error
                 } onTap: { tap in
                     handle(tap)
+                } onRendered: { revision in
+                    renderedRevision = revision
                 }
                 .ignoresSafeArea(edges: model.isAdjusting && !isCompact ? [] : .bottom)
                 .overlay(alignment: .top) { statusOverlay }
             }
             if model.isAdjusting && !isCompact {
                 Divider()
-                SectionInspector(model: model)
+                SectionInspector(model: model, canEdit: canEdit)
                     .frame(width: 340)
             }
         }
         .tapChoiceDialog(isCompact ? .constant(nil) : $tapChoice)
         .sheet(isPresented: Binding(get: { model.isAdjusting && isCompact }, set: { if !$0 { model.isAdjusting = false } })) {
-            SectionInspector(model: model)
+            SectionInspector(model: model, canEdit: canEdit)
                 .presentationDetents([.fraction(0.45), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
                 .presentationContentInteraction(.scrolls)
@@ -204,6 +211,7 @@ struct SheetMusicView: View {
     /// Turns a tap in the score into a selection and, where there is something to do there, a
     /// choice of actions.
     private func handle(_ tap: ScoreTap) {
+        guard canEdit else { return }
         let measure = model.firstMeasureNumber + tap.measureIndex
         let bar = max(0, measure - 1)
         if let index = model.sectionIndex(containingBar: bar) { model.selectedSection = index }
@@ -285,6 +293,8 @@ struct ScoreTap: Equatable {
     var kind: Kind
     /// Index of the measure in the document (0 is the first measure, a pickup if there is one).
     var measureIndex: Int
+    /// The drawing the tap was on (see `ScoreWebView.Coordinator`), nil if the page sent none.
+    var revision: Int?
 
     /// Longest score position accepted, in quarter notes (about 28 hours at 120 bpm).
     static let maxQuarter = 200_000.0
@@ -297,6 +307,11 @@ struct ScoreTap: Equatable {
               indexValue.isFinite, indexValue >= 0, indexValue < Double(measureCount),
               indexValue == indexValue.rounded() else { return nil }
         measureIndex = Int(indexValue)
+        if let value = body["revision"], !(value is NSNull) {
+            guard let number = (value as? NSNumber)?.doubleValue, number.isFinite, number == number.rounded(),
+                  abs(number) < 9_007_199_254_740_992 else { return nil }
+            revision = Int(number)
+        }
         switch kind {
         case "barLine": self.kind = .barLine
         case "measure": self.kind = .measure
@@ -358,10 +373,14 @@ struct ScoreWebView: UIViewRepresentable {
     }
 
     let document: String
+    /// Identifies the document for `onRendered` (the model's sheet revision).
+    var revision = 0
     let title: String
     var adjust: AdjustState = .off
     let onError: (String) -> Void
     var onTap: (ScoreTap) -> Void = { _ in }
+    /// Called with `revision` once its document is drawn.
+    var onRendered: (Int) -> Void = { _ in }
 
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
@@ -408,6 +427,8 @@ struct ScoreWebView: UIViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.userContentController.add(TapMessageProxy(context.coordinator), contentWorld: .page, name: "scoreTap")
         context.coordinator.onTap = onTap
+        context.coordinator.onRendered = onRendered
+        context.coordinator.revision = revision
         context.coordinator.adjust = adjust
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
@@ -422,10 +443,19 @@ struct ScoreWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onError = onError
         context.coordinator.onTap = onTap
+        context.coordinator.onRendered = onRendered
+        let newRevision = context.coordinator.revision != revision
+        context.coordinator.revision = revision
         if context.coordinator.document != document {
             context.coordinator.adjust = adjust
             context.coordinator.load(document, into: webView)
-        } else if context.coordinator.adjust != adjust {
+            return
+        }
+        if newRevision {
+            // The same document again: already drawn (or being drawn, which reports it).
+            context.coordinator.reportRendered()
+        }
+        if context.coordinator.adjust != adjust {
             let reveal = context.coordinator.adjust.revealRequest != adjust.revealRequest
             context.coordinator.adjust = adjust
             context.coordinator.applyAdjust(in: webView, reveal: reveal)
@@ -447,7 +477,8 @@ struct ScoreWebView: UIViewRepresentable {
                 // Only the bundled page's main frame reports taps.
                 guard message.frameInfo.isMainFrame, ScoreWebView.isBundledPage(message.frameInfo.request.url),
                       let coordinator, coordinator.adjust.enabled,
-                      let tap = ScoreTap(message: message.body, measureCount: coordinator.adjust.measureCount)
+                      let tap = ScoreTap(message: message.body, measureCount: coordinator.adjust.measureCount),
+                      coordinator.accepts(tap)
                 else { return }
                 coordinator.onTap(tap)
             }
@@ -464,8 +495,15 @@ struct ScoreWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var onError: (String) -> Void
         var onTap: (ScoreTap) -> Void = { _ in }
+        var onRendered: (Int) -> Void = { _ in }
         var adjust: AdjustState = .off
+        /// The caller's revision of `document`.
+        var revision = 0
         private(set) var document: String?
+        /// Counts documents given to the page; the page tags taps with the one it has drawn.
+        private var pageRevision = 0
+        /// The page revision drawn on screen now, nil while a document is being drawn.
+        private var drawnPageRevision: Int?
         private var pageLoaded = false
         /// True once the current document is drawn, so adjust state can be applied to it.
         private var rendered = false
@@ -485,8 +523,22 @@ struct ScoreWebView: UIViewRepresentable {
         private var loadWatchdog: Task<Void, Never>?
         static let loadTimeout: Duration = .seconds(10)
 
+        /// Taps are taken only from the drawing of the current document, never from the outgoing one.
+        func accepts(_ tap: ScoreTap) -> Bool {
+            rendered && tap.revision != nil && tap.revision == drawnPageRevision
+        }
+
+        /// Reports the current revision as drawn, if its document is.
+        func reportRendered() {
+            guard rendered else { return }
+            let revision = revision
+            Task { @MainActor in self.onRendered(revision) }
+        }
+
         func load(_ document: String, into webView: WKWebView, after delay: Duration = .zero) {
             self.document = document
+            pageRevision += 1
+            drawnPageRevision = nil
             rendered = false
             if pageLoaded {
                 Task { await render(in: webView) }
@@ -523,16 +575,19 @@ struct ScoreWebView: UIViewRepresentable {
         private func render(in webView: WKWebView) async {
             guard let document else { return }
             let process = processGeneration
+            let page = pageRevision
             let start = ContinuousClock.now
             do {
                 let result = try await webView.callAsyncJavaScript(
-                    "return await renderScore(xml);", arguments: ["xml": document], contentWorld: .page)
+                    "return await renderScore(xml, revision);", arguments: ["xml": document, "revision": page], contentWorld: .page)
                 let elapsed = ContinuousClock.now - start
                 ScoreWebView.logger.notice(
                     "Rendered score: svg=\(String(describing: result ?? "nil"), privacy: .public) bytes=\(document.utf8.count, privacy: .public) seconds=\(elapsed.components.seconds, privacy: .public)")
-                if document == self.document {
+                if document == self.document, page == pageRevision {
                     rendered = true
+                    drawnPageRevision = page
                     applyAdjust(in: webView, reveal: false)
+                    onRendered(revision)
                 }
             } catch {
                 ScoreWebView.logger.error("Rendering failed: \(error.localizedDescription, privacy: .public)")
@@ -587,6 +642,7 @@ struct ScoreWebView: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             pageLoaded = false
             rendered = false
+            drawnPageRevision = nil
             pageLoadEnded()
             processGeneration += 1
             ScoreWebView.logger.error("Web content process ended while showing the score")

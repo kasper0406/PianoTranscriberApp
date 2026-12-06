@@ -826,3 +826,45 @@ enum MusicXMLWriter {
         return header + buildTree(result, clefSegments: explicit, autoClefs: autoClefs).serialized() + "\n"
     }
 }
+
+extension MusicXMLWriter {
+    /// The printed measures of a score, laid out as `buildLayout` lays them out: a pickup of
+    /// `pickupQuarters`, then whole measures of the written time signature of bar m - 1 for
+    /// measure m. The grid's bars can differ from these (an irregular first bar after a bar line
+    /// correction), so corrections applied note by note (a pinned key) follow the printed
+    /// measures, as the measure attributes do.
+    struct PrintedMeasures {
+        private let pickupDivs: Int
+        /// Where measure m (from 1) starts, in divisions: `starts[m - 1]`.
+        private let starts: [Int]
+
+        /// Measures up to `lastQuarter`.
+        init(grid: BeatGrid, pickupQuarters: Double, lastQuarter: Double) {
+            let segments = grid.measureTimeSignatures
+            pickupDivs = max(0, pyRoundInt(pickupQuarters * Double(divisionsPerQuarter)))
+            let end = max(0, pyRoundInt(lastQuarter * Double(divisionsPerQuarter)))
+            var starts: [Int] = []
+            var cur = pickupDivs
+            var m = 1
+            repeat {
+                starts.append(cur)
+                let ts = MusicXMLWriter.timeSignature(forBar: m - 1, segments: segments, fallback: grid.timeSignature)
+                cur += max(1, pyRoundInt(ts.quartersPerBar * Double(divisionsPerQuarter)))
+                m += 1
+            } while cur <= end
+            self.starts = starts
+        }
+
+        /// The 0-based bar (measure - 1) whose printed measure holds `quarter`; a pickup counts as bar 0.
+        func bar(atQuarter quarter: Double) -> Int {
+            let d = max(0, pyRoundInt(quarter * Double(divisionsPerQuarter)))
+            if d < pickupDivs { return 0 }
+            var lo = 0, hi = starts.count - 1
+            while lo < hi {
+                let mid = (lo + hi + 1) / 2
+                if starts[mid] <= d { lo = mid } else { hi = mid - 1 }
+            }
+            return lo
+        }
+    }
+}

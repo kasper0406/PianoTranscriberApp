@@ -256,8 +256,12 @@ enum SheetMusicPipeline {
         var qnotes = m2.qnotes
         VoiceDecoding.assignVoicesStructured(&qnotes, edgeSum: m2.pass2.edgeSum, edgeWeight: m2.pass2.edgeWeight,
                                              vSpec: m2.pass2.voiceSpec)
+        let printed = keyBars.isEmpty ? nil : MusicXMLWriter.PrintedMeasures(
+            grid: grid, pickupQuarters: grid.beatToQuarter(Double(grid.pickupBeats)),
+            lastQuarter: qnotes.map(\.onsetQuarter).max() ?? 0)
         let key = PitchSpeller.spellWithKeySegments(&qnotes, stitchedSpellingLogits: m2.pass2.spellingLogits,
-                                                    keyFifths: m2.keyFifths, keyMode: m2.keyMode, keyOverrides: keyBars)
+                                                    keyFifths: m2.keyFifths, keyMode: m2.keyMode, keyOverrides: keyBars,
+                                                    printedMeasures: printed)
         let result = ScoreResult(
             grid: grid, keyFifths: key.openFifths, keyMode: key.openMode, notes: qnotes,
             pedalLines: PedalLines.simplify(work.pedals, grid: grid), title: title, composer: composer,

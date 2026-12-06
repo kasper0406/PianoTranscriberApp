@@ -145,9 +145,14 @@
     drawTint(false);
   }
 
+  // Which drawing taps refer to: set by the app with each document once it is drawn, and null
+  // while one is being drawn, so a tap on the outgoing score is never applied to the new one.
+  let scoreRevision = null;
+
   // Called from Swift with the MusicXML document as a string (never a URL).
-  async function renderScore(xml) {
+  async function renderScore(xml, revision) {
     checkDocument(xml);
+    scoreRevision = null;
     if (!osmd) {
       osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay("score", options);
       window.addEventListener("resize", () => {
@@ -162,6 +167,7 @@
     // A corrected score replaces the one on screen: keep the zoom and the reader's place.
     layOutScreen(!hasRendered);
     hasRendered = true;
+    scoreRevision = revision === undefined ? null : revision;
     return document.querySelectorAll("#score svg").length;
   }
 
@@ -265,8 +271,12 @@
 
   document.addEventListener("click", (event) => {
     if (!adjustEnabled || !window.webkit || !window.webkit.messageHandlers.scoreTap) return;
+    if (scoreRevision === null) return;
     const message = tapMessageAt(event.pageX, event.pageY);
-    if (message) window.webkit.messageHandlers.scoreTap.postMessage(message);
+    if (message) {
+      message.revision = scoreRevision;
+      window.webkit.messageHandlers.scoreTap.postMessage(message);
+    }
   });
 
   function drawTint(reveal) {

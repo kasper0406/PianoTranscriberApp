@@ -677,12 +677,24 @@ enum NoteRefinerDecoding {
 
     // MARK: Whole note-refiner stage
 
+    /// The key of each note for the Pass-2 features: the override over the note's printed measure
+    /// (as the key signature is placed), else `global`.
+    static func noteKeys(onsetBeats: [Double], grid: BeatGrid, keyOverrides: [KeySegment], global: ScoreKey) -> [ScoreKey] {
+        let quarters = onsetBeats.map { grid.beatToQuarter($0) }
+        let printed = MusicXMLWriter.PrintedMeasures(grid: grid, pickupQuarters: grid.beatToQuarter(Double(grid.pickupBeats)),
+                                                     lastQuarter: quarters.max() ?? 0)
+        return quarters.map { quarter in
+            let bar = printed.bar(atQuarter: quarter)
+            return keyOverrides.last { $0.startBar <= bar && bar < $0.endBar }.map { ScoreKey(fifths: $0.fifths, mode: $0.mode) } ?? global
+        }
+    }
+
     /// Runs this file's and `NoteRefinerFeatures`' part of `predict_piece_model2` in Python order: grid inputs,
     /// Pass-1 windows, Pass-1 stitching and onset / staff decoding, the global key, Pass-2 windows, Pass-2
     /// stitching, durations and quantised notes. `notes` / `pedals` in reference order; `pass1(x, mask)` and
     /// `pass2(x, mask)` run one window; `keySignature(notes)` is `estimate_key_signature`.
     /// `keyOverrides` (bars, from a correction UI) give the notes in their bars that key instead of the
-    /// global one in the Pass-2 features. Returns nil for an empty piece.
+    /// global one in the Pass-2 features (a note's bar is its printed measure's). Returns nil for an empty piece.
     static func predict(notes: [ScorerNote], pedals: [ScorerPedal], grid: BeatGrid, offsetSemantics: Double,
                         pass1: ([Float], [Float]) throws -> NoteRefinerPass1Outputs,
                         keySignature: ([ScorerNote]) -> (fifths: Int, mode: String),
@@ -701,14 +713,9 @@ enum NoteRefinerDecoding {
         let onsets = decodeOnsets(notes: notes, beatPos: g.beatPos, onsetLogits: p1.onsetLogits, grid: grid)
         let staffIDs = decodeStaves(notes: notes, onsetBeats: onsets.onsetBeats, staffLogits: p1.staffLogits)
         let key = keySignature(notes)
-        var noteKeys: [ScoreKey]?
-        if !keyOverrides.isEmpty {
-            let global = ScoreKey(fifths: key.fifths, mode: key.mode)
-            noteKeys = onsets.onsetBeats.map { beat in
-                let bar = max(0, grid.barAndBeat(beat).measure - 1)
-                return keyOverrides.last { $0.startBar <= bar && bar < $0.endBar }.map { ScoreKey(fifths: $0.fifths, mode: $0.mode) } ?? global
-            }
-        }
+        let noteKeys = keyOverrides.isEmpty ? nil
+            : Self.noteKeys(onsetBeats: onsets.onsetBeats, grid: grid, keyOverrides: keyOverrides,
+                            global: ScoreKey(fifths: key.fifths, mode: key.mode))
         let extra = NoteRefinerFeatures.pass2ExtraFeatures(notes, grid: grid, onsetBeats: onsets.onsetBeats, staffIDs: staffIDs,
                                                            keyFifths: key.fifths, keyMode: key.mode, noteKeys: noteKeys)
         let out2 = try zip(starts, x1).map { s, w in

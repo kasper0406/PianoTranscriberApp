@@ -361,11 +361,12 @@ enum KeyEstimation {
     }
 
     /// Port of `key_fifths_for_notes`: the key-signature fifths of each note's measure.
-    static func keyFifthsForNotes(_ notes: [QuantizedNote], segments: [KeySegment], defaultFifths: Int = 0) -> [Int] {
+    static func keyFifthsForNotes(_ notes: [QuantizedNote], segments: [KeySegment], defaultFifths: Int = 0,
+                                  bars: [Int]? = nil) -> [Int] {
         if notes.isEmpty { return [] }
         guard let lastSegment = segments.last else { return Array(repeating: defaultFifths, count: notes.count) }
-        return notes.map { nt in
-            let b0 = max(0, nt.measure - 1)
+        return notes.enumerated().map { i, nt in
+            let b0 = bars?[i] ?? max(0, nt.measure - 1)
             return segments.first { $0.startBar <= b0 && b0 < $0.endBar }?.fifths ?? lastSegment.fifths
         }
     }
@@ -529,7 +530,8 @@ enum PitchSpeller {
     /// the key (its scale, plus the raised leading tone in minor) take the key's spelling; other
     /// notes keep the model's spelling. Without overrides this is exactly the reference step.
     static func spellWithKeySegments(_ qnotes: inout [QuantizedNote], stitchedSpellingLogits: [Double],
-                                     keyFifths kf: Int, keyMode km: String, keyOverrides: [KeySegment] = [])
+                                     keyFifths kf: Int, keyMode km: String, keyOverrides: [KeySegment] = [],
+                                     printedMeasures: MusicXMLWriter.PrintedMeasures? = nil)
         -> (segments: [KeySegment], openFifths: Int, openMode: String, noteKeyFifths: [Int]?, effectiveLogits: [Double]) {
         let segments = KeyEstimation.applying(keyOverrides, to: KeyEstimation.keySegments(qnotes, initialKey: (kf, km)))
         let openKF = segments.first?.fifths ?? kf
@@ -537,7 +539,10 @@ enum PitchSpeller {
         var logits = stitchedSpellingLogits
         var noteKFs: [Int]?
         if segments.count > 1 || !keyOverrides.isEmpty {
-            let kfs = KeyEstimation.keyFifthsForNotes(qnotes, segments: segments, defaultFifths: openKF)
+            // With overrides a note's bar is its printed measure's (`printedMeasures`), as the key
+            // signature is placed; without, the reference's measure.
+            let printedBars = keyOverrides.isEmpty ? nil : printedMeasures.map { p in qnotes.map { p.bar(atQuarter: $0.onsetQuarter) } }
+            let kfs = KeyEstimation.keyFifthsForNotes(qnotes, segments: segments, defaultFifths: openKF, bars: printedBars)
             noteKFs = kfs
             var stepTables: [Int: [Int]] = [:]
             for (idx, qn) in qnotes.enumerated() where kfs[idx] != kf {
@@ -546,7 +551,7 @@ enum PitchSpeller {
                 logits[idx * ScorerVocab.numSpellingSteps + tbl[pythonModulo(qn.pitch, 12)]] += 0.75
             }
             for (idx, qn) in qnotes.enumerated() {
-                let b0 = max(0, qn.measure - 1)
+                let b0 = printedBars?[idx] ?? max(0, qn.measure - 1)
                 guard let pinned = keyOverrides.last(where: { $0.startBar <= b0 && b0 < $0.endBar }),
                       let morph = inKeyMorphs(fifths: pinned.fifths, mode: pinned.mode)[pythonModulo(qn.pitch, 12)]
                 else { continue }

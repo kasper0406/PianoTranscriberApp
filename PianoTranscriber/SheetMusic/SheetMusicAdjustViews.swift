@@ -107,6 +107,8 @@ private struct SectionSegment: View {
 /// user picks one, which pins it.
 struct SectionInspector: View {
     let model: SheetMusicModel
+    /// False while a change is being scored or drawn: changes are made one at a time.
+    var canEdit = true
 
     /// The bar (0-based) "Split at bar" would split at, per section anchor.
     @State private var splitBar: Int?
@@ -123,7 +125,9 @@ struct SectionInspector: View {
                 } header: {
                     header(section)
                 }
+                .disabled(!canEdit)
                 barsSection(section)
+                    .disabled(!canEdit)
                 Section {
                     Button("Merge with previous") {
                         model.mergeWithPrevious(section: section.index)
@@ -132,10 +136,11 @@ struct SectionInspector: View {
                     Button("Reset to auto") {
                         model.reset(section: section.index)
                     }
-                    .disabled(!section.hasCorrections && model.pins(of: section).isEmpty)
+                    .disabled(!section.hasCorrections)
                 } footer: {
                     Text("Tap a bar line in the score to split a section there, or a note to start a bar on it. \"Reset to auto\" also removes the bar starts you set in this section.")
                 }
+                .disabled(!canEdit)
             }
             .formStyle(.grouped)
             .onChange(of: section.startSec) { splitBar = nil }
@@ -166,7 +171,6 @@ struct SectionInspector: View {
         .padding(.bottom, 4)
     }
 
-    /// Changes one setting on top of every change made so far (even one still being scored).
     private func update(_ section: ScoreSection, _ change: @escaping (inout ScoreCorrections.Pins) -> Void) {
         model.updatePins(section: section.index, change)
     }
@@ -202,7 +206,7 @@ struct SectionInspector: View {
     }
 
     private func timeSignatureRow(_ section: ScoreSection) -> some View {
-        let pinned = model.pins(of: section).timeSignature
+        let pinned = section.pins.timeSignature
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.timeSignature = value } })) {
             Text(pinned == nil ? "Auto (\(section.timeSignature.description))" : "Auto").tag(String?.none)
             ForEach(model.timeSignatureChoices(for: section), id: \.label) { choice in
@@ -216,7 +220,7 @@ struct SectionInspector: View {
     }
 
     private func keyRow(_ section: ScoreSection) -> some View {
-        let pinned = model.pins(of: section).key
+        let pinned = section.pins.key
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.key = value } })) {
             Text(pinned == nil ? "Auto (\(section.key.name))" : "Auto").tag(ScoreKey?.none)
             ForEach(model.keyChoices(for: section), id: \.self) { key in
@@ -230,7 +234,7 @@ struct SectionInspector: View {
     }
 
     private func beatRow(_ section: ScoreSection) -> some View {
-        let pinned = model.pins(of: section).beatScale
+        let pinned = section.pins.beatScale
         return VStack(alignment: .leading, spacing: 8) {
             RowLabel(title: "Beat", isPinned: pinned != nil)
             Picker("Beat", selection: Binding(get: { pinned }, set: { value in update(section) { $0.beatScale = value } })) {
@@ -245,7 +249,7 @@ struct SectionInspector: View {
     }
 
     private func clefRow(_ section: ScoreSection, staff: Int) -> some View {
-        let pinned = model.pins(of: section).clef(staff: staff)
+        let pinned = section.pins.clef(staff: staff)
         let title = staff == 1 ? "Right-hand clef" : "Left-hand clef"
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.setClef(value, staff: staff) } })) {
             Text(pinned == nil ? "Auto (\(section.clef(staff: staff).name))" : "Auto").tag(ScoreCorrections.Clef?.none)
