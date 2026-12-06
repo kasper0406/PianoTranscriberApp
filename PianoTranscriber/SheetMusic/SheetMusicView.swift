@@ -28,9 +28,10 @@ struct SheetMusicView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// `storedCorrections` is what the library holds for the transcription; `saveCorrections` is
-    /// called with the corrections after each change that was scored successfully.
+    /// called with the corrections after each change that was scored successfully (if it throws,
+    /// the change is undone).
     init(transcription: Transcription, title: String, storedCorrections: Data? = nil,
-         saveCorrections: @escaping (ScoreCorrections) -> Void = { _ in }) {
+         saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in }) {
         self.transcription = transcription
         self.title = title
         _model = State(initialValue: SheetMusicModel(stored: storedCorrections, score: { corrections, progress in
@@ -56,6 +57,9 @@ struct SheetMusicView: View {
             } message: {
                 Text(SheetMusicModel.readOnlyMessage)
             }
+            // A change still being scored when the screen goes away is dropped, never saved: a
+            // reopened screen starts from what is stored.
+            .onDisappear { model.cancel() }
             .task(id: attempt) {
                 await model.load()
                 #if DEBUG
@@ -224,7 +228,7 @@ struct SheetMusicView: View {
                 if !model.sections.contains(where: { $0.startBar == bar }) {
                     actions.append(.init(label: "Split section here") { model.split(atBar: bar) })
                 }
-                if let boundary = model.nearbyBoundary(toBar: bar) {
+                if let boundary = model.nearbyBoundary(toBar: bar) {   // none where a section starts
                     actions.append(.init(label: "Move section start here") {
                         model.moveStart(ofSection: boundary.index, toBar: bar)
                         model.selectedSection = boundary.index
@@ -385,6 +389,9 @@ struct ScoreWebView: UIViewRepresentable {
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
 
+    /// What `onRendered` reports when nothing is drawn (the web content process ended).
+    static let nothingDrawn = -1
+
     /// Shown when the web content process died again after the automatic reload, or never loaded
     /// the page. The share menu stays available.
     static let viewerStopped = "The score viewer stopped unexpectedly. Try again, or share the score as PDF or MusicXML."
@@ -522,6 +529,9 @@ struct ScoreWebView: UIViewRepresentable {
         /// cannot launch, WebKit calls no navigation delegate method and the view stays blank.
         private var loadWatchdog: Task<Void, Never>?
         static let loadTimeout: Duration = .seconds(10)
+        /// A drawing that has not finished by then (the page stopped responding) fails like one that
+        /// could not be drawn, which offers Try Again.
+        var renderTimeout: Duration = .seconds(60)
 
         /// Taps are taken only from the drawing of the current document, never from the outgoing one.
         func accepts(_ tap: ScoreTap) -> Bool {
@@ -577,6 +587,13 @@ struct ScoreWebView: UIViewRepresentable {
             let process = processGeneration
             let page = pageRevision
             let start = ContinuousClock.now
+            let timeout = renderTimeout
+            Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                guard let self, page == self.pageRevision, process == self.processGeneration, !self.rendered else { return }
+                ScoreWebView.logger.error("The score was not drawn within \(String(describing: timeout), privacy: .public)")
+                self.onError("The score could not be drawn.")
+            }
             do {
                 let result = try await webView.callAsyncJavaScript(
                     "return await renderScore(xml, revision);", arguments: ["xml": document, "revision": page], contentWorld: .page)
@@ -645,6 +662,8 @@ struct ScoreWebView: UIViewRepresentable {
             drawnPageRevision = nil
             pageLoadEnded()
             processGeneration += 1
+            // Editing waits until the replacement viewer has drawn the score again.
+            onRendered(ScoreWebView.nothingDrawn)
             ScoreWebView.logger.error("Web content process ended while showing the score")
             guard let document else { return }
             guard recoveredDocument != document else {

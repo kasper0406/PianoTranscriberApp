@@ -24,6 +24,8 @@ final class SheetMusicModel {
 
     /// Plain words for a change the beats can't take.
     static let infeasibleMessage = "That doesn't fit the beats here."
+    /// A change that was scored but could not be stored with the transcription.
+    static let unsavedMessage = "That change couldn't be saved."
     /// Why Adjust is unavailable for corrections a newer version of the app made.
     static let readOnlyMessage = "These corrections were made with a newer version of PianoTranscriber. Update the app to change them."
 
@@ -49,7 +51,7 @@ final class SheetMusicModel {
     private(set) var sheetRevision = 0
 
     private let score: Score
-    private let save: (ScoreCorrections) -> Void
+    private let save: (ScoreCorrections) throws -> Void
     private var scoreTask: Task<Void, Never>?
     private var generation = 0
     /// The scoring now running (load or change), nil when none is; progress from any other is dropped.
@@ -59,8 +61,9 @@ final class SheetMusicModel {
 
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
 
-    /// `stored` is what the library holds for the transcription (nil for none).
-    init(stored: Data?, score: @escaping Score, save: @escaping (ScoreCorrections) -> Void) {
+    /// `stored` is what the library holds for the transcription (nil for none). `save` stores the
+    /// corrections after a change was scored; if it throws, the change is undone.
+    init(stored: Data?, score: @escaping Score, save: @escaping (ScoreCorrections) throws -> Void) {
         self.score = score
         self.save = save
         if let stored {
@@ -105,9 +108,16 @@ final class SheetMusicModel {
         await run(generation: generation, wanted: corrections, isLoad: true)
     }
 
+    /// Stops any scoring (the screen went away): a change still being scored is abandoned and
+    /// never saved, and nothing running now changes the model.
+    func cancel() {
+        abandonPending()
+        generation += 1
+        running = nil
+    }
+
     private func abandonPending() {
         scoreTask?.cancel()
-        scoreTask = nil
         if let pending {
             corrections = pending.corrections
             undoStack = pending.undoStack
@@ -131,6 +141,17 @@ final class SheetMusicModel {
             }
             guard mine == generation, !Task.isCancelled else { return }
             running = nil
+            if !isLoad {
+                // Saved before it is shown: a change that can't be stored is undone.
+                do {
+                    try save(wanted)
+                } catch {
+                    Self.logger.error("A change could not be saved (\(error.localizedDescription, privacy: .public)); reverting it")
+                    notice = Self.unsavedMessage
+                    abandonPending()
+                    return
+                }
+            }
             self.sheet = sheet
             sheetRevision += 1
             phase = .ready
@@ -141,7 +162,6 @@ final class SheetMusicModel {
                 let elapsed = ContinuousClock.now - started
                 lastUpdateSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
                 Self.logger.notice("Re-scored after a change in \(self.lastUpdateSeconds ?? 0, format: .fixed(precision: 3)) s")
-                save(wanted)
             }
         } catch {
             guard mine == generation, !Task.isCancelled, !(error is CancellationError) else { return }
@@ -210,8 +230,9 @@ final class SheetMusicModel {
         if let index = sections.lastIndex(where: { $0.startBar <= bar }) { selectedSection = index + 1 }
     }
 
+    /// Refused onto a bar where a section already starts (that section would be hidden).
     func moveStart(ofSection index: Int, toBar bar: Int) {
-        guard let seconds = barLineSeconds(bar) else { return }
+        guard let seconds = barLineSeconds(bar), !sections.contains(where: { $0.startBar == bar }) else { return }
         change { c, derived in c.moveStart(ofSection: index, to: seconds, derived: derived) }
     }
 
@@ -233,7 +254,7 @@ final class SheetMusicModel {
 
     /// Recording time of the bar line where `bar` (0-based) starts.
     func barLineSeconds(_ bar: Int) -> Double? {
-        guard let lines = sheet?.result.grid.downbeatsSec, bar > 0, bar < lines.count else { return nil }
+        guard let lines = sheet?.result.grid.downbeatsSec, bar > 0, bar < barLineCount else { return nil }
         return lines[bar]
     }
 
@@ -258,7 +279,11 @@ final class SheetMusicModel {
         return lo <= hi ? lo...hi : nil
     }
 
-    private var barLineCount: Int { sheet?.result.grid.downbeatsSec.count ?? 0 }
+    /// Bars with a bar line that are printed: the grid can have a bar line after the last measure.
+    private var barLineCount: Int {
+        guard let sheet else { return 0 }
+        return min(sheet.result.grid.downbeatsSec.count, MusicXMLWriter.buildLayout(sheet.result).lastMeasure)
+    }
 
     /// Measures in the document (the page's measure indices run from 0 to this minus 1).
     var documentMeasureCount: Int {
@@ -274,17 +299,15 @@ final class SheetMusicModel {
     }
 
     /// The onset (recording seconds) of the note drawn at `quarter` (quarter notes from the start of
-    /// the score) in `measure` with MIDI pitch `pitch`, if one is close.
+    /// the score) in `measure` with MIDI pitch `pitch`, if one is close. Only a note of that pitch
+    /// is taken, and none when it is a grace note (a bar doesn't start on one).
     func noteOnset(measure: Int, quarter: Double, pitch: Int?) -> (seconds: Double, startsBar: Bool)? {
         guard let notes = sheet?.result.notes else { return nil }
-        let candidates = notes.filter { abs($0.onsetQuarter - quarter) < 0.26 && !$0.isGrace }
-        let best = candidates.min { a, b in
-            func cost(_ n: QuantizedNote) -> Double {
-                abs(n.onsetQuarter - quarter) + (pitch.map { n.pitch == $0 ? 0 : 0.5 + Double(abs(n.pitch - $0)) / 100 } ?? 0)
-            }
-            return cost(a) < cost(b)
+        let candidates = notes.filter { n in
+            abs(n.onsetQuarter - quarter) < 0.26 && (pitch.map { n.pitch == $0 } ?? !n.isGrace)
         }
-        guard let best, let sheet else { return nil }
+        let best = candidates.min { abs($0.onsetQuarter - quarter) < abs($1.onsetQuarter - quarter) }
+        guard let best, !best.isGrace, let sheet else { return nil }
         // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
         // can be played well before its bar line.
         let startsBar = sheet.result.grid.downbeatsSec.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
@@ -294,9 +317,11 @@ final class SheetMusicModel {
     /// A note this close to a bar line already starts that bar.
     static let sameOnsetSeconds = 0.08
 
-    /// The nearest section start (not the first) within `maxBars` of `bar`, other than at `bar`.
+    /// The nearest section start (not the first) within `maxBars` of `bar`; none when a section
+    /// already starts at `bar`.
     func nearbyBoundary(toBar bar: Int, maxBars: Int = 4) -> ScoreSection? {
-        sections.dropFirst()
+        guard !sections.contains(where: { $0.startBar == bar }) else { return nil }
+        return sections.dropFirst()
             .filter { $0.startBar != bar && abs($0.startBar - bar) <= maxBars }
             .min { abs($0.startBar - bar) < abs($1.startBar - bar) }
     }

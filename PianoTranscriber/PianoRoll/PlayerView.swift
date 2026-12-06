@@ -78,11 +78,7 @@ struct PlayerView: View {
             if let transcription {
                 SheetMusicView(transcription: transcription, title: record.title,
                                storedCorrections: record.scoreCorrections) { corrections in
-                    do {
-                        try library.saveScoreCorrections(corrections, for: record)
-                    } catch {
-                        playbackError = error.localizedDescription
-                    }
+                    try library.saveScoreCorrections(corrections, for: record)
                 }
             }
         }

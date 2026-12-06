@@ -376,6 +376,9 @@ struct ScoreResult: Sendable {
     var pickupQuarters: Double
     /// `(startBar, endBar, fifths, mode)`, 0-based half-open bars (`metadata["key_segments"]`).
     var keySegments: [KeySegment] = []
+    /// The bars of keys the user pinned (empty without corrections): the writer marks a change of
+    /// mode alone (relative major/minor) at their edges.
+    var pinnedKeys: [KeySegment] = []
     /// `(startBar, endBar, beatBPM)` section tempi (`metadata["tempo_segments"]`).
     var tempoSegments: [TempoSegment] = []
     /// `(startBar, endBar, quartersPerBeat)` per metre segment (`metadata["metre_qpb_segments"]`).

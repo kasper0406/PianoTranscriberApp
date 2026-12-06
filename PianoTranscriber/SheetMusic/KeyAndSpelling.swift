@@ -105,9 +105,12 @@ enum KeyEstimation {
     }
 
     /// `segments` with the user's keys written over their bars (`overrides` may run past the end).
-    static func applying(_ overrides: [KeySegment], to segments: [KeySegment]) -> [KeySegment] {
+    /// With `throughBar` the last segment first runs to that bar, so overrides reach bars after the
+    /// last attack.
+    static func applying(_ overrides: [KeySegment], to segments: [KeySegment], throughBar: Int? = nil) -> [KeySegment] {
         guard !overrides.isEmpty, !segments.isEmpty else { return segments }
-        let base = segments.map { (start: $0.startBar, end: $0.endBar, value: ScoreKey(fifths: $0.fifths, mode: $0.mode)) }
+        var base = segments.map { (start: $0.startBar, end: $0.endBar, value: ScoreKey(fifths: $0.fifths, mode: $0.mode)) }
+        if let throughBar { base[base.count - 1].end = max(base[base.count - 1].end, throughBar) }
         let patches = overrides.map { (start: $0.startBar, end: $0.endBar, value: ScoreKey(fifths: $0.fifths, mode: $0.mode)) }
         return BarRuns.overlay(base, patches).map { KeySegment(startBar: $0.start, endBar: $0.end, fifths: $0.value.fifths, mode: $0.value.mode) }
     }

@@ -670,6 +670,7 @@ enum MusicXMLWriter {
 
         var prevTS: TimeSignature?
         var prevFifths: Int?
+        var prevMode: String?
         var prevTempoSig: (String, Bool, Int, String)?
         var prevClefs: (Clef, Clef)?
         for m in firstM...lastM {
@@ -703,7 +704,11 @@ enum MusicXMLWriter {
                 appendClef(a, staff: 2, clef: clef2)
                 emitTempoDirection(mEl, unit: unit, dotted: dotted, bpm: bpm, soundTempo: soundTempo)
             } else {
-                let keyChanged = prevFifths != nil && fifths != prevFifths!
+                // A change of mode alone is written only at the edge of a pinned key, so the
+                // automatic score is unchanged.
+                func isPinned(_ bar: Int) -> Bool { result.pinnedKeys.contains { $0.startBar <= bar && bar < $0.endBar } }
+                let modeChanged = prevMode != nil && mode != prevMode! && (isPinned(max(0, m - 1)) || isPinned(max(0, m - 2)))
+                let keyChanged = prevFifths != nil && fifths != prevFifths! || modeChanged
                 let tsChanged = prevTS != nil && (ts.numerator != prevTS!.numerator || ts.denominator != prevTS!.denominator)
                 var changedClefs: [(Int, Clef)] = []
                 if let prevClefs, clef1 != prevClefs.0 { changedClefs.append((1, clef1)) }
@@ -728,6 +733,7 @@ enum MusicXMLWriter {
             }
             prevTS = ts
             prevFifths = fifths
+            prevMode = mode
             prevTempoSig = tempoSig
             prevClefs = (clef1, clef2)
 

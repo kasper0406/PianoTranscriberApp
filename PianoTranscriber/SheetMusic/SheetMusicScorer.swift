@@ -262,15 +262,27 @@ enum SheetMusicPipeline {
         let key = PitchSpeller.spellWithKeySegments(&qnotes, stitchedSpellingLogits: m2.pass2.spellingLogits,
                                                     keyFifths: m2.keyFifths, keyMode: m2.keyMode, keyOverrides: keyBars,
                                                     printedMeasures: printed)
-        let result = ScoreResult(
+        let result = withPinnedKeys(ScoreResult(
             grid: grid, keyFifths: key.openFifths, keyMode: key.openMode, notes: qnotes,
             pedalLines: PedalLines.simplify(work.pedals, grid: grid), title: title, composer: composer,
             pickupQuarters: grid.beatToQuarter(Double(grid.pickupBeats)),
             keySegments: key.segments,
             tempoSegments: MusicXMLWriter.estimateTempoSegments(grid),
             metreQPBSegments: grid.metreSegments.map { ($0.startBar, $0.endBar, $0.quartersPerBeat) },
-            scaleProbs: m2.pass1.scaleProbs)
+            scaleProbs: m2.pass1.scaleProbs), keyBars: keyBars)
         return SilenceTrimming.restoreTimestamps(result, trimOffsetSec: work.trimOffsetSec)
+    }
+
+    /// `result` with the keys the user pinned (`keyBars`) over all of their printed measures: the
+    /// estimated key segments end at the last attack, but a pinned key also covers measures after
+    /// it (a final measure of tied-over notes). Without pins `result` is unchanged.
+    static func withPinnedKeys(_ result: ScoreResult, keyBars: [KeySegment]) -> ScoreResult {
+        guard !keyBars.isEmpty else { return result }
+        var out = result
+        out.keySegments = KeyEstimation.applying(keyBars, to: result.keySegments,
+                                                 throughBar: MusicXMLWriter.buildLayout(result).lastMeasure)
+        out.pinnedKeys = keyBars
+        return out
     }
 
     /// `score_piece_m2`'s anchor grid for an ultra-short piece the reconciler finds no beats in:

@@ -28,16 +28,20 @@ private func fixtureInput(_ name: String) throws -> (notes: [ScorerNote], pedals
             input.pedals.map { ScorerPedal(onset: $0.onset, offset: $0.offset, value: $0.value) })
 }
 
-/// A scored piece without notes: `bars` bars of four beats, a beat every half second from 1 s (bar
-/// lines at 1, 3, 5, ... s), 4/4 then 3/4 from bar 4, E♭ major then A minor from bar 6, and tempo
-/// changes that must not start sections.
+/// A scored piece with one note, in the last printed measure (so every bar is printed): `bars` bars
+/// of four beats, a beat every half second from 1 s (bar lines at 1, 3, 5, ... s), 4/4 then 3/4 from
+/// bar 4, E♭ major then A minor from bar 6, and tempo changes that must not start sections.
 private func syntheticResult(bars: Int = 10, offset: Double = 1.0, beatSeconds: Double = 0.5) -> ScoreResult {
     let beats = (0..<(bars * 4)).map { offset + Double($0) * beatSeconds }
+    let lastQuarter = Double(4 * min(bars, 4) + 3 * max(0, bars - 4) - 1)
+    let last = QuantizedNote(id: "last", pitch: 48, onsetSec: beats[beats.count - 1], offsetSec: beats[beats.count - 1] + 0.4,
+                             velocity: 64, onsetBeat: lastQuarter, durationBeat: 1, onsetQuarter: lastQuarter, durationQuarter: 1,
+                             measure: bars, beatInMeasure: 0, staff: 2, underPedal: false, isGrace: false)
     let grid = BeatGrid(beatsSec: beats, downbeatIndices: Array(stride(from: 0, to: bars * 4, by: 4)), metreSegments: [
         MetreSegment(startBar: 0, endBar: 4, pulseGroupingID: 2, writtenTSID: 0, quartersPerBeat: 1),
         MetreSegment(startBar: 4, endBar: bars, pulseGroupingID: 1, writtenTSID: 1, quartersPerBeat: 1),
     ])
-    return ScoreResult(grid: grid, keyFifths: -3, keyMode: "major", notes: [], pedalLines: [], title: "Synthetic", composer: "",
+    return ScoreResult(grid: grid, keyFifths: -3, keyMode: "major", notes: [last], pedalLines: [], title: "Synthetic", composer: "",
                        pickupQuarters: 0,
                        keySegments: [KeySegment(startBar: 0, endBar: 6, fifths: -3, mode: "major"),
                                      KeySegment(startBar: 6, endBar: bars, fifths: 0, mode: "minor")],
@@ -587,6 +591,113 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertTrue(model.sections.allSatisfy { $0.pins.isEmpty })
     }
 
+    /// Review 3, finding 1: a change that is scored but can't be stored (the device is full) is
+    /// undone like a change that doesn't fit, so the screen and sharing never show it.
+    @MainActor
+    func testChangeThatCannotBeSavedIsUndone() async throws {
+        struct StorageFull: Error {}
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(syntheticResult(), c) }, save: { c in
+            if c.sections.first?.pins.rightHandClef == .bass { throw StorageFull() }
+            saved.append(c)
+        })
+        await model.load()
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
+        await model.waitForUpdate()
+        XCTAssertEqual(model.corrections, ScoreCorrections())
+        XCTAssertEqual(model.sheet?.corrections, ScoreCorrections(), "the score shown is the one saved")
+        XCTAssertEqual(model.notice, SheetMusicModel.unsavedMessage)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertTrue(saved.isEmpty)
+
+        model.updatePins(section: 0) { $0.leftHandClef = .treble }
+        await model.waitForUpdate()
+        XCTAssertEqual(saved.count, 1, "the next change saves as usual")
+        XCTAssertEqual(model.sheet?.corrections, saved.last)
+    }
+
+    /// Review 3, finding 2: leaving the screen drops a change still being scored; it is never saved
+    /// later (where it would overwrite what a reopened screen saves), even if the scoring finishes.
+    @MainActor
+    func testLeavingTheScreenDropsTheChangeBeingScored() async throws {
+        let gate = AsyncGate()
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, _ in
+            // Finishes even when cancelled.
+            if c.sections.first?.pins.key != nil { await gate.wait() }
+            return sheet(syntheticResult(), c)
+        }, save: { saved.append($0) })
+        await model.load()
+        model.updatePins(section: 0) { $0.key = ScoreKey(fifths: 2, mode: "major") }
+        model.cancel()   // the screen went away
+        XCTAssertEqual(model.corrections, ScoreCorrections())
+        XCTAssertNil(model.updating)
+        await gate.open()
+        await model.waitForUpdate()
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertEqual(model.sheet?.corrections, ScoreCorrections())
+        XCTAssertFalse(model.canUndo)
+    }
+
+    /// Review 3, finding 8: a section start can't be moved onto a bar where another section starts
+    /// (which would hide that section and later drop its pins).
+    @MainActor
+    func testSectionStartsCannotBeMovedOntoAnotherSection() async throws {
+        var stored = ScoreCorrections()
+        // B is stored a little before its bar line (9 s, bar 4); C starts at bar 6.
+        stored.sections = [.init(start: 0), .init(start: 8.9, pins: .init(key: ScoreKey(fifths: 2, mode: "major"))),
+                           .init(start: 13, pins: .init(timeSignature: "2/2"))]
+        let model = SheetMusicModel(stored: try stored.encoded(), score: { c, _ in sheet(syntheticResult(), c) }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 4, 6])
+        XCTAssertNil(model.nearbyBoundary(toBar: 4), "tapping B's bar line offers no move")
+        XCTAssertEqual(model.nearbyBoundary(toBar: 7)?.index, 2)
+        model.moveStart(ofSection: 2, toBar: 4)
+        await model.waitForUpdate()
+        XCTAssertEqual(model.corrections, stored)
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 4, 6])
+    }
+
+    /// Review 3, finding 9: "Bar starts here" takes the tapped note, never one of another pitch,
+    /// and nothing for a grace note.
+    @MainActor
+    func testBarStartsHereTakesOnlyTheTappedPitch() async throws {
+        var result = syntheticResult()
+        func note(_ id: String, pitch: Int, quarter: Double, sec: Double, grace: Bool) -> QuantizedNote {
+            QuantizedNote(id: id, pitch: pitch, onsetSec: sec, offsetSec: sec + 0.3, velocity: 64, onsetBeat: quarter,
+                          durationBeat: 1, onsetQuarter: quarter, durationQuarter: grace ? 0 : 1, measure: 2,
+                          beatInMeasure: 0, staff: 1, underPedal: false, isGrace: grace)
+        }
+        result.notes = [note("grace", pitch: 62, quarter: 5, sec: 3.45, grace: true),
+                        note("main", pitch: 60, quarter: 5.125, sec: 3.6, grace: false)]
+        let scored = result
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
+        await model.load()
+        XCTAssertNil(model.noteOnset(measure: 2, quarter: 5, pitch: 62), "a grace note starts no bar")
+        XCTAssertNil(model.noteOnset(measure: 2, quarter: 5, pitch: 64), "no note of that pitch")
+        XCTAssertEqual(model.noteOnset(measure: 2, quarter: 5.125, pitch: 60)?.seconds, 3.6)
+        XCTAssertEqual(model.noteOnset(measure: 2, quarter: 5.125, pitch: nil)?.seconds, 3.6)
+    }
+
+    /// Review 3, finding 7: splits and moves are offered only at printed bar lines: on the
+    /// modulation fixture the grid has a bar line after the last printed measure.
+    @MainActor
+    func testSplitsAreOfferedOnlyAtPrintedBars() async throws {
+        let input = try fixtureInput("modulation_4_4")
+        let result = try SheetMusicPipeline.score(notes: input.notes, pedals: input.pedals, title: "m",
+                                                  calibration: calibration(), runner: cpuModels())
+        let printed = MusicXMLWriter.buildLayout(result).lastMeasure
+        XCTAssertGreaterThan(result.grid.downbeatsSec.count, printed, "the case this covers")
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(result, c) }, save: { _ in })
+        await model.load()
+        let last = try XCTUnwrap(model.sections.last)
+        XCTAssertEqual(model.splitBarRange(of: last)?.upperBound, printed - 1, "measure \(printed) is the last")
+        if let range = model.startBarRange(of: last) { XCTAssertLessThanOrEqual(range.upperBound, printed - 1) }
+        XCTAssertNil(model.barLineSeconds(printed))
+        XCTAssertNotNil(model.barLineSeconds(printed - 1))
+    }
+
     /// Finding 10: sharing waits for the change being scored, whether or not adjust mode is still
     /// open, and a failure after Done is still reported.
     @MainActor
@@ -790,6 +901,52 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(keyed.keySegments.first?.fifths, auto.keyFifths)
         XCTAssertEqual(keyed.keySegments.last?.startBar, 8)
         XCTAssertEqual(keyed.keySegments.last?.fifths, -3)
+    }
+
+    /// Review 3, finding 5: a key pinned on a final measure without attacks (a tied-over chord) is
+    /// written there; the estimated key segments end at the last attack.
+    func testPinnedKeyReachesAFinalMeasureWithoutAttacks() {
+        var result = syntheticResult(bars: 4)
+        // A chord in bar 3 held through bar 4.
+        result.notes = [60, 64, 67].map {
+            QuantizedNote(id: "n\($0)", pitch: $0, onsetSec: 7, offsetSec: 11, velocity: 64, onsetBeat: 8, durationBeat: 8,
+                          onsetQuarter: 8, durationQuarter: 8, measure: 3, beatInMeasure: 0, staff: 1, underPedal: false, isGrace: false)
+        }
+        result.keySegments = KeyEstimation.keySegments(result.notes, initialKey: (0, "major"))
+        result.keyFifths = 0
+        result.keyMode = "major"
+        XCTAssertEqual(result.keySegments.last?.endBar, 3, "the estimate ends with the last attack")
+        XCTAssertEqual(MusicXMLWriter.buildLayout(result).lastMeasure, 4)
+        let pin = KeySegment(startBar: 3, endBar: Int.max, fifths: -3, mode: "major")
+        let keyed = SheetMusicPipeline.withPinnedKeys(result, keyBars: [pin])
+        XCTAssertEqual(keyed.keySegments.last, KeySegment(startBar: 3, endBar: 4, fifths: -3, mode: "major"))
+        XCTAssertTrue(MusicXMLWriter.document(for: keyed).contains("<fifths>-3</fifths>"))
+        XCTAssertEqual(SheetMusicPipeline.withPinnedKeys(result, keyBars: []).keySegments, result.keySegments)
+    }
+
+    /// Review 3, finding 6: pinned relative keys (C major, then A minor: no change of key signature)
+    /// still write the second key, so a notation editor sees A minor. Automatic segments are written
+    /// as before.
+    func testPinnedRelativeKeysAreWritten() {
+        var result = syntheticResult()
+        result.notes = [QuantizedNote(id: "last", pitch: 60, onsetSec: 20, offsetSec: 20.4, velocity: 64, onsetBeat: 33,
+                                      durationBeat: 1, onsetQuarter: 33, durationQuarter: 1, measure: 10, beatInMeasure: 2,
+                                      staff: 1, underPedal: false, isGrace: false)]
+        result.keyFifths = 0
+        result.keyMode = "major"
+        result.keySegments = [KeySegment(startBar: 0, endBar: 6, fifths: 0, mode: "major"),
+                              KeySegment(startBar: 6, endBar: 10, fifths: 0, mode: "minor")]
+        XCTAssertEqual(MusicXMLWriter.buildLayout(result).lastMeasure, 10)
+        let automatic = MusicXMLWriter.document(for: result)
+        XCTAssertEqual(automatic.components(separatedBy: "<key>").count - 1, 1, "automatic: unchanged")
+
+        let pinned = SheetMusicPipeline.withPinnedKeys(result, keyBars: [
+            KeySegment(startBar: 0, endBar: 6, fifths: 0, mode: "major"), KeySegment(startBar: 6, endBar: Int.max, fifths: 0, mode: "minor"),
+        ])
+        let xml = MusicXMLWriter.document(for: pinned)
+        XCTAssertEqual(xml.components(separatedBy: "<key>").count - 1, 2)
+        let measure7 = xml.components(separatedBy: "<measure number=\"7\"").dropFirst().first?.components(separatedBy: "</measure>").first
+        XCTAssertEqual(measure7?.contains("<mode>minor</mode>"), true, "A minor from measure 7")
     }
 
     // MARK: - Engine

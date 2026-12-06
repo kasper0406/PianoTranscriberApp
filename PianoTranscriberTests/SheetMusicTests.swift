@@ -807,6 +807,46 @@ final class SheetMusicTests: XCTestCase {
         XCTAssertEqual(values.last as? Int, 8)
     }
 
+    /// Review 3, finding 3: a drawing that never finishes (the page stopped responding) ends in the
+    /// error state, which offers Try Again, instead of leaving editing disabled for good.
+    @MainActor
+    func testADrawingThatNeverFinishesFails() async throws {
+        try await onWorkingWebKit(checkStalledRender)
+    }
+
+    @MainActor
+    private func checkStalledRender() async throws {
+        final class Reports { var errors: [String] = []; var rendered: [Int] = [] }
+        let fx = try SheetMusicFixture.load("fixture")
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.renderScore = () => new Promise(() => {});", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let reports = Reports()
+        let coordinator = ScoreWebView.Coordinator(onError: { reports.errors.append($0) })
+        coordinator.onRendered = { reports.rendered.append($0) }
+        coordinator.renderTimeout = .milliseconds(500)
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 800), configuration: configuration)
+        webView.navigationDelegate = coordinator
+        coordinator.load(fx.expectedMusicXML, into: webView)
+        let deadline = ContinuousClock.now + .seconds(20)
+        while reports.errors.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(reports.errors, ["The score could not be drawn."])
+        XCTAssertTrue(reports.rendered.isEmpty)
+    }
+
+    /// Review 3, finding 4: when the viewer's web content process ends, the screen is told nothing is
+    /// drawn, so editing waits for the replacement viewer to draw the score.
+    @MainActor
+    func testEditingWaitsForTheRedrawAfterTheViewerStops() {
+        var rendered: [Int] = []
+        let coordinator = ScoreWebView.Coordinator(onError: { _ in })
+        coordinator.onRendered = { rendered.append($0) }
+        coordinator.webViewWebContentProcessDidTerminate(WKWebView(frame: .zero))
+        XCTAssertEqual(rendered, [ScoreWebView.nothingDrawn])
+        XCTAssertLessThan(ScoreWebView.nothingDrawn, 0, "never a sheet revision")
+    }
+
     /// A long title wraps (or shrinks) to stay inside a phone-width view instead of running off both edges.
     @MainActor
     func testLongTitleFitsOnPhoneWidth() async throws {
