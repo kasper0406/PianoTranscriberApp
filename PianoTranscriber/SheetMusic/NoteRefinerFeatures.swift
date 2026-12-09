@@ -2,10 +2,10 @@
 //  NoteRefinerFeatures.swift
 //  PianoTranscriber
 //
-//  Model 2 (two-pass note refiner) inputs, ported from midi-to-score v0.3.0:
+//  Model 2 (two-pass note refiner) inputs, ported from midi-to-score v0.4.1 (unchanged since v0.3.0):
 //  `extract_note_grid_inputs` (`scorer/m2/m2_decode.py`), `encode_note_window_features`
 //  (`scorer/m2/features.py`, Pass 1) and `build_pass2_extra_features` (`scorer/m2/model2_nnx.py`).
-//  v0.3.0 has no shared encoder: the Pass-2 input is the Pass-1 window features plus the extra features.
+//  There is no shared encoder: the Pass-2 input is the Pass-1 window features plus the extra features.
 //
 
 import Foundation

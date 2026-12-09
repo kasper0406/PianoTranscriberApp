@@ -3,9 +3,11 @@
 //  PianoTranscriber
 //
 //  Model 2 (two-pass note refiner) window stitching and structured decoding, ported from
-//  midi-to-score v0.3.0: the stitching, lead-shift and quantised-note parts of `predict_piece_model2`
-//  (`scorer/m2/train_model2.py`) and `decode_onsets_structured`, `decode_staves_viterbi`,
-//  `decode_durations_structured` (`scorer/m2/m2_decode.py`). Voices, key and spelling are decoded elsewhere.
+//  midi-to-score v0.4.1: the stitching (with the full-window voice pointer), lead-shift and quantised-note
+//  parts of `predict_piece_model2` (`scorer/m2/train_model2.py`) and `decode_onsets_structured`,
+//  `decode_staves_viterbi`, `compute_duration_candidates`, `refine_durations_by_voice_lane` and
+//  `decode_durations_and_voices_coupled` (`scorer/m2/m2_decode.py`). The voice beam is in VoiceDecoding.swift;
+//  key and spelling are decoded elsewhere.
 //
 
 import Foundation
@@ -28,7 +30,8 @@ struct NoteRefinerPass2Outputs: Sendable {
     var durationLogits: [Float]
     /// `[512, 7]` diatonic step logits.
     var spellingLogits: [Float]
-    /// `[512, 34]` voice logits: 32 look-back affinities, new voice, chord mate.
+    /// `[512, 514]` voice logits: pointers to the window's notes 0...511 (only earlier notes are legal),
+    /// new voice, chord mate.
     var voiceLogits: [Float]
 }
 
@@ -40,16 +43,16 @@ struct NoteRefinerPass1Stitched: Sendable {
     var scaleProbs: [Float]
 }
 
-/// Stitched Pass-2 outputs (`[n, C]` row-major). The spelling logits are not stitched: v0.3.0 spells with ps13.
+/// Stitched Pass-2 outputs (`[n, C]` row-major). The spelling logits are not stitched: v0.4.1 spells with ps13.
 struct NoteRefinerPass2Stitched: Sendable {
     /// `[n, 25]` float64.
     var durationLogits: [Double]
     /// `[n]` float64.
     var durationLogQ: [Double]
-    /// `[n, 2]` float64 voice log-probabilities of (new voice, chord mate) (`stitched_v_spec`, the `acc_v_spec`
-    /// argument of `assign_voices_structured`).
+    /// `[n, 2]` voice log-probabilities of (new voice, chord mate) (`stitched_v_spec`, float32 values widened;
+    /// the `acc_v_spec` argument of `assign_voices_structured`).
     var voiceSpec: [Double]
-    /// `[n, 32]` float32 look-back voice log-probabilities, lag k (1-based) in column k - 1; -1e9 where no window
+    /// `[n, 511]` float32 look-back voice log-probabilities, lag k (1-based) in column k - 1; -1e9 where no window
     /// covered that lag (`stitched_v_lb`, the `voice_lookback_logp` argument of `assign_voices_structured`).
     var voiceLookbackLogp: [Float]
 }
@@ -77,16 +80,42 @@ struct NoteRefinerLeadShift: Sendable {
     var beatIsTernary: [Int: Bool]
 }
 
-/// `decode_durations_structured` result.
-struct NoteRefinerDurations: Sendable {
+/// Final note durations (`dur_quarters`, `is_grace_out`, `dur_classes`).
+struct NoteRefinerDurations: Sendable, Equatable {
     var durationQuarters: [Double]
     var isGrace: [Bool]
     var classes: [Int]
 }
 
+/// `compute_duration_candidates` output (row-major `[n, 24]` scores, `[n, topK]` candidates, best first).
+struct DurationCandidates: Sendable {
+    var topK: Int
+    var baseScores: [Double]
+    var topKClasses: [Int]
+    var topKDurs: [Double]
+    var topKScores: [Double]
+    var isGraceOut: [Bool]
+    var effSoundDurSec: [Double]
+    var onsetQ: [Double]
+    var obKey: [Int]
+    var barRemQ: [Double]
+    var underPedal: [Bool]
+    var onSec: [Double]
+}
+
+/// The steps of `decode_durations_and_voices_coupled`, for tests and traces.
+struct CoupledDecode: Sendable {
+    var candidates: DurationCandidates
+    /// Voices after each voice pass (two).
+    var voicePasses: [[Int]]
+    /// Each lane refinement's result (one, or two when the second voice pass changed the voices).
+    var laneRefines: [NoteRefinerDurations]
+    var durations: NoteRefinerDurations
+}
+
 /// Everything the voice, key and spelling stages need after the note refiner.
 struct NoteRefinerPrediction: Sendable {
-    /// Quantised notes before voices and spelling (voice 1, default spelling), on `grid`.
+    /// Quantised notes with durations and voices, before spelling (default spelling), on `grid`.
     var qnotes: [QuantizedNote]
     /// The effective grid (`diag["effective_grid"]`): every later stage and the score use it.
     var grid: BeatGrid
@@ -98,7 +127,8 @@ struct NoteRefinerPrediction: Sendable {
     var onsets: NoteRefinerOnsets
     var leadShift: NoteRefinerLeadShift
     var staffIDs: [Int]
-    var durations: NoteRefinerDurations
+    var coupled: CoupledDecode
+    var durations: NoteRefinerDurations { coupled.durations }
     /// Global key from the caller's `estimate_key_signature` (`kf`, `km`).
     var keyFifths: Int
     var keyMode: String
@@ -559,134 +589,107 @@ enum NoteRefinerDecoding {
 
     // MARK: Pass 2
 
-    /// Pass-2 stitching of `predict_piece_model2`: weighted mean duration logits, `duration_log_q` and voice
-    /// log-probabilities (`stitched_v_spec`, `stitched_v_lb`). `outputs[k]` belongs to the window at `starts[k]`.
+    /// Pass-2 stitching of `predict_piece_model2`: weighted mean duration logits, `duration_log_q` and the
+    /// full-window voice pointer. Each window's voice logits are anchored to its `new_voice` logit; a note's
+    /// pointer to the note `d + 1` back is averaged over the windows holding both (edge weight
+    /// `min(w_i, w_j)`), then `_finalize_stitched_voice_log_probs` normalises each note once over its legal
+    /// classes. `outputs[k]` belongs to the window at `starts[k]`.
     static func stitchPass2(starts: [Int], outputs: [NoteRefinerPass2Outputs], noteCount n: Int) -> NoteRefinerPass2Stitched {
         let nDur = numDurationClasses
-        let lookback = ScorerVocab.m2VoiceLookback
+        let lags = ScorerVocab.m2VoiceLags
+        let nV = ScorerVocab.m2VoiceLogits
+        let specOff = ScorerVocab.m2WindowNotes
         var accDur = [Double](repeating: 0, count: n * nDur)
         var accDurLog = [Double](repeating: 0, count: n)
         var accVSpec = [Double](repeating: 0, count: n * 2)
-        var accVLB = [Double](repeating: 0, count: n * lookback)
-        var wVLB = [Double](repeating: 0, count: n * lookback)
+        var accVLB = [Double](repeating: 0, count: n * lags)
+        var wVLB = [Double](repeating: 0, count: n * lags)
         var wNode = [Double](repeating: 0, count: n)
         for (s, out) in zip(starts, outputs) {
             let cnt = min(ScorerVocab.m2WindowNotes, n - s)
             let ww = windowWeights(start: s, count: cnt, total: n)
+            let vo = out.voiceLogits
             for i in 0..<cnt {
                 let gi = s + i
                 let w = ww[i]
                 for c in 0..<nDur { accDur[gi * nDur + c] += Double(out.durationLogits[i * nDur + c] * w) }
                 accDurLog[gi] += Double(out.durationLogQ[i] * w)
-                let rowV = voiceLogSoftmax(out.voiceLogits, row: i)
-                for c in 0..<2 { accVSpec[gi * 2 + c] += Double(rowV[lookback + c] * w) }
+                let anchor = Double(vo[i * nV + specOff])
+                for c in 0..<2 { accVSpec[gi * 2 + c] += (Double(vo[i * nV + specOff + c]) - anchor) * Double(w) }
                 wNode[gi] += Double(w)
-                // Lag k (column k - 1) only counts when the window holds the note k back (`valid_lag_mask`).
-                for c in 0..<lookback {
-                    let wLag: Float = i >= c + 1 ? w : 0
-                    accVLB[gi * lookback + c] += Double(rowV[c] * wLag)
-                    wVLB[gi * lookback + c] += Double(wLag)
+                // Pointer from note i to the earlier note j of this window, lag i - j (column i - j - 1).
+                for j in 0..<i {
+                    let wEdge = Double(min(w, ww[j]))
+                    let k = gi * lags + (i - j - 1)
+                    accVLB[k] += (Double(vo[i * nV + j]) - anchor) * wEdge
+                    wVLB[k] += wEdge
                 }
             }
         }
-        var vLB = [Float](repeating: 0, count: n * lookback)
         for i in 0..<n {
             let w = npMaximum(wNode[i], 1e-6)
             for c in 0..<nDur { accDur[i * nDur + c] /= w }
             accDurLog[i] /= w
-            for c in 0..<2 { accVSpec[i * 2 + c] /= w }
-            for c in 0..<lookback {
-                let k = i * lookback + c
-                vLB[k] = wVLB[k] > 0.0 ? Float(accVLB[k] / npMaximum(1e-6, wVLB[k])) : Float(-1e9)
-            }
+            wNode[i] = w
         }
-        return NoteRefinerPass2Stitched(durationLogits: accDur, durationLogQ: accDurLog, voiceSpec: accVSpec,
+        let (vLB, vSpec) = finalizeStitchedVoiceLogProbs(accVLB: accVLB, wVLB: wVLB, accVSpec: accVSpec, wNode: wNode, lags: lags)
+        return NoteRefinerPass2Stitched(durationLogits: accDur, durationLogQ: accDurLog, voiceSpec: vSpec,
                                         voiceLookbackLogp: vLB)
     }
 
-    /// `jax.nn.log_softmax` (float32) of one 34-wide voice-logit row, reproducing JAX CPU on Apple silicon:
-    /// YNNPACK's `exp_fp32_neonfma` and its row-sum order, then XLA's float32 `log`.
-    static func voiceLogSoftmax(_ logits: [Float], row: Int) -> [Float] {
-        let nV = ScorerVocab.m2VoiceLogits
-        precondition(nV == 34, "the reduction order below is specific to 34 columns")
-        let base = row * nV
-        var mx = logits[base]
-        for c in 1..<nV where logits[base + c] > mx { mx = logits[base + c] }
-        var shifted = [Float](repeating: 0, count: nV)
-        var e = [Float](repeating: 0, count: nV)
-        for c in 0..<nV {
-            shifted[c] = logits[base + c] - mx
-            e[c] = ynnExpF32(shifted[c])
+    /// `_finalize_stitched_voice_log_probs`: one log-softmax per note over its covered lags and the two
+    /// special classes (float64), returned as float32; uncovered lags are -1e9.
+    static func finalizeStitchedVoiceLogProbs(accVLB: [Double], wVLB: [Double], accVSpec: [Double], wNode: [Double],
+                                              lags: Int) -> (lookback: [Float], spec: [Double]) {
+        let n = wNode.count
+        let cols = lags + 2
+        var vLB = [Float](repeating: 0, count: n * lags)
+        var vSpec = [Double](repeating: 0, count: n * 2)
+        var combined = [Double](repeating: 0, count: cols)
+        var valid = [Bool](repeating: true, count: cols)
+        var expV = [Double](repeating: 0, count: cols)
+        for i in 0..<n {
+            let wSafe = npMaximum(wNode[i], 1e-6)
+            for c in 0..<lags {
+                let k = i * lags + c
+                valid[c] = wVLB[k] > 0.0
+                combined[c] = valid[c] ? accVLB[k] / npMaximum(1e-6, wVLB[k]) : -1e9
+            }
+            combined[lags] = accVSpec[i * 2] / wSafe
+            combined[lags + 1] = accVSpec[i * 2 + 1] / wSafe
+            var rowMax = valid[0] ? combined[0] : -1e9
+            for c in 1..<cols {
+                let v = valid[c] ? combined[c] : -1e9
+                if v > rowMax { rowMax = v }
+            }
+            for c in 0..<cols { expV[c] = valid[c] ? Foundation.exp(clip(combined[c] - rowMax, -80.0, 0.0)) : 0.0 }
+            let logZ = rowMax + Foundation.log(npMaximum(1e-30, numpyPairwiseSum(expV)))
+            for c in 0..<lags { vLB[i * lags + c] = valid[c] ? Float(combined[c] - logZ) : Float(-1e9) }
+            // `stitched_v_spec` is float32 in Python; kept widened for the voice decoder.
+            vSpec[i * 2] = Double(Float(combined[lags] - logZ))
+            vSpec[i * 2 + 1] = Double(Float(combined[lags + 1] - logZ))
         }
-        // YNNPACK reduce: 4 lanes, two 16-column blocks summed per lane, then the 2-column tail, then
-        // lanes (0 + 2) + (1 + 3).
-        var lane = [Float](repeating: 0, count: 4)
-        for l in 0..<4 {
-            let b0 = ((e[l] + e[4 + l]) + e[8 + l]) + e[12 + l]
-            let b1 = ((e[16 + l] + e[20 + l]) + e[24 + l]) + e[28 + l]
-            lane[l] = b0 + b1
-            if l < 2 { lane[l] = lane[l] + e[32 + l] }
-        }
-        let sum = (lane[0] + lane[2]) + (lane[1] + lane[3])
-        let lse = xlaLogF32(sum)
-        return shifted.map { $0 - lse }
-    }
-
-    /// YNNPACK `exp_fp32_neonfma` (one lane; denormal results are flushed to zero as under JAX).
-    static func ynnExpF32(_ x: Float) -> Float {
-        func f(_ b: UInt32) -> Float { Float(bitPattern: b) }
-        let c = min(max(x, f(0xC2B0_0F34)), f(0x42B1_7218))
-        var nk = c * f(0x3FB8_AA3B)
-        nk = nk + f(0x4B40_0000)
-        nk = nk + f(0xCB40_0000)
-        var r = c.addingProduct(f(0xBF31_7200), nk)
-        r = r.addingProduct(f(0xB5BF_BE8E), nk)
-        let s = x.isNaN ? x : Float(bitPattern: (min(nk, 127.0) + f(0x4B00_007F)).bitPattern << 23)
-        let r2 = r * r
-        let even = f(0x3D2A_A994).addingProduct(f(0x3AB9_3CAC).addingProduct(f(0xB851_27E0), r2), r2)
-        let odd = f(0x3E2A_AAD2).addingProduct(f(0x3C08_629E).addingProduct(f(0x396E_CCE9), r2), r2)
-        let t = f(0x3EFF_FFFE).addingProduct(even, r2).addingProduct(odd, r)
-        let p = r.addingProduct(t, r2)
-        var y = s.addingProduct(p, s)
-        if nk > 127.0 { y = y + y }
-        if y != 0 && abs(y) < Float.leastNormalMagnitude { y = 0 }
-        return y
-    }
-
-    /// XLA CPU's float32 `log` (rational approximation on the mantissa).
-    static func xlaLogF32(_ x: Float) -> Float {
-        func f(_ b: UInt32) -> Float { Float(bitPattern: b) }
-        let bits = x.bitPattern
-        let valid = !x.isNaN && !(x < 0)
-        let expBits = (x == 0 ? UInt32(0x8000_0000) : 0) | (bits & 0xFF80_0000)
-        var e = Float(bitPattern: UInt32(bitPattern: Int32(bitPattern: expBits) >> 8) | 0x4380_0000) + f(0xC3BF_8000)
-        if x == .infinity { e = .infinity }
-        var m = Float(bitPattern: (bits & 0x007F_FFFF) | 0x3F80_0000)
-        let small = f(0x3FB5_04F3) >= m
-        if !small { m = m * 0.5 }
-        if !valid { e = .nan }
-        if !small { e = e + 1 }
-        let fr = m - 1
-        let f2 = fr * fr
-        let num = f(0xBEC0_0001).addingProduct(f(0xBC0E_3FD5), f2).addingProduct(f(0xBE91_AD82).addingProduct(f(0x3A8F_DD37), f2), fr)
-        let den = Float(0.75).addingProduct(f(0x3EB5_CBDB), f2).addingProduct(f(0x3F88_D6BE), fr)
-        return fr.addingProduct(num / den, f2).addingProduct(f(0x3F31_7218), e)
+        return (vLB, vSpec)
     }
 
     /// `DURATION_LOG2_ARR`.
     private static let durationLog2: [Double] = durationQuartersVocab.prefix(24).map { Foundation.log2($0) }
 
-    /// `decode_durations_structured`: fuses the stitched duration logits and `duration_log_q` with same-pitch
-    /// capping and next-same-staff / bar-fill bonuses. `isGrace` from `decodeOnsets`. With key-release offsets
-    /// (`offsetSemantics < 0.5`) a release under the sustain pedal counts as sounding until pedal-up (or the
-    /// same pitch's restrike) when deciding whether a note is staccato.
-    static func decodeDurations(notes: [ScorerNote], grid: BeatGrid, onsetBeats: [Double], staffIDs: [Int],
-                                durationLogits: [Double], durationLogQ: [Double], isGrace: [Bool],
-                                pedals: [ScorerPedal], offsetSemantics: Double) -> NoteRefinerDurations {
+    /// `compute_duration_candidates`: the neural duration scores (log-softmax of the stitched logits, a
+    /// Gaussian pull towards `duration_log_q`, the same-pitch restrike cap) and each note's top-K classes,
+    /// plus the per-note context the lane refinement reads. Grace notes (from Pass 1, or a confident
+    /// grace class) take class 24 and 1/8 quarter. With key-release offsets (`offsetSemantics < 0.5`) a
+    /// release under the sustain pedal counts as sounding until pedal-up (or the same pitch's restrike).
+    static func durationCandidates(notes: [ScorerNote], grid: BeatGrid, onsetBeats: [Double], durationLogits: [Double],
+                                   durationLogQ: [Double], isGrace: [Bool], pedals: [ScorerPedal], offsetSemantics: Double,
+                                   regWeight: Double = 0.60, regSigma: Double = 0.35, topK: Int = 3) -> DurationCandidates {
         let n = notes.count
-        guard n > 0 else { return NoteRefinerDurations(durationQuarters: [], isGrace: [], classes: []) }
         let nValid = numDurationClasses - 1
+        let k = max(1, min(topK, nValid))
         let durVocab = Array(durationQuartersVocab.prefix(nValid))
+        var out = DurationCandidates(topK: k, baseScores: [], topKClasses: [], topKDurs: [], topKScores: [], isGraceOut: [],
+                                     effSoundDurSec: [], onsetQ: [], obKey: [], barRemQ: [], underPedal: [], onSec: [])
+        guard n > 0 else { return out }
         let logP = logSoftmax64(durationLogits, cols: numDurationClasses)
         let pitches = notes.map(\.pitch)
         let onSec = notes.map(\.onset)
@@ -695,7 +698,7 @@ enum NoteRefinerDecoding {
         let onsetQ = onsetBeats.map { grid.beatToQuarter($0) }
         let obKey = onsetBeats.map { Int(roundHalfEven($0 * 48.0)) }
 
-        // Same-pitch next onset in quarters and seconds.
+        // Same-pitch next onset in quarters and seconds (never extend past the note's own restrike).
         var samePitchGapQ = [Double](repeating: 16.0, count: n)
         var nextSamePitchSec = [Double](repeating: .infinity, count: n)
         let timeOrder = stableSorted(Array(0..<n)) { obKey[$0] < obKey[$1] }
@@ -718,14 +721,27 @@ enum NoteRefinerDecoding {
             pos = lo - 1
         }
 
-        // Pedal-aware effective sounding length for key-release offsets.
+        // Releases inside a (merged) sustain-pedal interval, and the pedal-aware sounding length.
         var effSoundDur = soundDur
-        if !pedals.isEmpty && offsetSemantics < 0.5 {
-            let iv: [(on: Double, off: Double)] = pedals.filter { $0.offset > $0.onset + 1e-3 }
-                .map { (on: $0.onset, off: $0.offset) }
-                .sorted { a, b in a.on != b.on ? a.on < b.on : a.off < b.off }
-            if !iv.isEmpty {
-                let pStarts = iv.map { $0.on }
+        var underPedal = [Bool](repeating: false, count: n)
+        let rawIV: [(on: Double, off: Double)] = pedals.filter { $0.offset > $0.onset + 1e-3 }
+            .map { (on: $0.onset, off: $0.offset) }
+            .sorted { a, b in a.on != b.on ? a.on < b.on : a.off < b.off }
+        if !rawIV.isEmpty {
+            var iv = [rawIV[0]]
+            for p in rawIV.dropFirst() {
+                if p.on <= iv[iv.count - 1].off {
+                    if p.off > iv[iv.count - 1].off { iv[iv.count - 1].off = p.off }
+                } else {
+                    iv.append(p)
+                }
+            }
+            let pStarts = iv.map(\.on)
+            for i in 0..<n {
+                let pi = searchSortedRight(pStarts, offSec[i] + 0.07) - 1
+                if pi >= 0 && offSec[i] <= iv[pi].off + 0.07 { underPedal[i] = true }
+            }
+            if offsetSemantics < 0.5 {
                 for i in 0..<n {
                     // The latest pedal starting at or before the release + 40 ms (`searchsorted(..., "right") - 1`).
                     let pi = searchSortedRight(pStarts, offSec[i] + 0.04) - 1
@@ -737,45 +753,26 @@ enum NoteRefinerDecoding {
             }
         }
 
-        // Next distinct quantised onset on the same staff (quarters and seconds).
-        var nextStaffQ = [Double](repeating: 16.0, count: n)
-        var nextStaffSec = [Double](repeating: 4.0, count: n)
-        for sID in 0...1 {
-            let sOrd = stableSorted((0..<n).filter { staffIDs[$0] == sID }) { obKey[$0] < obKey[$1] }
-            if sOrd.isEmpty { continue }
-            var groups: [[Int]] = [[sOrd[0]]]
-            for k in 1..<sOrd.count {
-                if obKey[sOrd[k]] != obKey[sOrd[k - 1]] { groups.append([sOrd[k]]) } else { groups[groups.count - 1].append(sOrd[k]) }
-            }
-            for g in 0..<max(0, groups.count - 1) {
-                let nxt = groups[g + 1]
-                let nxtQ = numpyMean(nxt.map { onsetQ[$0] })
-                let nxtS = nxt.map { onSec[$0] }.min()!
-                for ni in groups[g] {
-                    nextStaffQ[ni] = npMaximum(0.0625, nxtQ - onsetQ[ni])
-                    nextStaffSec[ni] = npMaximum(0.02, nxtS - onSec[ni])
-                }
-            }
-        }
-
-        // Remaining quarters to the current barline.
+        // Remaining quarters to the current barline (to the first downbeat in a pickup bar).
+        let db0 = grid.downbeatIndices.first.map(Double.init) ?? 0.0
         let barRemQ = onsetBeats.map { b -> Double in
-            let (_, bib, seg) = grid.barAndBeat(b)
-            let remB = pyMax(0.0, Double(max(1, seg.beatsPerBar)) - bib)
+            let (bar, bib, seg) = grid.barAndBeat(b)
+            let remB = bar == 0 && db0 > 0.0 ? pyMax(0.0, db0 - b) : pyMax(0.0, Double(max(1, seg.beatsPerBar)) - bib)
             return remB * pyMax(0.0625, seg.quartersPerBeat)
         }
 
-        var durQ = [Double](repeating: 0, count: n)
         var graceOut = isGrace
-        var classes = [Int](repeating: 0, count: n)
-        let regScale = 0.60 * (0.5 / pyMax(1e-4, 0.35 * 0.35))
+        let regScale = regWeight * (0.5 / pyMax(1e-4, regSigma * regSigma))
+        var base = [Double](repeating: -1e9, count: n * nValid)
+        var tkClasses = [Int](repeating: 0, count: n * k)
+        var tkDurs = [Double](repeating: 0.125, count: n * k)
+        var tkScores = [Double](repeating: -1e9, count: n * k)
         for i in 0..<n {
             let row = i * numDurationClasses
             if graceOut[i] || (argmax(logP, row, numDurationClasses) == numDurationClasses - 1
                                 && Foundation.exp(logP[row + numDurationClasses - 1]) > 0.60) {
                 graceOut[i] = true
-                durQ[i] = 0.125
-                classes[i] = numDurationClasses - 1
+                for j in 0..<k { tkClasses[i * k + j] = numDurationClasses - 1 }
                 continue
             }
             var sc = (0..<nValid).map { c -> Double in
@@ -789,42 +786,173 @@ enum NoteRefinerDecoding {
                     for c in 0..<nValid where over[c] { sc[c] -= 4.0 + 2.0 * (durVocab[c] - spCap) }
                 }
             }
-            let nsQ = nextStaffQ[i], nsS = nextStaffSec[i]
-            let notStaccato = effSoundDur[i] >= 0.25 * nsS
-            if nsQ <= 4.05 && notStaccato {
-                let tol = pyMax(0.02, 0.03 * nsQ)
-                for c in 0..<nValid where abs(durVocab[c] - nsQ) <= tol { sc[c] += 0.32 }
+            for c in 0..<nValid { base[i * nValid + c] = sc[c] }
+            // `np.argsort(sc)[::-1][:k]`
+            let order = numpyArgsortQuick(sc).reversed().prefix(k)
+            for (j, c) in order.enumerated() {
+                tkClasses[i * k + j] = c
+                tkDurs[i * k + j] = durVocab[c]
+                tkScores[i * k + j] = sc[c]
             }
-            let brQ = barRemQ[i]
-            if 0.24 <= brQ && brQ <= 8.05 && nsQ >= brQ - 0.02 && notStaccato {
+        }
+        out.baseScores = base
+        out.topKClasses = tkClasses
+        out.topKDurs = tkDurs
+        out.topKScores = tkScores
+        out.isGraceOut = graceOut
+        out.effSoundDurSec = effSoundDur
+        out.onsetQ = onsetQ
+        out.obKey = obKey
+        out.barRemQ = barRemQ
+        out.underPedal = underPedal
+        out.onSec = onSec
+        return out
+    }
+
+    /// `_compute_next_group_gaps`: per group key (a staff or a voice lane), the gap from each note to the
+    /// group's next distinct quantised onset, in quarters (mean onset of that chord, at least 1/16) and seconds
+    /// (its earliest onset, at least 20 ms); 16 quarters and 4 s when there is none. Ignored notes are skipped.
+    static func nextGroupGaps(groupKeys: [Int], obKey: [Int], onsetQ: [Double], onSec: [Double],
+                              ignore: [Bool]) -> (q: [Double], sec: [Double]) {
+        let n = obKey.count
+        var nextQ = [Double](repeating: 16.0, count: n)
+        var nextSec = [Double](repeating: 4.0, count: n)
+        for g in Set(groupKeys).sorted() {
+            let sOrd = stableSorted((0..<n).filter { groupKeys[$0] == g && !ignore[$0] }) { obKey[$0] < obKey[$1] }
+            if sOrd.isEmpty { continue }
+            var groups: [[Int]] = [[sOrd[0]]]
+            for j in 1..<sOrd.count {
+                if obKey[sOrd[j]] != obKey[sOrd[j - 1]] { groups.append([sOrd[j]]) } else { groups[groups.count - 1].append(sOrd[j]) }
+            }
+            for gi in 0..<max(0, groups.count - 1) {
+                let nxt = groups[gi + 1]
+                let nxtQ = numpyMean(nxt.map { onsetQ[$0] })
+                let nxtS = nxt.map { onSec[$0] }.min()!
+                for ni in groups[gi] {
+                    nextQ[ni] = npMaximum(0.0625, nxtQ - onsetQ[ni])
+                    nextSec[ni] = npMaximum(0.02, nxtS - onSec[ni])
+                }
+            }
+        }
+        return (nextQ, nextSec)
+    }
+
+    /// `refine_durations_by_voice_lane` with `decode_durations_and_voices_coupled`'s settings: re-scores each
+    /// note's top-K duration candidates against the next onset of its `(staff, voice)` lane (2.2, or 2.9 when
+    /// the release is under the pedal) and the barline (0.5), and penalises (1.4) overrunning the lane's next onset.
+    static func refineDurationsByVoiceLane(_ cand: DurationCandidates, staffIDs: [Int], voiceIDs: [Int],
+                                           laneNextOnsetBonus: Double = 2.20, pedalLaneNextOnsetBonus: Double? = 2.90,
+                                           barFillBonus: Double = 0.50, laneOverlapPen: Double = 1.40,
+                                           staccatoFrac: Double = 0.25, maxLaneMatchQ: Double = 8.05) -> NoteRefinerDurations {
+        let n = cand.isGraceOut.count
+        guard n > 0 else { return NoteRefinerDurations(durationQuarters: [], isGrace: [], classes: []) }
+        let nValid = numDurationClasses - 1
+        let durVocab = Array(durationQuartersVocab.prefix(nValid))
+        let k = cand.topK
+        let laneKeys = (0..<n).map { staffIDs[$0] * 16 + voiceIDs[$0] }
+        let (useQ, useSec) = nextGroupGaps(groupKeys: laneKeys, obKey: cand.obKey, onsetQ: cand.onsetQ, onSec: cand.onSec,
+                                           ignore: cand.isGraceOut)
+        var durQ = [Double](repeating: 0.125, count: n)
+        var classes = [Int](repeating: numDurationClasses - 1, count: n)
+        for i in 0..<n where !cand.isGraceOut[i] {
+            var sc = [Double](repeating: -1e9, count: nValid)
+            var candMask = [Bool](repeating: false, count: nValid)
+            for j in 0..<k {
+                let c = cand.topKClasses[i * k + j]
+                sc[c] = cand.baseScores[i * nValid + c]
+                candMask[c] = true
+            }
+            let nlQ = useQ[i], nlS = useSec[i]
+            let notStaccato = cand.effSoundDurSec[i] >= staccatoFrac * nlS
+            let effLnb = pedalLaneNextOnsetBonus.map { cand.underPedal[i] ? $0 : laneNextOnsetBonus } ?? laneNextOnsetBonus
+            if effLnb != 0.0 && nlQ <= maxLaneMatchQ && notStaccato {
+                let tol = pyMax(0.02, 0.03 * nlQ)
+                for c in 0..<nValid where candMask[c] && abs(durVocab[c] - nlQ) <= tol { sc[c] += effLnb }
+            }
+            let brQ = cand.barRemQ[i]
+            if barFillBonus != 0.0 && 0.24 <= brQ && brQ <= 8.05 && nlQ >= brQ - 0.02 && notStaccato {
                 let tol = pyMax(0.02, 0.03 * brQ)
-                for c in 0..<nValid where abs(durVocab[c] - brQ) <= tol { sc[c] += 0.22 }
+                for c in 0..<nValid where candMask[c] && abs(durVocab[c] - brQ) <= tol { sc[c] += barFillBonus }
+            }
+            if laneOverlapPen > 0.0 && nlQ < 15.0 {
+                let over = (0..<nValid).map { candMask[$0] && durVocab[$0] > nlQ * 1.05 + 1e-3 }
+                let allCandOver = (0..<nValid).allSatisfy { !candMask[$0] || over[$0] }
+                if over.contains(true) && !allCandOver {
+                    for c in 0..<nValid where over[c] { sc[c] -= laneOverlapPen }
+                }
             }
             let best = argmax(sc, 0, nValid)
             classes[i] = best
             durQ[i] = durVocab[best]
         }
-        return NoteRefinerDurations(durationQuarters: durQ, isGrace: graceOut, classes: classes)
+        return NoteRefinerDurations(durationQuarters: durQ, isGrace: cand.isGraceOut, classes: classes)
+    }
+
+    /// `decode_durations_and_voices_coupled`: top-K duration candidates, the 3-lane voice beam on the top-1
+    /// durations, a lane-aware duration refinement, then a second voice pass (and refinement again when the
+    /// voices changed). Sets `voice`, `durationQuarter`, `durationBeat` and `isGrace` of `qnotes`.
+    static func decodeDurationsAndVoicesCoupled(_ qnotes: inout [QuantizedNote], notes: [ScorerNote], grid: BeatGrid,
+                                                onsetBeats: [Double], staffIDs: [Int], pass2: NoteRefinerPass2Stitched,
+                                                isGrace: [Bool], pedals: [ScorerPedal],
+                                                offsetSemantics: Double) -> CoupledDecode {
+        let n = notes.count
+        let cand = durationCandidates(notes: notes, grid: grid, onsetBeats: onsetBeats, durationLogits: pass2.durationLogits,
+                                      durationLogQ: pass2.durationLogQ, isGrace: isGrace, pedals: pedals,
+                                      offsetSemantics: offsetSemantics)
+        var trace = CoupledDecode(candidates: cand, voicePasses: [], laneRefines: [],
+                                  durations: NoteRefinerDurations(durationQuarters: [], isGrace: [], classes: []))
+        guard n > 0 else { return trace }
+        let qpbs = onsetBeats.map { pyMax(0.0625, grid.barAndBeat($0).segment.quartersPerBeat) }
+        func apply(_ d: NoteRefinerDurations) {
+            for i in 0..<n {
+                qnotes[i].durationQuarter = d.durationQuarters[i]
+                qnotes[i].durationBeat = d.durationQuarters[i] / qpbs[i]
+                qnotes[i].isGrace = d.isGrace[i]
+            }
+        }
+        for i in 0..<n {
+            let d = cand.topKDurs[i * cand.topK]
+            qnotes[i].durationQuarter = d
+            qnotes[i].durationBeat = d / qpbs[i]
+            qnotes[i].isGrace = cand.isGraceOut[i]
+        }
+        func voicePass() -> [Int] {
+            VoiceDecoding.assignVoicesStructured(&qnotes, vSpec: pass2.voiceSpec, voiceLookbackLogp: pass2.voiceLookbackLogp)
+            let v = qnotes.map(\.voice)
+            trace.voicePasses.append(v)
+            return v
+        }
+        func refine(_ voices: [Int]) -> NoteRefinerDurations {
+            let d = refineDurationsByVoiceLane(cand, staffIDs: staffIDs, voiceIDs: voices)
+            trace.laneRefines.append(d)
+            apply(d)
+            return d
+        }
+        let voices = voicePass()
+        var durations = refine(voices)
+        let second = voicePass()
+        if second != voices { durations = refine(second) }
+        trace.durations = durations
+        return trace
     }
 
     // MARK: Quantised notes
 
-    /// The `QuantizedNote`s of `predict_piece_model2` before voice assignment and spelling, on the effective grid.
+    /// The `QuantizedNote`s of `predict_piece_model2` before the coupled decode (duration 1, voice 1) and
+    /// spelling, on the effective grid.
     static func quantizedNotes(notes: [ScorerNote], pedals: [ScorerPedal], lead: NoteRefinerLeadShift, staffIDs: [Int],
-                               durations: NoteRefinerDurations) -> [QuantizedNote] {
+                               isGrace: [Bool]) -> [QuantizedNote] {
         let grid = lead.grid
         return notes.enumerated().map { i, nt in
             let qOnB = lead.onsetBeats[i]
-            let qDurQ = durations.durationQuarters[i]
-            let (meas, bInM, seg) = grid.barAndBeat(qOnB)
-            let qpb = pyMax(0.0625, seg.quartersPerBeat)
+            let (meas, bInM, _) = grid.barAndBeat(qOnB)
             let ternary = lead.beatIsTernary[Int(qOnB.rounded(.down))] ?? false
             let underPedal = pedals.contains { $0.onset - 0.07 <= nt.offset && nt.offset <= $0.offset + 0.07 }
             return QuantizedNote(
                 id: nt.id, pitch: nt.pitch, onsetSec: nt.onset, offsetSec: nt.offset, velocity: nt.velocity,
-                onsetBeat: qOnB, durationBeat: qDurQ / qpb, onsetQuarter: grid.beatToQuarter(qOnB), durationQuarter: qDurQ,
+                onsetBeat: qOnB, durationBeat: 1.0, onsetQuarter: grid.beatToQuarter(qOnB), durationQuarter: 1.0,
                 measure: meas, beatInMeasure: bInM, subdivision: ternary ? 3 : 4, staff: staffIDs[i] + 1, voice: 1,
-                underPedal: underPedal, isGrace: durations.isGrace[i])
+                underPedal: underPedal, isGrace: isGrace[i])
         }
     }
 
@@ -885,12 +1013,12 @@ enum NoteRefinerDecoding {
             try pass2(NoteRefinerFeatures.pass2Window(pass1X: w.x, extra: extra, start: s), w.mask)
         }
         let p2 = stitchPass2(starts: starts, outputs: out2, noteCount: n)
-        let durations = decodeDurations(notes: notes, grid: effGrid, onsetBeats: lead.onsetBeats, staffIDs: staffIDs,
-                                        durationLogits: p2.durationLogits, durationLogQ: p2.durationLogQ, isGrace: onsets.isGrace,
-                                        pedals: pedals, offsetSemantics: offsetSemantics)
-        let qnotes = quantizedNotes(notes: notes, pedals: pedals, lead: lead, staffIDs: staffIDs, durations: durations)
+        var qnotes = quantizedNotes(notes: notes, pedals: pedals, lead: lead, staffIDs: staffIDs, isGrace: onsets.isGrace)
+        let coupled = decodeDurationsAndVoicesCoupled(&qnotes, notes: notes, grid: effGrid, onsetBeats: lead.onsetBeats,
+                                                      staffIDs: staffIDs, pass2: p2, isGrace: onsets.isGrace, pedals: pedals,
+                                                      offsetSemantics: offsetSemantics)
         return NoteRefinerPrediction(qnotes: qnotes, grid: effGrid, keyOverrides: effOverrides, pass1: p1, pass2: p2,
-                                     onsets: onsets, leadShift: lead, staffIDs: staffIDs, durations: durations,
+                                     onsets: onsets, leadShift: lead, staffIDs: staffIDs, coupled: coupled,
                                      keyFifths: key.fifths, keyMode: key.mode)
     }
 

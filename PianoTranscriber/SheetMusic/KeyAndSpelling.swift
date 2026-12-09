@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Key signature and key-segment estimation (Temperley profiles), Meredith ps13 pitch spelling and
-//  pedal-line simplification, ported from midi-to-score v0.3.0 `scorer/pitch.py`, the key-segment
+//  pedal-line simplification, ported from midi-to-score v0.4.1 `scorer/pitch.py`, the key-segment
 //  spelling step of `predict_piece_model2` (`scorer/m2/train_model2.py`, neural spelling off) and
 //  `simplify_pedals` (`scorer/quantize.py`).
 //
@@ -181,10 +181,23 @@ enum KeyEstimation {
         if sections.count > 1 {
             var combined: [KeySegment] = []
             for (secIdx, sec) in sections.enumerated() {
+                let secBars = sec.endBar - sec.startBar
                 let secSegs = keySegments(sec.notes, initialKey: secIdx == 0 ? initialKey : nil,
-                                          numBars: sec.endBar - sec.startBar, minSegmentBars: minSegmentBars,
+                                          numBars: secBars, minSegmentBars: minSegmentBars,
                                           switchPenalty: switchPenalty, relModePenalty: relModePenalty,
                                           globalPriorWeight: secIdx == 0 ? globalPriorWeight : 0.0, silenceBreakSec: 0.0)
+                // A short section after a silence (a coda) keeps the previous key unless it clearly
+                // establishes its own.
+                func activeBars(_ ns: [QuantizedNote]) -> Int { Set(ns.map { max(0, min(secBars - 1, $0.measure - 1)) }).count }
+                var activeSecBars = activeBars(sec.notes.filter { !$0.isGrace })
+                if activeSecBars == 0 && !sec.notes.isEmpty { activeSecBars = activeBars(sec.notes) }
+                if secIdx > 0, let last = combined.last, min(secBars, activeSecBars) < max(1, minSegmentBars),
+                   secSegs.count == 1, pythonModulo(secSegs[0].fifths, 12) != pythonModulo(last.fifths, 12),
+                   !isClearShortPostSilenceKey(sec.notes, candFifths: secSegs[0].fifths, candMode: secSegs[0].mode,
+                                               prevFifths: last.fifths) {
+                    combined[combined.count - 1].endBar = sec.endBar
+                    continue
+                }
                 for s in secSegs {
                     if let last = combined.last, pythonModulo(last.fifths, 12) == pythonModulo(s.fifths, 12) {
                         combined[combined.count - 1].endBar = sec.startBar + s.endBar
@@ -385,6 +398,66 @@ enum KeyEstimation {
         return resolved
     }
 
+    /// `_key_sig_pc_set` in CPython's set iteration order.
+    private static func keySigPCSet(_ fifths: Int) -> [Int] {
+        let f = max(-7, min(7, fifths))
+        return CPythonIntSet.iterationOrder(((f - 1)..<(f + 6)).map { pythonModulo(7 * $0, 12) })
+    }
+
+    /// `_is_clear_short_post_silence_key`: whether a short post-silence section's single key (`candFifths`,
+    /// `candMode`, another signature than `prevFifths`) is established: its best profile correlation in that
+    /// signature is at least 0.60, at least 92% of the weight is in the scale (with the raised leading tone
+    /// in minor), tonic and dominant hold 30%, and the signature's accidentals carry 2% (in minor, b6 and
+    /// b7 may be missing when the leading tone is there).
+    static func isClearShortPostSilenceKey(_ notes: [QuantizedNote], candFifths: Int, candMode: String, prevFifths: Int) -> Bool {
+        if notes.isEmpty || pythonModulo(candFifths, 12) == pythonModulo(prevFifths, 12) { return false }
+        var pcW = [Double](repeating: 0, count: 12)
+        for nt in notes {
+            let dq = pyMax(nt.durationQuarter, 0.125)
+            let dur = 4.0 < dq ? 4.0 : dq
+            let vel = max(1, min(127, nt.velocity))
+            let velW = 0.5 + 0.5 * (Double(vel) / 127.0)
+            let bassW = nt.pitch < 52 ? 1.25 : 1.0
+            let graceW = nt.isGrace ? 0.25 : 1.0
+            pcW[pythonModulo(nt.pitch, 12)] += dur * velW * bassW * graceW
+        }
+        let totalW = numpyPairwiseSum(pcW)
+        if totalW <= 1e-6 { return false }
+        let mean = numpyMean(pcW)
+        let centered = pcW.map { $0 - mean }
+        let std = dot(centered, centered).squareRoot()
+        if std <= 1e-12 { return false }
+
+        let candSig = pythonModulo(candFifths, 12)
+        var candIndices = (0..<24).filter { stateSigClass[$0] == candSig && keyStates[$0].mode == candMode }
+        if candIndices.isEmpty { candIndices = (0..<24).filter { stateSigClass[$0] == candSig } }
+        if candIndices.isEmpty { return false }
+        let corrs = profileScores(centered.map { $0 / std })
+        var bestK = candIndices[0]
+        for k in candIndices.dropFirst() where corrs[k] > corrs[bestK] { bestK = k }
+        let corr = corrs[bestK]
+        let tonicPC = bestK % 12
+
+        let diaPCs = keySigPCSet(candFifths)
+        var scalePCs = Set(diaPCs)
+        if candMode == "minor" { scalePCs.insert((tonicPC + 11) % 12) }
+        let diaFrac = numpyPairwiseSum(scalePCs.sorted().map { pcW[$0] }) / totalW
+        let tdFrac = (pcW[tonicPC] + pcW[(tonicPC + 7) % 12]) / totalW
+        if corr < 0.60 || diaFrac < 0.92 || tdFrac < 0.30 { return false }
+
+        if candFifths != 0 {
+            let naturalPCs: Set<Int> = [0, 2, 4, 5, 7, 9, 11]
+            // Set differences keep CPython's iteration order, which sets the summation order below.
+            var sigAccs = CPythonIntSet.iterationOrder(diaPCs.filter { !naturalPCs.contains($0) })
+            if candMode == "minor" && pcW[(tonicPC + 11) % 12] >= 0.02 * totalW {
+                let drop: Set<Int> = [(tonicPC + 8) % 12, (tonicPC + 10) % 12]
+                sigAccs = CPythonIntSet.iterationOrder(sigAccs.filter { !drop.contains($0) })
+            }
+            if !sigAccs.isEmpty && numpyPairwiseSum(sigAccs.map { pcW[$0] }) < 0.02 * totalW { return false }
+        }
+        return true
+    }
+
     /// The silence-gap split of `estimate_key_segments` over `numBars` bars: a new section starts at
     /// each active bar that follows an empty bar and starts at least `silenceBreakSec` after the
     /// previous active bar's last offset. Each section's notes have their measures rebased to it
@@ -545,7 +618,7 @@ enum PitchSpeller {
     /// The key-segment spelling step of `predict_piece_model2` (neural spelling off), run after voice
     /// assignment: `estimate_key_segments(qnotes, initial_key=(kf, km))`, then ps13 spelling in the
     /// opening segment's key, with each note's segment key (`key_fifths_for_notes`) when there is
-    /// more than one segment. Writes step/alter/octave into `qnotes`. Returns the segments, the
+    /// more than one segment, then `fix_simultaneous_augmented_unisons`. Writes step/alter/octave into `qnotes`. Returns the segments, the
     /// opening key (the score's key) and the per-note key fifths (nil with a single segment).
     ///
     /// `keyOverrides` (bars, from a correction UI) replace the estimated segments over their bars.
@@ -579,7 +652,143 @@ enum PitchSpeller {
             qnotes[i].alter = spellings[i].alter
             qnotes[i].octave = spellings[i].octave
         }
+        fixSimultaneousAugmentedUnisons(&qnotes, defaultFifths: openKF, keySegments: segments, bars: printedBars)
         return (segments, openKF, openKM, noteKFs)
+    }
+
+    /// `_morph_to_exact_spelling`: the spelling of `pitch` on diatonic step `morph`, or nil beyond a double accidental.
+    static func exactSpelling(pitch: Int, morph: Int) -> PitchSpelling? {
+        let pc = pythonModulo(pitch, 12)
+        var diff = pythonModulo(pc - morphToNaturalPC[morph], 12)
+        if diff > 6 { diff -= 12 }
+        if abs(diff) > 2 { return nil }
+        let octave = Int((Double(pitch - diff) / 12.0).rounded(.down)) - 1
+        return PitchSpelling(step: morphToStep[morph], alter: diff, octave: octave)
+    }
+
+    /// `_key_sig_alters_dict`: the key signature's alteration of each step.
+    static func keySignatureAlters(_ fifths: Int) -> [String: Int] {
+        var alters = Dictionary(uniqueKeysWithValues: morphToStep.map { ($0, 0) })
+        let f = max(-7, min(7, fifths))
+        if f > 0 { for st in ["F", "C", "G", "D", "A", "E", "B"].prefix(f) { alters[st] = 1 } }
+        if f < 0 { for st in ["B", "E", "A", "D", "G", "C", "F"].prefix(-f) { alters[st] = -1 } }
+        return alters
+    }
+
+    /// `resolve_chord_augmented_unison_spellings`: respells two chord notes a semitone apart on the same step
+    /// and octave (E5 + E#5) onto adjacent steps (E5 + F5), choosing which note moves by the key signature;
+    /// notes in a chromatic cluster of three or more are left alone. `mutableMask` false pins a note.
+    static func resolveChordAugmentedUnisons(pitches: [Int], spellings: [PitchSpelling], keyFifths: Int,
+                                             mutableMask: [Bool]? = nil) -> [PitchSpelling] {
+        let n = pitches.count
+        if n < 2 { return spellings }
+        precondition(spellings.count == n, "spellings length != pitches length")
+        let mut = mutableMask ?? [Bool](repeating: true, count: n)
+        var out = spellings
+
+        let uniq = Array(Set(pitches)).sorted()
+        var cluster = Set<Int>()
+        var runStart = 0
+        while runStart < uniq.count {
+            var runEnd = runStart + 1
+            while runEnd < uniq.count && uniq[runEnd] == uniq[runEnd - 1] + 1 { runEnd += 1 }
+            if runEnd - runStart >= 3 { cluster.formUnion(uniq[runStart..<runEnd]) }
+            runStart = runEnd
+        }
+
+        let ksAlters = keySignatureAlters(keyFifths)
+        let order = stableSorted(Array(0..<n)) { pitches[$0] < pitches[$1] }
+        for posA in 0..<n {
+            let ia = order[posA], pa = pitches[ia]
+            if cluster.contains(pa) { continue }
+            for posB in (posA + 1)..<max(posA + 1, n) {
+                let ib = order[posB], pb = pitches[ib]
+                if pb - pa > 1 { break }
+                if pb == pa || cluster.contains(pb) { continue }
+                let a = out[ia], b = out[ib]
+                if a.step != b.step || a.octave != b.octave { continue }
+                if !mut[ia] && !mut[ib] { continue }
+                guard let curM = morphToStep.firstIndex(of: a.step) else { continue }
+
+                var candidates: [(score: Double, idx: Int, pitch: Int, spelling: PitchSpelling)] = []
+                for (idxChg, pChg, targetM, kept) in [(ib, pb, (curM + 1) % 7, a), (ia, pa, pythonModulo(curM - 1, 7), b)] {
+                    if !mut[idxChg] { continue }
+                    guard let cand = exactSpelling(pitch: pChg, morph: targetM) else { continue }
+                    var sc = 0.0
+                    if (0..<n).contains(where: { pitches[$0] != pChg && out[$0].step == cand.step && out[$0].octave == cand.octave }) {
+                        sc -= 100.0
+                    }
+                    if abs(cand.alter) > 1 { sc -= 50.0 }
+                    sc -= 2.0 * Double(abs(cand.alter))
+                    if cand.alter == ksAlters[cand.step] { sc += 3.0 }
+                    if kept.alter == ksAlters[kept.step] { sc += 0.5 }
+                    if (keyFifths > 0 && cand.alter < 0) || (keyFifths < 0 && cand.alter > 0) { sc -= 1.5 }
+                    candidates.append((sc, idxChg, pChg, cand))
+                }
+                guard var best = candidates.first else { continue }
+                for c in candidates.dropFirst() where c.score > best.score { best = c }
+                if best.score > -40.0 || abs(out[best.idx].alter) > 1 {
+                    for k in 0..<n where pitches[k] == best.pitch && mut[k] { out[k] = best.spelling }
+                }
+            }
+        }
+        return out
+    }
+
+    /// `fix_simultaneous_augmented_unisons`: resolves augmented unisons in every chord (same measure, staff,
+    /// voice and onset tick; grace notes clustered within 30 ms) in the key of its bar (`keySegments`, else
+    /// `defaultFifths`). `bars` overrides the 0-based bar used for the key lookup. Returns the notes changed.
+    @discardableResult
+    static func fixSimultaneousAugmentedUnisons(_ notes: inout [QuantizedNote], defaultFifths: Int, keySegments: [KeySegment],
+                                                bars: [Int]? = nil, divisionsPerQuarter: Int = 24) -> Int {
+        if notes.count < 2 { return 0 }
+        struct BucketKey: Hashable { var measure: Int, staff: Int, voice: Int, tick: Int, grace: Bool }
+        var buckets: [BucketKey: [Int]] = [:]
+        var keyOrder: [BucketKey] = []
+        for (idx, nt) in notes.enumerated() {
+            let key = BucketKey(measure: nt.measure, staff: nt.staff, voice: nt.voice,
+                                tick: Int(roundHalfEven(nt.onsetQuarter * Double(divisionsPerQuarter))), grace: nt.isGrace)
+            if buckets[key] == nil { keyOrder.append(key) }
+            buckets[key, default: []].append(idx)
+        }
+        var changed = 0
+        for key in keyOrder {
+            let rawIdxs = buckets[key]!
+            if rawIdxs.count < 2 { continue }
+            var clusters: [[Int]]
+            if key.grace {
+                let ordered = rawIdxs.sorted { a, b in
+                    (notes[a].onsetSec, notes[a].pitch, a) < (notes[b].onsetSec, notes[b].pitch, b)
+                }
+                clusters = []
+                for i in ordered {
+                    if let last = clusters.last, abs(notes[i].onsetSec - notes[last[0]].onsetSec) <= 0.030,
+                       last.allSatisfy({ notes[$0].pitch != notes[i].pitch }) {
+                        clusters[clusters.count - 1].append(i)
+                    } else {
+                        clusters.append([i])
+                    }
+                }
+            } else {
+                clusters = [rawIdxs]
+            }
+            var kf = defaultFifths
+            if let lastSeg = keySegments.last {
+                let b0 = bars?[rawIdxs[0]] ?? max(0, key.measure - 1)
+                kf = keySegments.first { $0.startBar <= b0 && b0 < $0.endBar }?.fifths ?? lastSeg.fifths
+            }
+            for idxs in clusters where idxs.count >= 2 {
+                let old = idxs.map { PitchSpelling(step: notes[$0].step, alter: notes[$0].alter, octave: notes[$0].octave) }
+                let resolved = resolveChordAugmentedUnisons(pitches: idxs.map { notes[$0].pitch }, spellings: old, keyFifths: kf)
+                for (j, i) in idxs.enumerated() where resolved[j] != old[j] {
+                    notes[i].step = resolved[j].step
+                    notes[i].alter = resolved[j].alter
+                    notes[i].octave = resolved[j].octave
+                    changed += 1
+                }
+            }
+        }
+        return changed
     }
 
     /// Spelling step (morph) of each pitch class that belongs to the key: the seven scale degrees
@@ -640,5 +849,42 @@ enum PedalLines {
             lines.append(PedalLine(onsetBeat: onB, offsetBeat: offB, onsetQuarter: onQ, offsetQuarter: offQ))
         }
         return lines
+    }
+}
+
+/// CPython's `set` of small non-negative ints: the iteration order after inserting values in order into
+/// an empty set (`hash(i) == i`; an 8-slot table probed `i -> 5i + 1`, grown fourfold when 3/5 full),
+/// where it decides a summation order.
+enum CPythonIntSet {
+    static func iterationOrder(_ values: [Int]) -> [Int] {
+        var table = [Int?](repeating: nil, count: 8)
+        var used = 0
+        func place(_ v: Int, _ table: inout [Int?], clean: Bool) -> Bool {
+            let mask = table.count - 1
+            var i = v & mask
+            var perturb = v
+            while true {
+                let probes = i + 9 <= mask ? 9 : 0
+                for j in 0...probes {
+                    if table[i + j] == nil { table[i + j] = v; return true }
+                    if !clean && table[i + j] == v { return false }
+                }
+                perturb >>= 5
+                i = (i * 5 + 1 + perturb) & mask
+            }
+        }
+        for v in values {
+            precondition(v >= 0)
+            guard place(v, &table, clean: false) else { continue }
+            used += 1
+            if used * 5 >= (table.count - 1) * 3 {
+                var size = 8
+                while size <= used * 4 { size <<= 1 }
+                var grown = [Int?](repeating: nil, count: size)
+                for x in table.compactMap({ $0 }) { _ = place(x, &grown, clean: true) }
+                table = grown
+            }
+        }
+        return table.compactMap { $0 }
     }
 }
