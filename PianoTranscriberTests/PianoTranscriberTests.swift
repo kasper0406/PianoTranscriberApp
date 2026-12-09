@@ -123,6 +123,68 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertFalse(playback.isPlaying)
     }
 
+    /// End to end through the player's audio path (MIDI file → sequencer → sampler): since v0.5.0
+    /// notes end at the key release, so a note under the sustain pedal must keep sounding after
+    /// its note-off, and stop without the pedal. Plays in real time and records the sampler's output
+    /// 0.5–0.9 s after the key comes up.
+    func testPlaybackSustainsReleasedNotesWithThePedal() async throws {
+        let silence = try makeSineWav(filename: "silence.wav", sampleRate: 44100, channels: 2, frequency: 0, duration: 2.5)
+        let notes = [TranscribedNote(onset: 0.2, offset: 0.4, key: 60, velocity: 100)]
+
+        final class TapRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var recording = false
+            private var samples: [Float] = []
+            func setRecording(_ on: Bool) { lock.lock(); recording = on; lock.unlock() }
+            func append(_ buffer: AVAudioPCMBuffer) {
+                lock.lock()
+                defer { lock.unlock() }
+                guard recording, let data = buffer.floatChannelData else { return }
+                samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(buffer.frameLength)))
+            }
+            var level: (rms: Float, count: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                let rms = samples.isEmpty ? 0 : sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
+                return (rms, samples.count)
+            }
+        }
+
+        func levelAfterKeyRelease(pedals: [SustainPedalEvent]) async throws -> (rms: Float, count: Int) {
+            let audioManager = AudioManager()
+            defer { audioManager.releaseResources() }
+            try audioManager.stage(Transcription(audioFileUrl: silence, notes: notes, pedals: pedals))
+            let recorder = TapRecorder()
+            let sampler = audioManager.sampler
+            sampler.installTap(onBus: 0, bufferSize: 1024, format: sampler.outputFormat(forBus: 0)) { buffer, _ in
+                recorder.append(buffer)
+            }
+            defer { sampler.removeTap(onBus: 0) }
+            try audioManager.play()
+            func wait(until position: Double) async throws {
+                let deadline = Date().addingTimeInterval(5)
+                while audioManager.playbackPosition < position {
+                    guard Date() < deadline else { throw XCTSkip("playback did not advance in real time") }
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+            }
+            try await wait(until: 0.9)
+            recorder.setRecording(true)
+            try await wait(until: 1.3)
+            recorder.setRecording(false)
+            audioManager.pause()
+            return recorder.level
+        }
+
+        let sustained = try await levelAfterKeyRelease(pedals: [SustainPedalEvent(onset: 0.1, offset: 2.0)])
+        let released = try await levelAfterKeyRelease(pedals: [])
+        print(String(format: "[playback] sampler RMS 0.5-0.9 s after the key release: pedal held %.5f (%d samples), no pedal %.5f (%d samples)",
+                     sustained.rms, sustained.count, released.rms, released.count))
+        XCTAssertGreaterThan(sustained.count, 4_410)
+        XCTAssertGreaterThan(sustained.rms, 0.005, "the pedal must keep the released note sounding")
+        XCTAssertGreaterThan(sustained.rms, 4 * released.rms)
+    }
+
     func testResamplerSurfacesConversionError() throws {
         let inputFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
         let outputFormat = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 2)!

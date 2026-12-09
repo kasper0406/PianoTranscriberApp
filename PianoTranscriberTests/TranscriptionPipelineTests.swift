@@ -166,6 +166,59 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(sequencer.beats(forSeconds: 1.5), 3.0, accuracy: 1e-6)
     }
 
+    /// Notes end at the key release since v0.5.0, so playback relies on the piano samples honouring
+    /// the sustain pedal (CC64): a released key keeps sounding while the pedal is down, and stops
+    /// when it comes up. Rendered offline through the app's sampler and sound font.
+    func testSamplerSustainsReleasedNotesWhileThePedalIsDown() throws {
+        guard let soundFont = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
+            throw XCTSkip("PianoSamples.sf2 is not in the app bundle")
+        }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+
+        /// RMS of the sound 0.3–0.6 s after the key comes up (and, with `pedalUpAfter`, after the pedal does).
+        func levelAfterRelease(pedal: Bool, pedalUpAfter: Double? = nil) throws -> Float {
+            let engine = AVAudioEngine()
+            let sampler = AVAudioUnitSampler()
+            engine.attach(sampler)
+            engine.connect(sampler, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4_096)
+            try engine.start()
+            defer { engine.stop() }
+            try sampler.loadInstrument(at: soundFont)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4_096))
+            func render(seconds: Double) throws -> [Float] {
+                var samples: [Float] = []
+                var remaining = Int(seconds * 44_100)
+                while remaining > 0 {
+                    let frames = AVAudioFrameCount(min(remaining, 4_096))
+                    XCTAssertEqual(try engine.renderOffline(frames, to: buffer), .success)
+                    samples.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+                    remaining -= Int(buffer.frameLength)
+                }
+                return samples
+            }
+            if pedal { sampler.sendController(StandardMidiFile.sustainController, withValue: 127, onChannel: 0) }
+            sampler.startNote(60, withVelocity: 100, onChannel: 0)
+            _ = try render(seconds: 0.2)
+            sampler.stopNote(60, onChannel: 0)
+            if let pedalUpAfter {
+                _ = try render(seconds: pedalUpAfter)
+                sampler.sendController(StandardMidiFile.sustainController, withValue: 0, onChannel: 0)
+            }
+            _ = try render(seconds: 0.3)
+            return vDSP.rootMeanSquare(try render(seconds: 0.3))
+        }
+
+        let released = try levelAfterRelease(pedal: false)
+        let sustained = try levelAfterRelease(pedal: true)
+        let pedalUp = try levelAfterRelease(pedal: true, pedalUpAfter: 0.1)
+        print(String(format: "[sampler] RMS 0.3-0.6 s after the key release: no pedal %.5f, pedal held %.5f, pedal up 0.1 s after the key %.5f",
+                     released, sustained, pedalUp))
+        XCTAssertGreaterThan(sustained, 0.01, "the pedal must keep a released note sounding")
+        XCTAssertGreaterThan(sustained, 4 * released)
+        XCTAssertLessThan(pedalUp, sustained / 4, "lifting the pedal must stop the note")
+    }
+
     // MARK: - Audio preprocessing (matches rust-plugins/src/python.rs normalize_stereo_samples)
 
     func testNormalizationGainMatchesReference() {
@@ -387,7 +440,7 @@ final class TranscriptionPipelineTests: XCTestCase {
             let base = window * 250 * 88
             heads.onset[base + frames.lowerBound * 88 + keyIndex] = 0.95
             for t in frames {
-                heads.frame[base + t * 88 + keyIndex] = 0.9
+                heads.keyFrame[base + t * 88 + keyIndex] = 0.9
                 heads.velocity[base + t * 88 + keyIndex] = velocity
             }
         }
@@ -419,6 +472,48 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(decoded.pedals.count, 1)
         XCTAssertEqual(decoded.pedals.first?.onset ?? -1, 0.1, accuracy: 0.021)
         XCTAssertEqual(decoded.pedals.first?.offset ?? -1, 1.0, accuracy: 0.041)
+    }
+
+    /// The calibrated finger-release preset of audio-to-midi v0.5.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`).
+    func testDecoderUsesTheFingerReleasePreset() throws {
+        let config = MidiDecoder.fingerReleaseConfig(validFrames: 1234)
+        XCTAssertEqual(config.onset_threshold, 0.40)
+        XCTAssertEqual(config.offset_threshold, 0.15)
+        XCTAssertEqual(config.frame_threshold, 0.30)
+        XCTAssertEqual(config.min_gap_frames, 1)
+        XCTAssertEqual(config.offset_confirm_frames, 0)
+        XCTAssertEqual(config.offset_confirm_frame_threshold, 0, "no offset-confirmation hysteresis")
+        XCTAssertEqual(config.pedal_extend_threshold, 0, "no sustain-pedal note extension")
+        XCTAssertEqual(config.pedal_onset_threshold, 0.3)
+        XCTAssertEqual(config.pedal_offset_threshold, 0.3)
+        XCTAssertEqual(config.pedal_frame_threshold, 0.3)
+        XCTAssertEqual(config.velocity_readout_mode, UInt32(VELOCITY_READOUT_PEAK))
+        XCTAssertEqual(config.valid_frames, 1234)
+    }
+
+    /// The key heads decide where a note ends: a key-up peak in `key_offset` above 0.15 ends the
+    /// note there although `key_frame` stays above its 0.30 threshold, and `key_frame` falling
+    /// below 0.30 ends a note without a key-up peak.
+    func testNotesEndAtTheKeyRelease() throws {
+        var heads = ModelOutputHeads(numWindows: 1, framesPerWindow: 250, pedalChannels: 3)
+        // MIDI 60: key down from frame 10, key-up peak (0.2) at frame 30, key_frame held at 0.8 to frame 60.
+        heads.onset[10 * 88 + 39] = 0.95
+        for t in 10..<60 {
+            heads.keyFrame[t * 88 + 39] = 0.8
+            heads.velocity[t * 88 + 39] = 0.6
+        }
+        heads.keyOffset[30 * 88 + 39] = 0.2
+        // MIDI 64: key down from frame 100, key_frame drops to 0.25 from frame 120.
+        heads.onset[100 * 88 + 43] = 0.95
+        for t in 100..<140 {
+            heads.keyFrame[t * 88 + 43] = t < 120 ? 0.8 : 0.25
+            heads.velocity[t * 88 + 43] = 0.6
+        }
+        let decoded = try MidiDecoder.decode(heads, overlap: modelLayout.overlapDuration,
+                                             secondsPerFrame: modelLayout.secondsPerFrame, validFrames: 250)
+        XCTAssertEqual(decoded.notes.map(\.key), [60, 64])
+        XCTAssertEqual(decoded.notes[0].offset, 0.6, accuracy: 0.021)
+        XCTAssertEqual(decoded.notes[1].offset, 2.4, accuracy: 0.021)
     }
 
     // MARK: - Compute units
@@ -479,6 +574,8 @@ final class TranscriptionPipelineTests: XCTestCase {
     // notes and pedals for the swapped clip and for its mono sum (see the tests below).
     // `reference_events_mono.json` is the reference for that mono sum, `(left + right) / 2`, written
     // as a mono file: the path a microphone recording takes (mono duplicated to both channels).
+    // Since v0.5.0 both references are what `infer.py --finger-release --emit-pedal-cc` decodes
+    // (notes end at the key release, the pedal separately), from the JAX float32 model.
 
     func testFixtureTranscriptionMatchesPythonReference() async throws {
         let audioUrl = try fixtureURL()
@@ -677,11 +774,17 @@ final class TranscriptionPipelineTests: XCTestCase {
             failures.append("pedals differ beyond the \(fragile) fragile ones: \(unmatchedPredicted.map { String(format: "%.3f-%.3f", $0.onset, $0.offset) }), count \(transcription.pedals.count) vs \(reference.pedals.count)")
         }
 
+        let pedalErrors = reference.pedals.compactMap { pedal in
+            transcription.pedals.filter { same($0, pedal) }
+                .map { max(abs($0.onset - pedal.onset_sec), abs($0.offset - pedal.offset_sec)) }.min()
+        }
         let summary = String(
-            format: "notes predicted=%d reference=%d matched=%d maxOnsetErr=%.4fs maxOffsetErr=%.4fs maxVelErr=%d velDiffs=%d pedals predicted=%d reference=%d (fragile %d) differing=%d",
+            format: "notes predicted=%d reference=%d matched=%d maxOnsetErr=%.4fs maxOffsetErr=%.4fs meanOffsetErr=%.5fs offsetsOver1ms=%d maxVelErr=%d velDiffs=%d pedals predicted=%d reference=%d (fragile %d) differing=%d maxPedalErr=%.4fs",
             transcription.notes.count, referenceNotes.count, match.pairs.count,
-            onsetErrors.max() ?? 0, offsetErrors.max() ?? 0, velocityErrors.max() ?? 0, velocityErrors.filter { $0 > 0 }.count,
-            transcription.pedals.count, reference.pedals.count, fragile, unmatchedPredicted.count
+            onsetErrors.max() ?? 0, offsetErrors.max() ?? 0,
+            offsetErrors.isEmpty ? 0 : offsetErrors.reduce(0, +) / Double(offsetErrors.count), offsetErrors.filter { $0 > 0.001 }.count,
+            velocityErrors.max() ?? 0, velocityErrors.filter { $0 > 0 }.count,
+            transcription.pedals.count, reference.pedals.count, fragile, unmatchedPredicted.count, pedalErrors.max() ?? 0
         )
         return ReferenceComparison(summary: summary, failures: failures)
     }
