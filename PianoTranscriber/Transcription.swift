@@ -12,6 +12,7 @@ let pianoKeyCount = 88
 /// A transcribed note with absolute times in seconds from the start of the audio file.
 struct TranscribedNote: Hashable, Sendable {
     var onset: Double
+    /// When the note ends; what that means depends on the transcription (see `NoteEnd`).
     var offset: Double
     /// MIDI note number (21...108).
     var key: Int
@@ -22,6 +23,17 @@ struct TranscribedNote: Hashable, Sendable {
 
     /// Piano key index (0...87), as used by the piano roll.
     var pianoKeyIndex: Int { key - pianoLowestMidiKey }
+}
+
+/// What a note's `offset` marks.
+enum NoteEnd: Sendable, Equatable {
+    /// When the key comes up (the finger release). The sustain pedal keeps the string sounding
+    /// after that, so a note that rings on under the pedal has a short key-down length plus a
+    /// pedal press that holds it. Transcriptions by model v0.5.0 and later (finger-release decoding).
+    case keyRelease
+    /// When the sound ends: the model folded the sustain pedal into the length. Transcriptions by
+    /// models up to v0.4.0, kept as they were saved; their pedal presses were transcribed as well.
+    case soundEnd
 }
 
 /// A sustain pedal (CC64) press, in seconds from the start of the audio file.
@@ -74,11 +86,14 @@ struct Transcription: Identifiable, Sendable {
     let notes: [TranscribedNote]
     /// Sorted by onset.
     let pedals: [SustainPedalEvent]
+    /// What the notes' offsets mark: the key release for new transcriptions.
+    let noteEnd: NoteEnd
 
-    init(audioFileUrl: URL, notes: [TranscribedNote], pedals: [SustainPedalEvent] = []) {
+    init(audioFileUrl: URL, notes: [TranscribedNote], pedals: [SustainPedalEvent] = [], noteEnd: NoteEnd = .keyRelease) {
         self.audioFileUrl = audioFileUrl
         self.notes = notes.sorted { ($0.onset, $0.key) < ($1.onset, $1.key) }
         self.pedals = pedals.sorted { $0.onset < $1.onset }
+        self.noteEnd = noteEnd
     }
 }
 

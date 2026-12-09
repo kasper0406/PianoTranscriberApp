@@ -30,6 +30,9 @@ struct RollNote: Equatable, Sendable {
 
     var duration: Double { max(0, offset - onset) }
 
+    /// The pedal holds the string noticeably beyond the key release.
+    var isHeldByPedal: Bool { release > offset + 0.05 }
+
     func isSounding(at time: Double) -> Bool { onset <= time && time < offset }
 
     /// For VoiceOver: "C4, mezzo forte, possibly right hand".
@@ -228,6 +231,10 @@ struct RollModel: Sendable {
     let onsets: [Double]
     /// Merged sustain pedal presses, sorted.
     let pedals: [SustainPedalEvent]
+    /// What the notes' offsets mark. With key releases, the Waterfall and the Editor draw a faint
+    /// tail from the key release to `RollNote.release` where the pedal holds the string; notes
+    /// that end with their sound (older transcriptions) are drawn as before.
+    let noteEnd: NoteEnd
     /// Length of the piece in seconds (the audio's length).
     let duration: Double
     /// The longest key-down duration; bounds how far back a visible-window query must look.
@@ -249,10 +256,10 @@ struct RollModel: Sendable {
     static let empty = RollModel(notes: [], pedals: [], duration: 0)
 
     init(transcription: Transcription, duration: Double) {
-        self.init(notes: transcription.notes, pedals: transcription.pedals, duration: duration)
+        self.init(notes: transcription.notes, pedals: transcription.pedals, duration: duration, noteEnd: transcription.noteEnd)
     }
 
-    init(notes input: [TranscribedNote], pedals inputPedals: [SustainPedalEvent], duration: Double) {
+    init(notes input: [TranscribedNote], pedals inputPedals: [SustainPedalEvent], duration: Double, noteEnd: NoteEnd = .keyRelease) {
         let sorted = input
             .filter { PianoKeys.range.contains($0.key) }
             .sorted { ($0.onset, $0.key) < ($1.onset, $1.key) }
@@ -283,6 +290,7 @@ struct RollModel: Sendable {
         self.notes = notes
         self.onsets = onsets
         self.pedals = pedals
+        self.noteEnd = noteEnd
         self.duration = max(0, duration)
         self.maxNoteDuration = maxNote
         self.maxRingDuration = maxRing

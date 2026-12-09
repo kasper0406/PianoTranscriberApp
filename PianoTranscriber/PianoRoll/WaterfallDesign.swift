@@ -320,6 +320,25 @@ final class WaterfallDesign: RollDesign {
         railContext.opacity = 0.8
         railContext.fill(rails, with: .color(tokens.pedal.color))
 
+        // Notes that end at the key release: a faint, narrow tail above the note while the pedal
+        // keeps the string sounding (up to `RollNote.release`), so a pedalled passage reads as
+        // held rather than as a row of short notes.
+        if model.noteEnd == .keyRelease {
+            var tails = context
+            tails.opacity = Self.pedalTailOpacity
+            model.forEachRingingNote(from: position, to: topTime) { _, note in
+                guard note.isHeldByPedal, note.release > position else { return }
+                let center = keyboard.center(of: note.key)
+                let noteWidth = max(3, (PianoKeys.isBlack(note.key) ? keyWidth * 0.6 : keyWidth * 0.86) - 1)
+                guard center + noteWidth >= 0, center - noteWidth <= width else { return }
+                let tailWidth = max(1.5, noteWidth * 0.3)
+                let bottom = y(max(note.offset, position))
+                let tailTop = y(note.release)
+                tails.fill(Path(CGRect(x: center - tailWidth / 2, y: tailTop, width: tailWidth, height: max(0, bottom - tailTop))),
+                           with: .color(style.notes.color(note).color))
+            }
+        }
+
         // Notes. Held notes are collected before the horizontal cull, so a key held off screen
         // still shows on the locator.
         for key in 0..<128 { keyDepth[key] = 0 }
@@ -526,6 +545,9 @@ final class WaterfallDesign: RollDesign {
         Self.addRoundedRect(&frame, CGRect(x: window.minX, y: strip.minY - 1.5, width: window.width, height: strip.height + 3), radius: 2.5)
         context.stroke(frame, with: .color(tokens.accent.color), lineWidth: 1.5)
     }
+
+    /// Opacity of the tail drawn while the pedal holds a released key (also used by the Editor).
+    static let pedalTailOpacity = 0.4
 
     /// A rounded rectangle whose radius never exceeds half its sides (CoreGraphics requires it).
     static func addRoundedRect(_ path: inout Path, _ rect: CGRect, radius: CGFloat) {
