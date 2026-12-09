@@ -228,7 +228,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     }
 
     func testLoaderRejectsAudioLongerThanTheLimit() throws {
-        XCTAssertEqual(AudioLoader.maximumDuration, 60 * 60)
+        XCTAssertEqual(AudioLoader.maximumDuration, 20 * 60)
         let url = try writeWav("two_seconds.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 2)])
         XCTAssertThrowsError(try AudioLoader.load(url: url, sampleRate: 16_000, maximumDuration: 1.5)) { error in
             guard case TranscriptionError.audioTooLong(let duration, let limit) = error else {
@@ -240,8 +240,19 @@ final class TranscriptionPipelineTests: XCTestCase {
         }
         XCTAssertNoThrow(try AudioLoader.load(url: url, sampleRate: 16_000, maximumDuration: 2))
 
-        let message = TranscriptionError.audioTooLong(duration: 2 * 3600 + 30, limit: AudioLoader.maximumDuration).errorDescription
-        XCTAssertEqual(message, "The recording is 121 minutes long. Recordings of up to 60 minutes can be transcribed; please trim it and try again.")
+        let message = TranscriptionError.audioTooLong(duration: 25 * 60 + 30, limit: AudioLoader.maximumDuration).errorDescription
+        XCTAssertEqual(message, "The recording is 26 minutes long. Recordings of up to 20 minutes can be transcribed; please trim it and try again.")
+    }
+
+    /// The limit is checked only before transcribing. Transcriptions in the library from when it was
+    /// an hour still score: the scorer has its own, longer bound.
+    func testTranscriptionsLongerThanTheLimitStillScore() throws {
+        let late = 55 * 60.0
+        XCTAssertGreaterThan(late, AudioLoader.maximumDuration)
+        XCTAssertNoThrow(try SheetMusicPipeline.validate(
+            notes: [ScorerNote(id: "n0", onset: 1, offset: 2, pitch: 60, velocity: 64),
+                    ScorerNote(id: "n1", onset: late, offset: late + 1, pitch: 64, velocity: 64)],
+            pedals: [ScorerPedal(onset: late, offset: late + 2)]))
     }
 
     func testWriteWindowAppliesGainStrideAndZeroPadding() {

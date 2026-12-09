@@ -246,6 +246,17 @@ final class SheetMusicModel {
         change { c, derived in c.reset(section: index, derived: derived) }
     }
 
+    /// Something was changed by hand: a split, a pin or a bar start.
+    var hasCorrections: Bool { corrections != ScoreCorrections() }
+
+    /// Removes every change in every section and re-scores once, giving the score as first made.
+    /// One undo puts all of them back.
+    func resetAll() {
+        guard canEdit, hasCorrections else { return }
+        change { c, _ in c = ScoreCorrections() }
+        selectedSection = 0
+    }
+
     func barStarts(atSeconds seconds: Double) {
         change { c, _ in c.addDownbeat(at: seconds) }
     }

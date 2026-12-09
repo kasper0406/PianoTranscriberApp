@@ -49,6 +49,10 @@ final class RecordingController {
     private(set) var elapsed: TimeInterval = 0
     /// Input level, 0...1, refreshed while recording.
     private(set) var level: Double = 0
+    /// The last recording ran to `maximumDuration` and stopped by itself. It is kept and
+    /// transcribed like any other; the transcribing screen says why it stopped. Cleared by the
+    /// next recording or `acknowledgeLimit()`.
+    private(set) var stoppedAtLimit = false
 
     /// The recording screen is up: recording, finishing, or showing why it ended without a result.
     var isShowingRecorder: Bool {
@@ -136,6 +140,7 @@ final class RecordingController {
         startDate = now()
         elapsed = 0
         level = 0
+        stoppedAtLimit = false
         state = .recording
         setIdleTimerDisabled(true)
         startMetering()
@@ -157,6 +162,11 @@ final class RecordingController {
         self.fileURL = nil
         state = .idle
         runPendingActions()
+    }
+
+    /// The transcribing screen has gone: the note about the length limit is no longer wanted.
+    func acknowledgeLimit() {
+        stoppedAtLimit = false
     }
 
     /// Acknowledges a refused permission, a too-short recording, an early stop or a failure.
@@ -230,6 +240,7 @@ final class RecordingController {
             state = .stoppedEarly
         } else {
             // Same turn as the hand-off, so the transcribing screen follows without a gap.
+            stoppedAtLimit = event == .reachedLimit
             state = .idle
             handOff(record)
         }

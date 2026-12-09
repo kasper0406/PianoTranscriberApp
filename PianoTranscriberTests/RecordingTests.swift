@@ -329,6 +329,30 @@ final class RecordingControllerTests: XCTestCase {
         let record = try XCTUnwrap(handOffs.first)
         XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
         XCTAssertFalse(idleTimerDisabled)
+        // Transcribed like any other, with a note on the transcribing screen saying why it stopped.
+        XCTAssertTrue(controller.stoppedAtLimit)
+        controller.acknowledgeLimit()
+        XCTAssertFalse(controller.stoppedAtLimit, "Gone with the transcribing screen")
+    }
+
+    func testTheLimitIsTwentyMinutesLessASecond() async throws {
+        XCTAssertEqual(AudioLoader.maximumDuration, 20 * 60)
+        XCTAssertEqual(RecordingController.maximumDuration, 20 * 60 - 1)
+        await controller.start()
+        XCTAssertEqual(recorder.startedMaximumDuration, 20 * 60 - 1)
+    }
+
+    func testOnlyTheLimitLeavesTheLimitNote() async throws {
+        await controller.start()
+        recorder.end(with: .reachedLimit)
+        await waitUntil { handOffs.count == 1 }
+        XCTAssertTrue(controller.stoppedAtLimit)
+        // The next recording starts without it, and Stop does not set it.
+        await controller.start()
+        XCTAssertFalse(controller.stoppedAtLimit)
+        await controller.stop()
+        XCTAssertEqual(handOffs.count, 2)
+        XCTAssertFalse(controller.stoppedAtLimit)
     }
 
     func testInterruptionAndLostInputStopAndKeepTheRecording() async throws {
@@ -338,6 +362,7 @@ final class RecordingControllerTests: XCTestCase {
             recorder.end(with: event)
             await waitUntil { handOffs.count == 1 }
             XCTAssertEqual(controller.state, .idle, "\(event)")
+            XCTAssertFalse(controller.stoppedAtLimit, "\(event)")
             XCTAssertTrue(FileManager.default.fileExists(atPath: library.audioURL(for: try XCTUnwrap(handOffs.first)).path))
         }
         XCTAssertEqual(try savedRecords().count, 2)

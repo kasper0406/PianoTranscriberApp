@@ -14,7 +14,7 @@ Everything runs on the device. Nothing is sent to a server.
 
 ## Features
 
-- **Record or import.** Record directly in the app, pick an audio file, or open one from another app such as Files or Voice Memos.
+- **Record or import.** Record directly in the app, pick an audio file, or open one from another app such as Files or Voice Memos. Recordings and imports can be up to 20 minutes long; a recording stops by itself at 20 minutes and is transcribed up to there.
 - **Notes, velocity and pedal.** Each note has its timing and velocity, and sustain pedal presses are transcribed too. A note ends when its key comes up; where the pedal keeps it sounding, the piano roll draws a faint tail and playback and the MIDI export sustain it with the pedal.
 - **Three piano roll designs**, switchable while the music plays:
   - **Waterfall** — notes fall onto a keyboard, bass on the left and treble on the right.

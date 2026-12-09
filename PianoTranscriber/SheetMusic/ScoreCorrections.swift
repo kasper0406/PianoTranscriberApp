@@ -232,6 +232,95 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         return out
     }
 
+    /// What the scorer adds to `locks()` so that each pinned metre keeps to its section
+    /// (`edgeLocks()` and `spillLocks(grid:unpinned:)`).
+    var sectionMetre: SheetMusicPipeline.SectionMetre {
+        SheetMusicPipeline.SectionMetre(edges: edgeLocks(), spill: spillLocks(grid:unpinned:))
+    }
+
+    /// Whether a section's pins change where its bar lines fall (a time signature or a beat scale).
+    private static func pinsBars(_ pins: Pins) -> Bool { pins.timeSignature != nil || pins.beatScale != nil }
+
+    /// Bar lines at both edges of each section whose pins place bars, as downbeat locks. Without
+    /// them the reconciler is free to keep the bar phase it has on either side, so the section's
+    /// first or last bar can straddle the edge: re-barring an odd number of 2/4 bars as 4/4 printed
+    /// the next section's first bar inside the last 4/4 bar. With them every bar of the section is
+    /// its own, and a bar the beats leave short (or long) is written with its own time signature.
+    func edgeLocks() -> [ReconcilerLock] {
+        var times: [Double] = []
+        for (i, s) in sections.enumerated() where i > 0 {
+            guard Self.pinsBars(s.pins) || Self.pinsBars(sections[i - 1].pins), s.start > 0 else { continue }
+            // A start that shows no bars (on the next section's bar line) is not an edge.
+            if let next = sectionEnd(i), Self.lockTime(forStart: next) <= Self.lockTime(forStart: s.start) { continue }
+            // A bar start the user marked on the edge is that bar line (at the note they tapped).
+            if downbeats.contains(where: { abs($0 - s.start) < 0.02 }) { continue }
+            times.append(s.start)
+        }
+        return times.map { ReconcilerLock(kind: .downbeat, timeSec: $0, endTimeSec: nil) }
+    }
+
+    /// Grouping locks that keep a pinned time signature out of the automatic sections beside it, for
+    /// `grid` (the reconciler's grid for `locks()`, in recording time): nothing when the pin stays
+    /// in its section.
+    ///
+    /// The reconciler only has to use a pinned pulse grouping inside the section. Entering it early
+    /// costs nothing and leaving it costs the same one change penalty wherever it happens, and a
+    /// bar that must start on the section's edge when the beats don't fill the last pinned bar
+    /// keeps the pinned grouping, so it often keeps it for a bar or more into the next section (a
+    /// 4/4 bar after a section pinned to 4/4 in a 2/4 piece), or for all of a short section.
+    ///
+    /// Where an automatic section next to a pinned one starts (or ends) with bars in the pinned
+    /// grouping, those bars are locked to the section's own grouping: the one it changes to after
+    /// them, or, when it keeps the pinned grouping throughout, the one `unpinned` (the reconciler's
+    /// grid without any pinned metre, in recording time; asked for only then) has at the section's
+    /// edge. Where that is the pinned grouping too, the model reads the section so, and it is left alone.
+    func spillLocks(grid: BeatGrid, unpinned: () -> BeatGrid?) -> [ReconcilerLock] {
+        let lines = grid.downbeatsSec
+        guard sections.count > 1, lines.count > 1 else { return [] }
+        let lead = Self.boundaryLeadSec
+        let starts = sections.enumerated().map { i, s in i == 0 ? 0 : grid.sectionStartBar(atSeconds: s.start) }
+        func grouping(atBar bar: Int, of grid: BeatGrid) -> Int? {
+            grid.metreSegments.first { $0.startBar <= bar && bar < $0.endBar }?.pulseGroupingID
+        }
+        var reading: BeatGrid??
+        /// The unpinned grid's grouping in the bar sounding at `seconds`.
+        func unpinnedGrouping(at seconds: Double) -> Int? {
+            if reading == nil { reading = .some(unpinned()) }
+            guard let other = reading ?? nil, let first = other.downbeatsSec.first else { return nil }
+            let bar = seconds < first ? 0 : max(0, other.downbeatsSec.lastIndex { $0 <= seconds + 1e-6 } ?? 0)
+            return grouping(atBar: bar, of: other)
+        }
+        func pinnedGrouping(_ i: Int) -> Int? { sections[i].pins.timeSignature.flatMap(MetreChoice.grouping(for:)) }
+        var out: [ReconcilerLock] = []
+        for (i, s) in sections.enumerated() where s.pins.timeSignature == nil {
+            let lo = starts[i], hi = min(lines.count, i + 1 < sections.count ? starts[i + 1] : lines.count)
+            guard hi > lo else { continue }
+            let bars = Array(lo..<hi)
+            let midpoint = { (bar: Int) in bar + 1 < lines.count ? (lines[bar] + lines[bar + 1]) / 2 : lines[bar] }
+            var wholeSection = false
+            // From the start, after a pinned section.
+            if i > 0, let g = pinnedGrouping(i - 1), grouping(atBar: lo, of: grid) == g {
+                let first = bars.firstIndex { grouping(atBar: $0, of: grid) != g }
+                let own = first.flatMap { grouping(atBar: bars[$0], of: grid) } ?? unpinnedGrouping(at: midpoint(lo))
+                if let own, own != g {
+                    wholeSection = first == nil
+                    out.append(ReconcilerLock(kind: .grouping(own), timeSec: Self.lockTime(forStart: s.start),
+                                              endTimeSec: first.map { lines[bars[$0]] - lead } ?? sectionEnd(i).map(Self.lockTime(forStart:))))
+                }
+            }
+            // From the end, before a pinned section.
+            if !wholeSection, i + 1 < sections.count, let g = pinnedGrouping(i + 1), grouping(atBar: hi - 1, of: grid) == g {
+                let last = bars.lastIndex { grouping(atBar: $0, of: grid) != g }
+                let own = last.flatMap { grouping(atBar: bars[$0], of: grid) } ?? unpinnedGrouping(at: midpoint(hi - 1))
+                if let own, own != g {
+                    out.append(ReconcilerLock(kind: .grouping(own), timeSec: last.map { lines[bars[$0 + 1]] - lead } ?? Self.lockTime(forStart: s.start),
+                                              endTimeSec: Self.lockTime(forStart: sections[i + 1].start)))
+                }
+            }
+        }
+        return out
+    }
+
     /// Pinned keys over their sections' stored times; `keySegments(_:grid:trimOffsetSec:)` turns
     /// them into bars by the same rule as the sections shown.
     func keyOverrides() -> [KeyOverride] {
