@@ -45,7 +45,7 @@
           </metronome>
         </direction-type>
         <staff>1</staff>
-        <sound tempo="68.38" />
+        <sound tempo="68.35" />
       </direction>
       <note>
         <pitch>
@@ -268,10 +268,16 @@
           <step>B</step>
           <octave>4</octave>
         </pitch>
-        <duration>36</duration>
+        <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot />
+        <staff>1</staff>
+      </note>
+      <note>
+        <rest />
+        <duration>12</duration>
+        <voice>1</voice>
+        <type>eighth</type>
         <staff>1</staff>
       </note>
       <backup>
@@ -4567,16 +4573,10 @@
           <step>C</step>
           <octave>5</octave>
         </pitch>
-        <duration>24</duration>
+        <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <staff>1</staff>
-      </note>
-      <note>
-        <rest />
-        <duration>12</duration>
-        <voice>1</voice>
-        <type>eighth</type>
+        <dot />
         <staff>1</staff>
       </note>
       <backup>

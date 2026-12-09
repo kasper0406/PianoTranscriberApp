@@ -15,9 +15,9 @@ lightly humanised performance in a different metre, with sustain pedal as CC64:
                  reconciler starts on the downbeat and upstream prepends an opening beat
                  (`prepend_opening_beats_for_notes`)                                (~31 s)
   lead_in_4_4.mid
-                 4/4, ~96 BPM, one short note 0.1 s before the first downbeat: too close for the
+                 4/4, ~96 BPM, one short note 0.12 s before the first downbeat: too close for the
                  prepend, so Model 2 decodes it before beat 0 and `predict_piece_model2` shifts
-                 the grid by a lead beat                                            (~31 s)
+                 the grid by a lead beat (v0.4.x decodes a note 0.1 s early onto beat 0)  (~31 s)
   sections_4_4.mid
                  4/4, ~92 BPM, 8 bars of C major, 6 s of silence, 8 bars of A-flat major; the
                  right hand holds half-note melody notes over moving eighths: exercises the
@@ -218,7 +218,7 @@ def pickup(path: Path) -> None:
 def lead_in(path: Path) -> None:
     perf = Performance(seed=18)
     beats = _opening_piece(perf, 12)
-    perf.note(beats[0] - 0.1, 0.09, 74, 66, jitter=0.0)  # short lead-in note
+    perf.note(beats[0] - 0.12, 0.09, 74, 66, jitter=0.0)  # short lead-in note
     perf.write(path)
 
 

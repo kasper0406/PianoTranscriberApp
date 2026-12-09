@@ -44,7 +44,7 @@
           </metronome>
         </direction-type>
         <staff>1</staff>
-        <sound tempo="47.82" />
+        <sound tempo="47.8" />
       </direction>
       <note>
         <pitch>
@@ -732,26 +732,23 @@
         <type>16th</type>
         <staff>1</staff>
         <beam number="1">continue</beam>
-        <beam number="2">continue</beam>
+        <beam number="2">end</beam>
       </note>
       <note>
         <pitch>
           <step>E</step>
           <octave>5</octave>
         </pitch>
-        <duration>6</duration>
+        <duration>12</duration>
         <voice>1</voice>
-        <type>16th</type>
+        <type>eighth</type>
         <staff>1</staff>
         <beam number="1">end</beam>
-        <beam number="2">end</beam>
-      </note>
-      <note>
-        <rest />
-        <duration>6</duration>
-        <voice>1</voice>
-        <type>16th</type>
-        <staff>1</staff>
+        <notations>
+          <articulations>
+            <staccato />
+          </articulations>
+        </notations>
       </note>
       <note>
         <pitch>
@@ -2251,7 +2248,7 @@
           </metronome>
         </direction-type>
         <staff>1</staff>
-        <sound tempo="68.37" />
+        <sound tempo="68.38" />
       </direction>
       <note>
         <pitch>
@@ -3572,6 +3569,30 @@
       <backup>
         <duration>96</duration>
       </backup>
+      <forward>
+        <duration>24</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
+      <note>
+        <pitch>
+          <step>B</step>
+          <alter>-1</alter>
+          <octave>5</octave>
+        </pitch>
+        <duration>6</duration>
+        <voice>2</voice>
+        <type>16th</type>
+        <staff>1</staff>
+      </note>
+      <forward>
+        <duration>66</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
+      <backup>
+        <duration>96</duration>
+      </backup>
       <note>
         <rest />
         <duration>96</duration>
@@ -3787,6 +3808,45 @@
       <backup>
         <duration>96</duration>
       </backup>
+      <forward>
+        <duration>24</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
+      <note>
+        <pitch>
+          <step>C</step>
+          <octave>6</octave>
+        </pitch>
+        <duration>6</duration>
+        <voice>2</voice>
+        <type>16th</type>
+        <staff>1</staff>
+      </note>
+      <forward>
+        <duration>42</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
+      <note>
+        <pitch>
+          <step>B</step>
+          <alter>-1</alter>
+          <octave>5</octave>
+        </pitch>
+        <duration>6</duration>
+        <voice>2</voice>
+        <type>16th</type>
+        <staff>1</staff>
+      </note>
+      <forward>
+        <duration>18</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
+      <backup>
+        <duration>96</duration>
+      </backup>
       <note>
         <rest />
         <duration>96</duration>
@@ -3984,6 +4044,29 @@
         <beam number="1">end</beam>
         <beam number="2">end</beam>
       </note>
+      <backup>
+        <duration>96</duration>
+      </backup>
+      <forward>
+        <duration>72</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
+      <note>
+        <pitch>
+          <step>C</step>
+          <octave>6</octave>
+        </pitch>
+        <duration>6</duration>
+        <voice>2</voice>
+        <type>16th</type>
+        <staff>1</staff>
+      </note>
+      <forward>
+        <duration>18</duration>
+        <voice>2</voice>
+        <staff>1</staff>
+      </forward>
       <backup>
         <duration>96</duration>
       </backup>

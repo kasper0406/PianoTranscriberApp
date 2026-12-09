@@ -4,429 +4,429 @@
    "offset": 0,
    "shape": [
     1536,
-    272
+    284
    ]
   },
   "m1_0_valid_mask": {
-   "offset": 417792,
+   "offset": 436224,
    "shape": [
     1536
    ]
   },
   "m1_0_x_global": {
-   "offset": 419328,
+   "offset": 437760,
    "shape": [
     192,
     64
    ]
   },
   "m1_0_global_mask": {
-   "offset": 431616,
+   "offset": 450048,
    "shape": [
     192
    ]
   },
   "m1_1_x": {
-   "offset": 431808,
+   "offset": 450240,
    "shape": [
     1536,
-    272
+    284
    ]
   },
   "m1_1_valid_mask": {
-   "offset": 849600,
+   "offset": 886464,
    "shape": [
     1536
    ]
   },
   "m1_1_x_global": {
-   "offset": 851136,
+   "offset": 888000,
    "shape": [
     192,
     64
    ]
   },
   "m1_1_global_mask": {
-   "offset": 863424,
+   "offset": 900288,
    "shape": [
     192
    ]
   },
   "m1_2_x": {
-   "offset": 863616,
+   "offset": 900480,
    "shape": [
     1536,
-    272
+    284
    ]
   },
   "m1_2_valid_mask": {
-   "offset": 1281408,
+   "offset": 1336704,
    "shape": [
     1536
    ]
   },
   "m1_2_x_global": {
-   "offset": 1282944,
+   "offset": 1338240,
    "shape": [
     192,
     64
    ]
   },
   "m1_2_global_mask": {
-   "offset": 1295232,
+   "offset": 1350528,
    "shape": [
     192
    ]
   },
   "m1_3_x": {
-   "offset": 1295424,
+   "offset": 1350720,
    "shape": [
     1536,
-    272
+    284
    ]
   },
   "m1_3_valid_mask": {
-   "offset": 1713216,
+   "offset": 1786944,
    "shape": [
     1536
    ]
   },
   "m1_3_x_global": {
-   "offset": 1714752,
+   "offset": 1788480,
    "shape": [
     192,
     64
    ]
   },
   "m1_3_global_mask": {
-   "offset": 1727040,
+   "offset": 1800768,
    "shape": [
     192
    ]
   },
   "m1_0_event_logits": {
-   "offset": 1727232,
+   "offset": 1800960,
    "shape": [
     1536,
     3
    ]
   },
   "m1_0_grouping_logits": {
-   "offset": 1731840,
+   "offset": 1805568,
    "shape": [
     768,
     10
    ]
   },
   "m1_0_ibi_logits": {
-   "offset": 1739520,
+   "offset": 1813248,
    "shape": [
     1536,
     49
    ]
   },
   "m1_0_phase_sc": {
-   "offset": 1814784,
+   "offset": 1888512,
    "shape": [
     1536,
     2
    ]
   },
   "m1_0_subbeat_logits": {
-   "offset": 1817856,
+   "offset": 1891584,
    "shape": [
     1536
    ]
   },
   "m1_0_subframe": {
-   "offset": 1819392,
+   "offset": 1893120,
    "shape": [
     1536
    ]
   },
   "m1_0_ts_change_logits": {
-   "offset": 1820928,
+   "offset": 1894656,
    "shape": [
     768
    ]
   },
   "m1_0_written_ts_logits": {
-   "offset": 1821696,
+   "offset": 1895424,
    "shape": [
     768,
     18
    ]
   },
   "m1_1_event_logits": {
-   "offset": 1835520,
+   "offset": 1909248,
    "shape": [
     1536,
     3
    ]
   },
   "m1_1_grouping_logits": {
-   "offset": 1840128,
+   "offset": 1913856,
    "shape": [
     768,
     10
    ]
   },
   "m1_1_ibi_logits": {
-   "offset": 1847808,
+   "offset": 1921536,
    "shape": [
     1536,
     49
    ]
   },
   "m1_1_phase_sc": {
-   "offset": 1923072,
+   "offset": 1996800,
    "shape": [
     1536,
     2
    ]
   },
   "m1_1_subbeat_logits": {
-   "offset": 1926144,
+   "offset": 1999872,
    "shape": [
     1536
    ]
   },
   "m1_1_subframe": {
-   "offset": 1927680,
+   "offset": 2001408,
    "shape": [
     1536
    ]
   },
   "m1_1_ts_change_logits": {
-   "offset": 1929216,
+   "offset": 2002944,
    "shape": [
     768
    ]
   },
   "m1_1_written_ts_logits": {
-   "offset": 1929984,
+   "offset": 2003712,
    "shape": [
     768,
     18
    ]
   },
   "m1_2_event_logits": {
-   "offset": 1943808,
+   "offset": 2017536,
    "shape": [
     1536,
     3
    ]
   },
   "m1_2_grouping_logits": {
-   "offset": 1948416,
+   "offset": 2022144,
    "shape": [
     768,
     10
    ]
   },
   "m1_2_ibi_logits": {
-   "offset": 1956096,
+   "offset": 2029824,
    "shape": [
     1536,
     49
    ]
   },
   "m1_2_phase_sc": {
-   "offset": 2031360,
+   "offset": 2105088,
    "shape": [
     1536,
     2
    ]
   },
   "m1_2_subbeat_logits": {
-   "offset": 2034432,
+   "offset": 2108160,
    "shape": [
     1536
    ]
   },
   "m1_2_subframe": {
-   "offset": 2035968,
+   "offset": 2109696,
    "shape": [
     1536
    ]
   },
   "m1_2_ts_change_logits": {
-   "offset": 2037504,
+   "offset": 2111232,
    "shape": [
     768
    ]
   },
   "m1_2_written_ts_logits": {
-   "offset": 2038272,
+   "offset": 2112000,
    "shape": [
     768,
     18
    ]
   },
   "m1_3_event_logits": {
-   "offset": 2052096,
+   "offset": 2125824,
    "shape": [
     1536,
     3
    ]
   },
   "m1_3_grouping_logits": {
-   "offset": 2056704,
+   "offset": 2130432,
    "shape": [
     768,
     10
    ]
   },
   "m1_3_ibi_logits": {
-   "offset": 2064384,
+   "offset": 2138112,
    "shape": [
     1536,
     49
    ]
   },
   "m1_3_phase_sc": {
-   "offset": 2139648,
+   "offset": 2213376,
    "shape": [
     1536,
     2
    ]
   },
   "m1_3_subbeat_logits": {
-   "offset": 2142720,
+   "offset": 2216448,
    "shape": [
     1536
    ]
   },
   "m1_3_subframe": {
-   "offset": 2144256,
+   "offset": 2217984,
    "shape": [
     1536
    ]
   },
   "m1_3_ts_change_logits": {
-   "offset": 2145792,
+   "offset": 2219520,
    "shape": [
     768
    ]
   },
   "m1_3_written_ts_logits": {
-   "offset": 2146560,
+   "offset": 2220288,
    "shape": [
     768,
     18
    ]
   },
   "bm_0_x_beats": {
-   "offset": 2160384,
+   "offset": 2234112,
    "shape": [
     1024,
-    48
+    96
    ]
   },
   "bm_0_valid_mask": {
-   "offset": 2209536,
+   "offset": 2332416,
    "shape": [
     1024
    ]
   },
   "bm_0_downbeat_logits": {
-   "offset": 2210560,
+   "offset": 2333440,
    "shape": [
     1024
    ]
   },
   "bm_0_grouping_logits": {
-   "offset": 2211584,
+   "offset": 2334464,
    "shape": [
     1024,
     10
    ]
   },
   "bm_0_octave_logits": {
-   "offset": 2221824,
+   "offset": 2344704,
    "shape": [
     1024,
     3
    ]
   },
   "bm_0_written_ts_logits": {
-   "offset": 2224896,
+   "offset": 2347776,
    "shape": [
     1024,
     18
    ]
   },
   "m2_pass1_0_x": {
-   "offset": 2243328,
+   "offset": 2366208,
    "shape": [
     512,
     64
    ]
   },
   "m2_pass1_0_valid_mask": {
-   "offset": 2276096,
+   "offset": 2398976,
    "shape": [
     512
    ]
   },
   "m2_pass1_0_onset_logits": {
-   "offset": 2276608,
+   "offset": 2399488,
    "shape": [
     512,
     29
    ]
   },
   "m2_pass1_0_scale_logits": {
-   "offset": 2291456,
+   "offset": 2414336,
    "shape": [
     3
    ]
   },
   "m2_pass1_0_staff_logits": {
-   "offset": 2291459,
+   "offset": 2414339,
    "shape": [
     512,
     2
    ]
   },
   "m2_pass2_0_x": {
-   "offset": 2292483,
+   "offset": 2415363,
    "shape": [
     512,
     84
    ]
   },
   "m2_pass2_0_valid_mask": {
-   "offset": 2335491,
+   "offset": 2458371,
    "shape": [
     512
    ]
   },
   "m2_pass2_0_duration_log_q": {
-   "offset": 2336003,
+   "offset": 2458883,
    "shape": [
     512
    ]
   },
   "m2_pass2_0_duration_logits": {
-   "offset": 2336515,
+   "offset": 2459395,
    "shape": [
     512,
     25
    ]
   },
   "m2_pass2_0_spelling_logits": {
-   "offset": 2349315,
+   "offset": 2472195,
    "shape": [
     512,
     7
    ]
   },
   "m2_pass2_0_voice_logits": {
-   "offset": 2352899,
+   "offset": 2475779,
    "shape": [
     512,
-    34
+    514
    ]
   }
  },

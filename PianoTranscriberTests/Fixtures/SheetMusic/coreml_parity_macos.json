@@ -2,577 +2,577 @@
  "cpu": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.04015922546386719,
+    "max_abs": 0.05088090896606445,
     "argmax_agree": [
-     49651,
-     49662
+     49660,
+     49663
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.031092166900634766,
+    "max_abs": 0.043974876403808594,
     "argmax_agree": [
-     24795,
+     24817,
      24834
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.10814952850341797,
+    "max_abs": 0.11827564239501953,
     "argmax_agree": [
-     49309,
-     49662
+     49371,
+     49663
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.04832565039396286,
+    "max_abs": 0.03101460076868534,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subbeat_logits": {
-    "max_abs": 0.041013479232788086,
+    "max_abs": 0.04268908500671387,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.00844649225473404,
+    "max_abs": 0.010144300758838654,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.0754547119140625,
+    "max_abs": 0.07351875305175781,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.030560970306396484,
+    "max_abs": 0.04856443405151367,
     "argmax_agree": [
-     24804,
+     24818,
      24834
     ]
    },
    "bm.downbeat_logits": {
-    "max_abs": 0.21096080541610718,
+    "max_abs": 0.12081384658813477,
     "argmax_agree": [
      0,
      0
     ]
    },
    "bm.grouping_logits": {
-    "max_abs": 0.02585315704345703,
+    "max_abs": 0.03156089782714844,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.octave_logits": {
-    "max_abs": 0.016426563262939453,
+    "max_abs": 0.01892566680908203,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.written_ts_logits": {
-    "max_abs": 0.03221607208251953,
+    "max_abs": 0.029985427856445312,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "m2_pass1.onset_logits": {
-    "max_abs": 0.08924198150634766,
+    "max_abs": 0.07107830047607422,
     "argmax_agree": [
      4600,
      4600
     ]
    },
    "m2_pass1.scale_logits": {
-    "max_abs": 0.01820993423461914,
+    "max_abs": 0.025252819061279297,
     "argmax_agree": [
      14,
      14
     ]
    },
    "m2_pass1.staff_logits": {
-    "max_abs": 0.05933094024658203,
+    "max_abs": 0.04603433609008789,
     "argmax_agree": [
-     4600,
+     4599,
      4600
     ]
    },
    "m2_pass2.duration_log_q": {
-    "max_abs": 0.012517690658569336,
+    "max_abs": 0.011652708053588867,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m2_pass2.duration_logits": {
-    "max_abs": 0.09783554077148438,
+    "max_abs": 0.08961868286132812,
     "argmax_agree": [
-     4597,
+     4600,
      4600
     ]
    },
    "m2_pass2.spelling_logits": {
-    "max_abs": 0.09022331237792969,
+    "max_abs": 0.07681083679199219,
     "argmax_agree": [
-     4599,
+     4600,
      4600
     ]
    },
    "m2_pass2.voice_logits": {
-    "max_abs": 0.12607574462890625,
+    "max_abs": 0.3271064758300781,
     "argmax_agree": [
-     4528,
+     4544,
      4600
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 48.63945802208036,
-   "bm": 36.80920851184055,
-   "m2_pass1": 16.927188029512763,
-   "m2_pass2": 22.90016697952524
+   "m1": 43.10462495777756,
+   "bm": 29.869291523937136,
+   "m2_pass1": 14.065041963476688,
+   "m2_pass2": 18.969832977745682
   }
  },
  "gpu": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.01001119613647461,
+    "max_abs": 0.007828235626220703,
     "argmax_agree": [
-     49659,
-     49662
+     49662,
+     49663
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.004104971885681152,
+    "max_abs": 0.006392002105712891,
     "argmax_agree": [
-     24832,
+     24826,
      24834
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.01761150360107422,
+    "max_abs": 0.017568588256835938,
     "argmax_agree": [
-     49597,
-     49662
+     49609,
+     49663
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.010529041290283203,
+    "max_abs": 0.008436949923634529,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subbeat_logits": {
-    "max_abs": 0.010547816753387451,
+    "max_abs": 0.0071604251861572266,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.001806117594242096,
+    "max_abs": 0.001719161868095398,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.00885772705078125,
+    "max_abs": 0.010787487030029297,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.0044789910316467285,
+    "max_abs": 0.008618354797363281,
     "argmax_agree": [
-     24832,
+     24833,
      24834
     ]
    },
    "bm.downbeat_logits": {
-    "max_abs": 0.028297007083892822,
+    "max_abs": 0.0166018009185791,
     "argmax_agree": [
      0,
      0
     ]
    },
    "bm.grouping_logits": {
-    "max_abs": 0.006888866424560547,
+    "max_abs": 0.003143310546875,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.octave_logits": {
-    "max_abs": 0.002958536148071289,
+    "max_abs": 0.003140091896057129,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.written_ts_logits": {
-    "max_abs": 0.007997751235961914,
+    "max_abs": 0.0028543472290039062,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "m2_pass1.onset_logits": {
-    "max_abs": 0.018500566482543945,
+    "max_abs": 0.014062643051147461,
     "argmax_agree": [
      4600,
      4600
     ]
    },
    "m2_pass1.scale_logits": {
-    "max_abs": 0.005593657493591309,
+    "max_abs": 0.005758523941040039,
     "argmax_agree": [
      14,
      14
     ]
    },
    "m2_pass1.staff_logits": {
-    "max_abs": 0.013805627822875977,
+    "max_abs": 0.012775421142578125,
     "argmax_agree": [
      4600,
      4600
     ]
    },
    "m2_pass2.duration_log_q": {
-    "max_abs": 0.004127383232116699,
+    "max_abs": 0.005864381790161133,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m2_pass2.duration_logits": {
-    "max_abs": 0.024417877197265625,
+    "max_abs": 0.025879859924316406,
     "argmax_agree": [
-     4599,
+     4600,
      4600
     ]
    },
    "m2_pass2.spelling_logits": {
-    "max_abs": 0.02630472183227539,
+    "max_abs": 0.02701282501220703,
     "argmax_agree": [
-     4599,
+     4600,
      4600
     ]
    },
    "m2_pass2.voice_logits": {
-    "max_abs": 0.03657245635986328,
+    "max_abs": 0.07716178894042969,
     "argmax_agree": [
-     4578,
+     4587,
      4600
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 4.253040999174118,
-   "bm": 2.165479527320713,
-   "m2_pass1": 1.515333482529968,
-   "m2_pass2": 2.2400415036827326
+   "m1": 5.314958980306983,
+   "bm": 2.1386250155046582,
+   "m2_pass1": 1.4475419884547591,
+   "m2_pass2": 1.7434585024602711
   }
  },
  "ane": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.029632091522216797,
+    "max_abs": 0.038106441497802734,
     "argmax_agree": [
-     49655,
-     49662
+     49659,
+     49663
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.025882601737976074,
+    "max_abs": 0.031279563903808594,
     "argmax_agree": [
-     24795,
+     24819,
      24834
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.07054018974304199,
+    "max_abs": 0.10086250305175781,
     "argmax_agree": [
-     49381,
-     49662
+     49406,
+     49663
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.03920908272266388,
+    "max_abs": 0.048349350690841675,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subbeat_logits": {
-    "max_abs": 0.031208515167236328,
+    "max_abs": 0.03753173351287842,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.008141320198774338,
+    "max_abs": 0.007425807416439056,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.03455018997192383,
+    "max_abs": 0.05034494400024414,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.030534029006958008,
+    "max_abs": 0.03264760971069336,
     "argmax_agree": [
-     24811,
+     24826,
      24834
     ]
    },
    "bm.downbeat_logits": {
-    "max_abs": 0.0879659652709961,
+    "max_abs": 0.043248653411865234,
     "argmax_agree": [
      0,
      0
     ]
    },
    "bm.grouping_logits": {
-    "max_abs": 0.009978413581848145,
+    "max_abs": 0.007677033543586731,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.octave_logits": {
-    "max_abs": 0.006588578224182129,
+    "max_abs": 0.00995945930480957,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.written_ts_logits": {
-    "max_abs": 0.010378777980804443,
+    "max_abs": 0.01008962094783783,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "m2_pass1.onset_logits": {
-    "max_abs": 0.04509401321411133,
+    "max_abs": 0.056879520416259766,
     "argmax_agree": [
      4600,
      4600
     ]
    },
    "m2_pass1.scale_logits": {
-    "max_abs": 0.010251045227050781,
+    "max_abs": 0.019866943359375,
     "argmax_agree": [
      14,
      14
     ]
    },
    "m2_pass1.staff_logits": {
-    "max_abs": 0.03074026107788086,
+    "max_abs": 0.03347349166870117,
     "argmax_agree": [
-     4600,
+     4599,
      4600
     ]
    },
    "m2_pass2.duration_log_q": {
-    "max_abs": 0.011479973793029785,
+    "max_abs": 0.01476430892944336,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m2_pass2.duration_logits": {
-    "max_abs": 0.0661458969116211,
+    "max_abs": 0.07314538955688477,
     "argmax_agree": [
-     4597,
+     4600,
      4600
     ]
    },
    "m2_pass2.spelling_logits": {
-    "max_abs": 0.08491134643554688,
+    "max_abs": 0.07354164123535156,
     "argmax_agree": [
-     4599,
+     4600,
      4600
     ]
    },
    "m2_pass2.voice_logits": {
-    "max_abs": 0.12792444229125977,
+    "max_abs": 0.2743186950683594,
     "argmax_agree": [
-     4548,
+     4571,
      4600
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 9.94916690979153,
-   "bm": 4.869791970122606,
-   "m2_pass1": 2.061249513644725,
-   "m2_pass2": 2.7474999660626054
+   "m1": 9.348916937597096,
+   "bm": 4.769166931509972,
+   "m2_pass1": 1.8810000037774444,
+   "m2_pass2": 2.7823749696835876
   }
  },
  "all": {
   "heads": {
    "m1.event_logits": {
-    "max_abs": 0.01001119613647461,
+    "max_abs": 0.007828235626220703,
     "argmax_agree": [
-     49659,
-     49662
+     49662,
+     49663
     ]
    },
    "m1.grouping_logits": {
-    "max_abs": 0.004104971885681152,
+    "max_abs": 0.006392002105712891,
     "argmax_agree": [
-     24832,
+     24826,
      24834
     ]
    },
    "m1.ibi_logits": {
-    "max_abs": 0.01761150360107422,
+    "max_abs": 0.017568588256835938,
     "argmax_agree": [
-     49597,
-     49662
+     49609,
+     49663
     ]
    },
    "m1.phase_sc": {
-    "max_abs": 0.010529041290283203,
+    "max_abs": 0.008436949923634529,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subbeat_logits": {
-    "max_abs": 0.010547816753387451,
+    "max_abs": 0.0071604251861572266,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.subframe": {
-    "max_abs": 0.001806117594242096,
+    "max_abs": 0.001719161868095398,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.ts_change_logits": {
-    "max_abs": 0.00885772705078125,
+    "max_abs": 0.010787487030029297,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m1.written_ts_logits": {
-    "max_abs": 0.0044789910316467285,
+    "max_abs": 0.008618354797363281,
     "argmax_agree": [
-     24832,
+     24833,
      24834
     ]
    },
    "bm.downbeat_logits": {
-    "max_abs": 0.028297007083892822,
+    "max_abs": 0.0166018009185791,
     "argmax_agree": [
      0,
      0
     ]
    },
    "bm.grouping_logits": {
-    "max_abs": 0.006888866424560547,
+    "max_abs": 0.003143310546875,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.octave_logits": {
-    "max_abs": 0.002958536148071289,
+    "max_abs": 0.003140091896057129,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "bm.written_ts_logits": {
-    "max_abs": 0.007997751235961914,
+    "max_abs": 0.0028543472290039062,
     "argmax_agree": [
-     668,
-     668
+     621,
+     621
     ]
    },
    "m2_pass1.onset_logits": {
-    "max_abs": 0.04509401321411133,
+    "max_abs": 0.056879520416259766,
     "argmax_agree": [
      4600,
      4600
     ]
    },
    "m2_pass1.scale_logits": {
-    "max_abs": 0.010251045227050781,
+    "max_abs": 0.019866943359375,
     "argmax_agree": [
      14,
      14
     ]
    },
    "m2_pass1.staff_logits": {
-    "max_abs": 0.03074026107788086,
+    "max_abs": 0.03347349166870117,
     "argmax_agree": [
-     4600,
+     4599,
      4600
     ]
    },
    "m2_pass2.duration_log_q": {
-    "max_abs": 0.011479973793029785,
+    "max_abs": 0.01476430892944336,
     "argmax_agree": [
      0,
      0
     ]
    },
    "m2_pass2.duration_logits": {
-    "max_abs": 0.0661458969116211,
+    "max_abs": 0.07314538955688477,
     "argmax_agree": [
-     4597,
+     4600,
      4600
     ]
    },
    "m2_pass2.spelling_logits": {
-    "max_abs": 0.08491134643554688,
+    "max_abs": 0.07354164123535156,
     "argmax_agree": [
-     4599,
+     4600,
      4600
     ]
    },
    "m2_pass2.voice_logits": {
-    "max_abs": 0.12792444229125977,
+    "max_abs": 0.2743186950683594,
     "argmax_agree": [
-     4548,
+     4571,
      4600
     ]
    }
   },
   "nonfinite_outputs": 0,
   "median_ms": {
-   "m1": 4.997791955247521,
-   "bm": 2.7969584916718304,
-   "m2_pass1": 2.177916991058737,
-   "m2_pass2": 2.766896039247513
+   "m1": 5.611749948002398,
+   "bm": 2.0636874833144248,
+   "m2_pass1": 2.6364585501141846,
+   "m2_pass2": 2.8713959618471563
   }
  }
 }

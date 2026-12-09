@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Expected beat grids with user locks, for the app's `ReconcilerLock` test.
 
-Runs midi-to-score v0.3.0's `reconcile_beats_semi_markov(emissions, locks, config)` (the Rust DP,
-C ABI v4) on the stitched emissions recorded by `make_reference.py` (`stages.json` + `stages.f64z`,
+Runs midi-to-score v0.4.1's `reconcile_beats_semi_markov(emissions, locks, config)` (the Rust DP,
+C ABI v5) on the stitched emissions recorded by `make_reference.py` (`stages.json` + `stages.f64z`,
 including `subbeat_probs`) with the calibrated `ReconcilerConfig`, for a set of grouping, downbeat,
 beat, tempo-scale and written-time-signature locks, and writes the resulting grids to one JSON file.
 
@@ -37,8 +37,8 @@ def main() -> None:
     from scorer.m2.beatgrid_v2 import UserOverrideLock
     from scorer.m2.reconciler import ReconcilerConfig, reconcile_beats_semi_markov
 
-    if reconciler._reconcile_dp_rust is None:
-        raise SystemExit("scorer_reconciler (v0.3.0, C ABI v4 signature) is not installed")
+    if reconciler._reconcile_dp_rust is None or not reconciler._rust_supports_v4_next:
+        raise SystemExit("scorer_reconciler (v0.4.x, C ABI v5 signature with anchor_tempo) is not installed")
 
     cal = json.loads(args.config.read_text())
     rc = cal["model1"]["reconciler_config"] if "model1" in cal else cal["reconciler"]

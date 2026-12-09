@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Produce Python reference outputs of the midi-to-score pipeline for the app's sheet-music tests.
 
-Runs `score_piece_m2` of a midi-to-score v0.3.0 checkout the way `score_midi.py` does (BeatMetre
-refiner, `topk_rerank=1`, silence trimming on, `written_scale_check` off), then
-`build_musicxml_tree(..., auto_clefs=True, detect_repeats=False)`. Each input is scored in one of
+Runs `score_piece_m2` of a midi-to-score v0.4.1 checkout the way `score_midi.py` does (BeatMetre
+refiner, `topk_rerank=1`, silence trimming on, `written_scale_check` and `local_octave_repair` off),
+then `build_musicxml_tree(..., auto_clefs=True, detect_repeats=False, tidy_micro_rests=True)`. Each input is scored in one of
 two input modes, named in the fixture's `input.json`:
 
   sustain_extended  `offset_semantics=1.0`; note offsets already extended to the sounding length
@@ -26,8 +26,9 @@ Writes, per fixture, a directory with:
                       the Rust reconciler DP and grid, the opening-beat prepend, BeatMetre features,
                       predictions and refinement with its keyword arguments, Model 2 grid inputs,
                       onset decoding, the lead shift and effective grid, staves, Pass-2 features,
-                      durations, voices, key segments with their silence-gap sections, ps13
-                      spelling, pedal lines, tempo / clef segments, the returned grid); numeric
+                      the coupled duration / voice decoder with each of its passes, key segments
+                      with their silence-gap sections, ps13 spelling, the augmented-unison
+                      respelling, pedal lines, tempo / clef segments, the returned grid); numeric
                       arrays as raw-DEFLATE little-endian float64
 
 The Swift tests replay the recorded raw model outputs through the ported glue and compare it
@@ -218,7 +219,7 @@ def main() -> None:
     import scorer.musicxml as musicxml
     import scorer.pitch as pitch
     from scorer.asap_loader import parse_performance_midi
-    from scorer.m2 import beat_metre_nnx, eval_m2, reconciler, train_model1, train_model2
+    from scorer.m2 import beat_metre_nnx, eval_m2, m2_decode, reconciler, train_model1, train_model2
     from scorer.m2.beat_metre_nnx import load_beat_metre_checkpoint
     from scorer.m2.reconciler import ReconcilerConfig
     from scorer.m2.train_model1 import load_model1_checkpoint
@@ -228,11 +229,12 @@ def main() -> None:
     import xml.etree.ElementTree as ET
 
     # The Python reconciler silently falls back to its NumPy DP unless the installed Rust extension
-    # has the v0.3.0 (C ABI v4) signature; the references must come from the Rust DP.
-    if reconciler._reconcile_dp_rust is None:
-        raise SystemExit("scorer_reconciler (v0.3.0, max_ibi_delta_bins / subbeat_probs) is not installed")
+    # has the v0.4.x (C ABI v5) signature; the references must come from the Rust DP.
+    if reconciler._reconcile_dp_rust is None or not reconciler._rust_supports_v4_next:
+        raise SystemExit("scorer_reconciler (v0.4.x, anchor_tempo / missed_beat_weight) is not installed")
     rust_params = inspect.signature(reconciler._reconcile_dp_rust).parameters
-    for p in ("subbeat_probs", "max_ibi_delta_bins", "rubato_extra_cost", "subbeat_weight"):
+    for p in ("subbeat_probs", "max_ibi_delta_bins", "rubato_extra_cost", "subbeat_weight", "duration_normalize",
+              "missed_beat_weight", "anchor_tempo", "anchor_max_drift_bins", "anchor_barline_drift_bins"):
         assert p in rust_params, f"scorer_reconciler lacks {p}"
 
     model1, m1_extra = load_model1_checkpoint(args.checkpoints / "model1_beat_tracker.pkl")
@@ -240,6 +242,12 @@ def main() -> None:
     bm_model, _ = load_beat_metre_checkpoint(args.checkpoints / "beat_metre_transformer.pkl")
     # Core ML Pass 2 takes the Pass-1 input features, not a shared Pass-1 hidden state.
     assert not bool(getattr(model2.config, "shared_encoder", False)), "shared-encoder Model 2 is not supported"
+    # v0.4.0: Model 1 reads the 12 cluster-periodicity channels, BeatMetre the 96 v4 features, and
+    # Pass 2 has the full-window voice pointer (512 absolute predecessor columns + 2 specials).
+    from scorer.m2.vocab import M1_INPUT_DIM_V7
+    assert int(model1.config.input_dim) >= M1_INPUT_DIM_V7, model1.config.input_dim
+    assert int(bm_model.config.feature_dim) == 96, bm_model.config.feature_dim
+    assert bool(getattr(model2.pass2.config, "full_window_voice_pointer", False)), "expected the full-window voice pointer"
     cal = m1_extra.get("calibration", {})
 
     # The ReconcilerConfig score_piece_m2 builds from the checkpoint calibration (fields the
@@ -251,7 +259,7 @@ def main() -> None:
 
     if args.config_out:
         cfg = {
-            "source": "midi-to-score v0.3.0 checkpoints/model1_beat_tracker.pkl extra.calibration, "
+            "source": "midi-to-score v0.4.0 checkpoints/model1_beat_tracker.pkl extra.calibration, "
                       "resolved to the full ReconcilerConfig score_piece_m2 uses",
             "event_temp": float(cal.get("event_temp", 1.0)),
             "event_bias": [float(v) for v in (cal.get("event_bias") or [0.0, 0.0, 0.0])],
@@ -490,9 +498,11 @@ def main() -> None:
         return f
 
     def bm_feats(orig):
-        def f(notes, pedals, beats_sec, m1_preds=None):
-            x = orig(notes, pedals, beats_sec, m1_preds=m1_preds)
-            R().stage("bm_features", {"x": R().arr("bm_features_x", x)})
+        def f(notes, pedals, beats_sec, m1_preds=None, **kw):
+            x = orig(notes, pedals, beats_sec, m1_preds=m1_preds, **kw)
+            R().stage("bm_features", {"x": R().arr("bm_features_x", x),
+                                      "kwargs": _scalar_kwargs(_bind(orig, (notes, pedals, beats_sec), {"m1_preds": m1_preds, **kw}),
+                                                               skip=("notes", "pedals", "beats_sec", "m1_preds"))})
             return x
         return f
 
@@ -580,42 +590,99 @@ def main() -> None:
             return x
         return f
 
-    def durations(orig):
-        def f(notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, **kw):
-            dq, grace, classes = orig(notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, **kw)
+    def coupled(orig):
+        # decode_durations_and_voices_coupled: top-K duration candidates -> voice beam -> lane-aware
+        # duration refinement -> second voice pass (-> refinement again if the voices changed).
+        def f(notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, qnotes, **kw):
             r = R()
-            bound = _bind(orig, (notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace), kw)
+            bound = _bind(orig, (notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, qnotes), kw)
+            assert bound["voice_logits"] is None, "v0.4.x passes stitched voice log-probabilities"
             peds = bound["pedals"]
-            r.stage("m2_durations", {
+            vlb, vsp = bound["voice_lookback_logp"], bound["acc_v_spec"]
+            st = {
                 "grid": "m2_effective_grid",
                 "onset_beats": "m2_lead_shift_onset_beats",
                 "staff_ids": "m2_staff_ids",
                 "is_grace_in": r.arr("m2_duration_is_grace_in", is_grace),
                 "pedals": None if peds is None else _pedals_json(peds),
-                "kwargs": _scalar_kwargs(bound, skip=("notes", "grid", "pedals")),
+                "called_with": sorted(kw.keys()),
+                "kwargs": _scalar_kwargs(bound, skip=("notes", "grid", "pedals", "qnotes")),
                 "duration_logits": r.arr("m2_stitched_duration_logits", dur_logits),
                 "duration_log_q": r.arr("m2_stitched_duration_log_q", dur_log_q),
+                "acc_v_spec": r.arr("m2_stitched_v_spec", vsp),
+                "voice_lookback_logp": r.arr("m2_stitched_v_lookback", vlb),
+                "qnotes_in": _qnotes_json(qnotes),
+            }
+            r.scratch["voice_passes"] = []
+            r.scratch["lane_refines"] = []
+            dq, grace, classes = orig(notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, qnotes, **kw)
+            st.update({
                 "duration_quarters": r.arr("m2_duration_quarters", dq),
                 "is_grace": r.arr("m2_duration_is_grace", grace), "classes": r.arr("m2_duration_classes", classes),
+                "qnotes_out": _qnotes_json(qnotes),
+            })
+            r.stage("m2_coupled", st)
+            r.stage("m2_voice_passes", r.scratch.pop("voice_passes"))
+            r.stage("m2_lane_refines", r.scratch.pop("lane_refines"))
+            r.stage("m2_voices", [int(q.voice) for q in qnotes])
+            return dq, grace, classes
+        return f
+
+    def dur_candidates(orig):
+        def f(notes, grid, onset_beats, duration_logits, duration_log_q, is_grace, **kw):
+            out = orig(notes, grid, onset_beats, duration_logits, duration_log_q, is_grace, **kw)
+            r = R()
+            bound = _bind(orig, (notes, grid, onset_beats, duration_logits, duration_log_q, is_grace), kw)
+            r.stage("m2_dur_candidates", {
+                "kwargs": _scalar_kwargs(bound, skip=("notes", "grid", "pedals")),
+                **{k: r.arr(f"m2_cand_{k}", v) for k, v in out.items()},
+            })
+            return out
+        return f
+
+    def voices(orig):
+        def f(qnotes, **kw):
+            r = R()
+            bound = _bind(orig, (qnotes,), kw)
+            assert bound.get("edge_sum") is None and bound.get("edge_w") is None, "v0.4.x passes no pairwise voice edges"
+            assert bound["voice_logits"] is None
+            entry = {"qnotes": _qnotes_json(qnotes),
+                     "kwargs": _scalar_kwargs(bound, skip=("qnotes", "edge_sum", "edge_w", "acc_v_spec",
+                                                           "voice_lookback_logp", "voice_logits"))}
+            out = orig(qnotes, **kw)
+            entry["voices"] = [int(q.voice) for q in qnotes]
+            r.scratch["voice_passes"].append(entry)
+            return out
+        return f
+
+    def lane_refine(orig):
+        def f(cand_info, staff_ids, voice_ids, **kw):
+            r = R()
+            dq, grace, classes = orig(cand_info, staff_ids, voice_ids, **kw)
+            r.scratch["lane_refines"].append({
+                "voice_ids": [int(v) for v in voice_ids],
+                "kwargs": _scalar_kwargs(_bind(orig, (cand_info, staff_ids, voice_ids), kw),
+                                         skip=("cand_info", "staff_ids", "voice_ids")),
+                "duration_quarters": [float(v) for v in dq], "is_grace": [bool(v) for v in grace],
+                "classes": [int(v) for v in classes],
             })
             return dq, grace, classes
         return f
 
-    def voices(orig):
-        def f(qnotes, edge_sum=None, edge_w=None, acc_v_spec=None, **kw):
+    def aug_unisons(orig):
+        def f(notes, **kw):
             r = R()
-            bound = _bind(orig, (qnotes, edge_sum, edge_w, acc_v_spec), kw)
-            assert edge_sum is None and edge_w is None, "v0.3.0 passes no pairwise voice edges"
-            vlb = bound["voice_lookback_logp"]
-            r.stage("m2_voices_in", {
-                "qnotes": _qnotes_json(qnotes),
-                "acc_v_spec": None if acc_v_spec is None else r.arr("m2_stitched_v_spec", acc_v_spec),
-                "voice_lookback_logp": None if vlb is None else r.arr("m2_stitched_v_lookback", vlb),
-                "kwargs": _scalar_kwargs(bound, skip=("qnotes", "edge_sum", "edge_w", "acc_v_spec",
-                                                      "voice_lookback_logp")),
+            before = [[q.step, int(q.alter), int(q.octave)] for q in notes]
+            ks = kw.get("key_segments")
+            changed = orig(notes, **kw)
+            r.stage("m2_aug_unisons", {
+                "kwargs": _scalar_kwargs(_bind(orig, (notes,), kw), skip=("notes", "key_segments")),
+                "key_segments": None if ks is None else [list(s) for s in ks],
+                "spellings_in": before,
+                "spellings": [[q.step, int(q.alter), int(q.octave)] for q in notes],
+                "changed": int(changed),
             })
-            orig(qnotes, edge_sum, edge_w, acc_v_spec, **kw)
-            r.stage("m2_voices", [int(q.voice) for q in qnotes])
+            return changed
         return f
 
     def key_segments(orig):
@@ -674,7 +741,7 @@ def main() -> None:
 
     def neural_spelling(orig):
         def f(*a, **kw):
-            raise AssertionError("v0.3.0 score_piece_m2 must not use neural spelling")
+            raise AssertionError("v0.4.x score_piece_m2 must not use neural spelling")
         return f
 
     def pedals_simplify(orig):
@@ -716,8 +783,11 @@ def main() -> None:
     wrap(train_model2, "decode_staves_viterbi", staves)
     wrap(train_model2, "estimate_key_signature", key_sig)
     wrap(train_model2, "build_pass2_extra_features", pass2_extra)
-    wrap(train_model2, "decode_durations_structured", durations)
-    wrap(train_model2, "assign_voices_structured", voices)
+    wrap(train_model2, "decode_durations_and_voices_coupled", coupled)
+    wrap(m2_decode, "compute_duration_candidates", dur_candidates)
+    wrap(m2_decode, "assign_voices_structured", voices)
+    wrap(m2_decode, "refine_durations_by_voice_lane", lane_refine)
+    wrap(train_model2, "fix_simultaneous_augmented_unisons", aug_unisons)
     wrap(train_model2, "estimate_key_segments", key_segments)
     wrap(train_model2, "key_fifths_for_notes", note_kfs)
     wrap(train_model2, "spell_pitches_ps13", spelling_ps13)
@@ -767,7 +837,7 @@ def main() -> None:
         }, indent=1))
 
         meta = res.metadata
-        tree = build_musicxml_tree(res, auto_clefs=True, detect_repeats=False)
+        tree = build_musicxml_tree(res, auto_clefs=True, detect_repeats=False, tidy_micro_rests=True)
         expected = {
             "input_mode": mode,
             "beats_sec": list(map(float, grid.beats_sec)),

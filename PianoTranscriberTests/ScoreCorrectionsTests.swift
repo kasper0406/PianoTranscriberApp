@@ -1130,11 +1130,12 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// A pickup is printed as measure 0. It belongs to bar 0 and the first section (tinted with it),
     /// has no bar line of its own to split at, and its notes can start a bar. Every printed measure
     /// m from 1 is grid bar m - 1, so bar-line taps give the grid's bar lines. On `pickup_4_4` the
-    /// pickup comes from an opening beat the reconciler missed; on `lead_in_4_4` from Model 2's
-    /// lead shift.
+    /// pickup comes from an opening beat the reconciler missed (three beats with v0.4.x); on
+    /// `lead_in_4_4` from Model 2's lead shift (one beat).
     @MainActor
     func testAPickupIsMeasureZeroOfTheFirstSection() async throws {
-        for name in ["pickup_4_4", "lead_in_4_4"] {
+        var closingBarLineCovered = false
+        for (name, pickup) in [("pickup_4_4", 3), ("lead_in_4_4", 1)] {
             let input = try fixtureInput(name)
             let engine = SheetMusicEngine(computeUnits: .cpuOnly)
             let model = SheetMusicModel(stored: nil, score: { c, progress in
@@ -1146,8 +1147,8 @@ final class ScoreCorrectionsTests: XCTestCase {
             let result = sheet.result
             let grid = result.grid
             let layout = MusicXMLWriter.buildLayout(result)
-            XCTAssertEqual(grid.pickupBeats, 1, "\(name): the case this covers")
-            XCTAssertEqual(result.pickupQuarters, 1, name)
+            XCTAssertEqual(grid.pickupBeats, pickup, "\(name): the case this covers")
+            XCTAssertEqual(result.pickupQuarters, Double(pickup), name)
             XCTAssertTrue(sheet.document.contains("<measure number=\"0\" implicit=\"yes\">"), name)
             XCTAssertEqual(model.firstMeasureNumber, 0, "\(name): measure 0 is the pickup")
             XCTAssertEqual(model.documentMeasureCount, layout.lastMeasure + 1, name)
@@ -1158,8 +1159,8 @@ final class ScoreCorrectionsTests: XCTestCase {
             XCTAssertEqual(model.sectionIndex(containingBar: 0), 0, name)
             XCTAssertEqual(model.measureIndices(of: first).lowerBound, 0, "\(name): the pickup is tinted with the first section")
             XCTAssertEqual(model.measureIndices(of: model.sections.last!).upperBound, layout.lastMeasure, "\(name): up to the last measure")
-            // The strip ends at the last printed measure, not at the grid's closing bar line.
-            XCTAssertEqual(grid.downbeatsSec.count, layout.lastMeasure + 1, "\(name): the case this covers")
+            // The strip ends at the last printed measure, not at the grid's closing bar line (when it has one).
+            if grid.downbeatsSec.count == layout.lastMeasure + 1 { closingBarLineCovered = true }
             XCTAssertEqual(model.sections.last?.lastMeasure, layout.lastMeasure, name)
             XCTAssertEqual(model.sections.last?.endBar, layout.lastMeasure, name)
             let pickupNotes = result.notes.filter { $0.measure == 0 }
@@ -1183,6 +1184,7 @@ final class ScoreCorrectionsTests: XCTestCase {
             XCTAssertEqual(onset.seconds, note.onsetSec)
             XCTAssertFalse(onset.startsBar, name)
         }
+        XCTAssertTrue(closingBarLineCovered, "a grid with a closing bar line after the last printed measure is covered")
     }
 
     /// With a lead shift the printed grid has a beat before the grid the reconciler and BeatMetre
