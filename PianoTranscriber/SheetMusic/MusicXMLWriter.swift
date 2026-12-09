@@ -2,11 +2,11 @@
 //  MusicXMLWriter.swift
 //  PianoTranscriber
 //
-//  Grand-staff MusicXML 3.1 export, ported from midi-to-score v0.3.0 `scorer/musicxml.py`
-//  (`build_musicxml_tree(result, auto_clefs=True, detect_repeats=False)` + `export_musicxml`) for the
-//  result `score_piece_m2` returns: a legacy `BeatGrid` (downbeats, no metre segments) plus the
-//  metre, metre-QPB, pickup, key and tempo segments as metadata. Repeat folding (opt-in upstream)
-//  is not ported. The output is byte-identical to Python's `ElementTree` serialisation after
+//  Grand-staff MusicXML 3.1 export, ported from midi-to-score v0.4.1 `scorer/musicxml.py`
+//  (`build_musicxml_tree(result, auto_clefs=True, detect_repeats=False, tidy_micro_rests=True)` +
+//  `export_musicxml`) for the result `score_piece_m2` returns: a legacy `BeatGrid` (downbeats, no metre
+//  segments) plus the metre, metre-QPB, pickup, key and tempo segments as metadata. Repeat folding
+//  (opt-in upstream) is not ported. The output is byte-identical to Python's `ElementTree` serialisation after
 //  `ET.indent(space="  ")`.
 //
 
@@ -103,7 +103,7 @@ enum MusicXMLWriter {
 
     /// `_DIV_TO_SYMBOL`; `timeModification` is (3, 2) for the triplet values.
     private static let divToSymbol: [Int: (type: String, dots: Int, timeModification: (Int, Int)?)] = [
-        96: ("whole", 0, nil), 72: ("half", 1, nil), 48: ("half", 0, nil), 36: ("quarter", 1, nil),
+        144: ("whole", 1, nil), 96: ("whole", 0, nil), 72: ("half", 1, nil), 48: ("half", 0, nil), 36: ("quarter", 1, nil),
         24: ("quarter", 0, nil), 18: ("eighth", 1, nil), 16: ("quarter", 0, (3, 2)), 12: ("eighth", 0, nil),
         9: ("16th", 1, nil), 8: ("eighth", 0, (3, 2)), 6: ("16th", 0, nil), 4: ("16th", 0, (3, 2)),
         3: ("32nd", 0, nil), 2: ("32nd", 0, (3, 2)), 1: ("64th", 0, (3, 2)),
@@ -111,7 +111,8 @@ enum MusicXMLWriter {
     private static func symbol(_ dur: Int) -> (type: String, dots: Int, timeModification: (Int, Int)?) {
         divToSymbol[dur] ?? ("quarter", 0, nil)
     }
-    static let decomposeOrder = [96, 72, 48, 36, 24, 18, 12, 9, 8, 6, 4, 3, 2, 1]
+    /// `_DECOMPOSE_ORDER` (a dotted whole, 144, only where `allowedDecomposeOrder` permits it).
+    static let decomposeOrder = [144, 96, 72, 48, 36, 24, 18, 12, 9, 8, 6, 4, 3, 2, 1]
     /// `_TYPE_TO_BEAM_DEPTH`.
     private static let typeToBeamDepth = ["eighth": 1, "16th": 2, "32nd": 3, "64th": 4]
 
@@ -125,15 +126,110 @@ enum MusicXMLWriter {
         ("F", 1), ("G", 0), ("A", -1), ("A", 0), ("B", -1), ("B", 0),
     ]
 
-    /// `_decompose_divs`: any positive duration (divisions = 24) as legal note/rest values.
-    static func decompose(_ total: Int) -> [Int] {
+    /// `_decompose_divs`: any positive duration (divisions = 24) greedily as values of `allowed`
+    /// (default: `_DECOMPOSE_ORDER` without the dotted whole), 1 where none fits.
+    static func decompose(_ total: Int, allowed: [Int]? = nil) -> [Int] {
+        let order = allowed ?? Array(decomposeOrder.dropFirst())
         var rem = total
         var out: [Int] = []
         while rem > 0 {
-            for d in decomposeOrder where d <= rem {
-                out.append(d)
-                rem -= d
-                break
+            let d = order.first { $0 <= rem } ?? 1
+            out.append(d)
+            rem -= d
+        }
+        return out
+    }
+
+    /// `_allowed_decompose_order`: no whole in compound or /8, /16 metres, no half in dotted-beat metres
+    /// (beat 36 or 18 divisions), no quarter with an 18-division beat; a dotted whole only when allowed.
+    static func allowedDecomposeOrder(_ ts: TimeSignature, beatDivs: Int, allowDottedWhole: Bool = false) -> [Int] {
+        let compoundOrShort = ts.isCompound || ts.denominator == 8 || ts.denominator == 16
+        let allowHalf = beatDivs != 18 && beatDivs != 36
+        let allowQuarter = beatDivs != 18
+        return decomposeOrder.filter { d in
+            (d != 144 || allowDottedWhole) && (d != 96 || !compoundOrShort) && (d != 48 || allowHalf) && (d != 24 || allowQuarter)
+        }
+    }
+
+    /// `_decompose_span_for_metre`: `[start, end)` of a measure as `(onset, duration)` values that respect
+    /// the metre (whole-bar values, strong mid-bar splits, beat boundaries shifted by `phaseOffset` in a
+    /// trimmed pickup, simple-metre syncopations and quarter-note triplets kept whole).
+    static func decomposeSpanForMetre(_ start: Int, _ end: Int, ts: TimeSignature, beatDivs: Int, mLen: Int,
+                                      isRest: Bool = false, isPickup: Bool = false, phaseOffset: Int = 0) -> [(Int, Int)] {
+        let a0 = start, b0 = end
+        if b0 <= a0 { return [] }
+        let bDivs = max(1, beatDivs)
+        let ph = phaseOffset
+        let num = ts.numerator, den = ts.denominator
+        let compoundOrShort = ts.isCompound || den == 8 || den == 16
+
+        if !isPickup {
+            if a0 == 0 && b0 == 144 && mLen == 144 && ((num, den) == (12, 8) || (num, den) == (6, 4) || (num, den) == (3, 2)) {
+                return [(0, 144)]
+            }
+            if a0 == 0 && b0 == 96 && mLen == 96 && !compoundOrShort { return [(0, 96)] }
+            if a0 == 0 && b0 == 72 && mLen == 96 && num == 4 && den == 4 { return [(0, 72)] }
+        }
+
+        var strongSplits: [Int] = []
+        if !isPickup {
+            if ((num, den) == (4, 4) || (num, den) == (2, 2)) && mLen == 96 {
+                strongSplits = [48]
+            } else if ((num, den) == (12, 8) || (num, den) == (6, 4)) && mLen == 144 {
+                strongSplits = [72]
+            } else if (num, den) == (5, 4) && mLen == 120 {
+                strongSplits = [72]
+            } else if (num, den) == (4, 2) && mLen == 192 {
+                strongSplits = [96]
+            }
+        }
+        var subSpans: [(Int, Int)] = []
+        var cur = a0
+        for sp in strongSplits where cur < sp && sp < b0 {
+            subSpans.append((cur, sp))
+            cur = sp
+        }
+        subSpans.append((cur, b0))
+
+        let baseOrder = allowedDecomposeOrder(ts, beatDivs: bDivs)
+        let baseSet = Set(baseOrder)
+        var out: [(Int, Int)] = []
+        for (subA, subB) in subSpans {
+            var pos = subA
+            let absSubEndM1 = (subB - 1) + ph
+            while pos < subB {
+                let rem = subB - pos
+                let absPos = pos + ph
+                let sameHalf = floorDiv(absPos, 48) == floorDiv(absSubEndM1, 48)
+                if (bDivs == 24 || bDivs == 48) && rem == 16 && floorMod(absPos, 8) == 0 && (bDivs == 24 || sameHalf) {
+                    out.append((pos, 16))
+                    pos += 16
+                    continue
+                }
+                let intoBeat = floorMod(absPos, bDivs)
+                if intoBeat != 0 {
+                    if !isRest && (bDivs == 24 || bDivs == 48) && sameHalf && floorMod(absPos, 24) == 12 && rem == 24 {
+                        out.append((pos, rem))
+                        pos += rem
+                        continue
+                    }
+                    for d in decompose(min(rem, bDivs - intoBeat), allowed: baseOrder) {
+                        out.append((pos, d))
+                        pos += d
+                    }
+                } else {
+                    let allowDW = !isPickup && pos == 0 && subB == mLen && mLen == 144
+                    let order = allowDW ? allowedDecomposeOrder(ts, beatDivs: bDivs, allowDottedWhole: true) : baseOrder
+                    if baseSet.contains(rem) || (allowDW && rem == 144) {
+                        out.append((pos, rem))
+                        pos += rem
+                    } else {
+                        for d in decompose(rem > bDivs ? (rem / bDivs) * bDivs : rem, allowed: order) {
+                            out.append((pos, d))
+                            pos += d
+                        }
+                    }
+                }
             }
         }
         return out
@@ -150,6 +246,9 @@ enum MusicXMLWriter {
 
     /// Python `int(round(x))`.
     @inline(__always) static func pyRoundInt(_ x: Double) -> Int { Int(roundHalfEven(x)) }
+
+    /// Python `round(x, 4)` (correctly rounded decimal).
+    static func pyRound4(_ x: Double) -> Double { Double(String(format: "%.4f", x))! }
 
     /// A quarter-note position or length in divisions, `int(round(q * DIVISIONS_PER_QUARTER))`.
     @inline(__always) static func divs(_ quarters: Double) -> Int { pyRoundInt(quarters * Double(divisionsPerQuarter)) }
@@ -183,22 +282,24 @@ enum MusicXMLWriter {
 
     // MARK: - Measure layout and chord records
 
-    /// `_MeasureNoteSeg`; `voice` is the note's voice lane (`_resolve_same_onset_voice_lanes`).
+    /// `_MeasureNoteSeg`; `voice` is the note's voice lane (`_resolve_same_onset_voice_lanes`, then
+    /// overflow lanes from `chordRecords`).
     final class Segment {
         var measure: Int
         var onsetDiv: Int
         var globalOnsetDiv: Int
         var durDiv: Int
         let pitch: Int
-        let step: String
-        let alter: Int
-        let octave: Int
+        var step: String
+        var alter: Int
+        var octave: Int
         let staff: Int
-        let voice: Int
+        var voice: Int
         let tieGroupID: Int
         var tieStart = false
         var tieStop = false
         var accidental: String?
+        var staccato = false
 
         init(measure: Int, onsetDiv: Int, globalOnsetDiv: Int, durDiv: Int, note: QuantizedNote, voice: Int,
              spelling: (step: String, alter: Int, octave: Int), tieGroupID: Int) {
@@ -214,15 +315,47 @@ enum MusicXMLWriter {
             self.voice = voice
             self.tieGroupID = tieGroupID
         }
+
+        private init(copying s: Segment) {
+            measure = s.measure
+            onsetDiv = s.onsetDiv
+            globalOnsetDiv = s.globalOnsetDiv
+            durDiv = s.durDiv
+            pitch = s.pitch
+            step = s.step
+            alter = s.alter
+            octave = s.octave
+            staff = s.staff
+            voice = s.voice
+            tieGroupID = s.tieGroupID
+            tieStart = s.tieStart
+            tieStop = s.tieStop
+            accidental = s.accidental
+            staccato = s.staccato
+        }
+
+        /// `_clone_seg`.
+        func clone(onsetDiv: Int? = nil, globalOnsetDiv: Int? = nil, durDiv: Int? = nil, voice: Int? = nil,
+                   tieStart: Bool? = nil, tieStop: Bool? = nil, staccato: Bool? = nil) -> Segment {
+            let c = Segment(copying: self)
+            if let onsetDiv { c.onsetDiv = onsetDiv }
+            if let globalOnsetDiv { c.globalOnsetDiv = globalOnsetDiv }
+            if let durDiv { c.durDiv = durDiv }
+            if let voice { c.voice = voice }
+            if let tieStart { c.tieStart = tieStart }
+            if let tieStop { c.tieStop = tieStop }
+            if let staccato { c.staccato = staccato }
+            return c
+        }
     }
 
     /// `_MeasureGraceNote`.
     final class GraceNote {
         let onsetSec: Double
         let pitch: Int
-        let step: String
-        let alter: Int
-        let octave: Int
+        var step: String
+        var alter: Int
+        var octave: Int
         let voice: Int
         let orderIndex: Int
         var accidental: String?
@@ -244,7 +377,8 @@ enum MusicXMLWriter {
         var notes: [Segment]
     }
 
-    /// `_MeasureLayout`: measure m spans divisions `[starts[m], ends[m])`; measure 0 is a pickup.
+    /// `_MeasureLayout`: measure m spans divisions `[starts[m], ends[m])`; measure 0 is a pickup, which
+    /// starts at its first note (`pickupPhaseDiv`, 0 when untrimmed).
     struct MeasureLayout: Equatable {
         var firstMeasure: Int
         var lastMeasure: Int
@@ -252,13 +386,38 @@ enum MusicXMLWriter {
         var ends: [Int: Int]
         var timeSignatures: [Int: TimeSignature]
         var totalDivs: Int
+        var beatDivs: [Int: Int] = [:]
+        var tempoQPB: [Int: Double] = [:]
+        var gridQPB: [Int: Double] = [:]
+        var pickupPhaseDiv = 0
 
         func bounds(_ m: Int) -> (Int, Int) { (starts[m]!, ends[m]!) }
         func length(_ m: Int) -> Int { ends[m]! - starts[m]! }
 
+        /// `beat_divs_for`.
+        func beatDivs(for m: Int) -> Int {
+            if let b = beatDivs[m] { return max(1, b) }
+            return max(1, MusicXMLWriter.divs(timeSignatures[m]!.quartersPerBeat))
+        }
+
+        /// `tempo_qpb_for`: the quarters per beat of the metronome mark.
+        func tempoQPB(for m: Int) -> Double {
+            if let q = tempoQPB[m] { return pyMax(0.0625, q) }
+            return pyMax(0.0625, timeSignatures[m]!.quartersPerBeat)
+        }
+
+        /// `grid_qpb_for`: the quarters per beat the grid's beats tick at.
+        func gridQPB(for m: Int) -> Double {
+            if let q = gridQPB[m] { return pyMax(0.0625, q) }
+            return tempoQPB(for: m)
+        }
+
+        /// `phase_offset_for`.
+        func phaseOffset(for m: Int) -> Int { m == 0 ? pickupPhaseDiv : 0 }
+
         /// `div_to_measure_rel`.
         func measureAndOffset(_ d: Int) -> (measure: Int, offset: Int) {
-            let dc = max(0, min(totalDivs, d))
+            let dc = max(starts[firstMeasure]!, min(totalDivs, d))
             if dc == totalDivs { return (lastMeasure, length(lastMeasure)) }
             var lo = firstMeasure, hi = lastMeasure
             while lo < hi {
@@ -270,7 +429,10 @@ enum MusicXMLWriter {
     }
 
     /// A (measure, staff, voice lane) key.
-    struct MSV: Hashable { var measure: Int, staff: Int, voice: Int }
+    struct MSV: Hashable, Comparable {
+        var measure: Int, staff: Int, voice: Int
+        static func < (a: MSV, b: MSV) -> Bool { (a.measure, a.staff, a.voice) < (b.measure, b.staff, b.voice) }
+    }
     private struct TieKey: Hashable { var group: Int, pitch: Int, staff: Int, voice: Int }
     /// Grace notes of one (measure, staff, voice) by onset in the measure.
     typealias GraceOnsets = [Int: [GraceNote]]
@@ -283,41 +445,28 @@ enum MusicXMLWriter {
         return segments[segments.count - 1].timeSignature
     }
 
-    /// `_build_with_lens` inside `_build_measure_layout`: a pickup of `pickupDivs`, then measure m
-    /// of `lengths[m]` divisions (default: the nominal length of bar m - 1's time signature) until
-    /// `maxEnd` is covered.
-    private static func layout(pickupDivs: Int, lengths: [Int: Int]?, maxEnd: Int, ts0: TimeSignature,
-                               segments: [(startBar: Int, endBar: Int, timeSignature: TimeSignature)],
-                               fallback: TimeSignature) -> MeasureLayout {
-        var starts: [Int: Int] = [:], ends: [Int: Int] = [:], sigs: [Int: TimeSignature] = [:]
-        var cur = 0
-        let firstMeasure: Int
-        if pickupDivs > 0 {
-            starts[0] = 0
-            ends[0] = pickupDivs
-            sigs[0] = ts0
-            cur = pickupDivs
-            firstMeasure = 0
-        } else {
-            firstMeasure = 1
+    /// `_sync_time_sig_for_measure_length`: the written time signature of a bar of `mLen` divisions
+    /// whose nominal metre has another length (a local `<time>` for an irregular bar).
+    static func syncTimeSignature(_ mLen: Int, nominal ts: TimeSignature) -> TimeSignature {
+        let nomLen = max(1, divs(ts.quartersPerBar))
+        if mLen == nomLen || mLen <= 0 { return ts }
+        if ts.isCompound || ts.denominator == 8 || ts.denominator == 16 {
+            if ts.denominator == 8 {
+                if mLen % 36 == 0 && mLen >= 36 { return TimeSignature(3 * (mLen / 36), 8) }
+                if mLen % 12 == 0 && mLen >= 12 { return TimeSignature(mLen / 12, 8) }
+            } else if ts.denominator == 16 && mLen % 6 == 0 && mLen >= 6 {
+                return TimeSignature(mLen / 6, 16)
+            }
         }
-        var m = 1
-        while true {
-            let ts = timeSignature(forBar: m - 1, segments: segments, fallback: fallback)
-            let nominal = max(1, divs(ts.quartersPerBar))
-            let len = lengths?[m] ?? nominal
-            starts[m] = cur
-            ends[m] = cur + len
-            sigs[m] = ts
-            cur += len
-            if cur >= maxEnd { break }
-            m += 1
-        }
-        return MeasureLayout(firstMeasure: firstMeasure, lastMeasure: m, starts: starts, ends: ends,
-                             timeSignatures: sigs, totalDivs: cur)
+        if ts.denominator == 2 && mLen % 48 == 0 && mLen >= 48 { return TimeSignature(mLen / 48, 2) }
+        if mLen % 24 == 0 && mLen >= 24 { return TimeSignature(mLen / 24, 4) }
+        if mLen % 12 == 0 && mLen >= 12 { return TimeSignature(mLen / 12, 8) }
+        if mLen % 6 == 0 && mLen >= 6 { return TimeSignature(mLen / 6, 16) }
+        if mLen % 3 == 0 && mLen >= 3 { return TimeSignature(mLen / 3, 32) }
+        return ts
     }
 
-    /// The bar lengths `_build_measure_layout` reads from a legacy grid's downbeats (its "Priority 3"):
+    /// The bar lengths `_build_measure_layout` reads from a legacy grid's downbeats in the display pulse:
     /// measure m (from 1) spans downbeat m - 1 to downbeat m, `db_beats * qpb` quarters with the
     /// quarters per beat of bar m - 1. Nil with fewer than two downbeats.
     static func downbeatBarLengths(_ grid: BeatGrid, qpbSegments: [(startBar: Int, endBar: Int, quartersPerBeat: Double)])
@@ -335,17 +484,27 @@ enum MusicXMLWriter {
         return lengths
     }
 
+    /// A (metre, pulse) regime of `_build_measure_layout`'s display-pulse check: numerator, denominator,
+    /// quarters per beat rounded to 4 places.
+    private struct Regime: Hashable { var numerator: Int, denominator: Int, qpb: Double }
+    /// A regime and the beats between the bar's downbeats.
+    private struct BarSignature: Equatable { var regime: Regime, downbeatBeats: Int }
+
     /// `_build_measure_layout` for the result `score_piece_m2` returns (`metadata["metre_segments"]` is
     /// `grid.measureTimeSignatures`, `metadata["metre_qpb_segments"]` is `metreQPBSegments`,
-    /// `metadata["pickup_quarters"]` is `pickupQuarters`, the beat grid a legacy `BeatGrid`): a pickup,
-    /// then bars between the grid's downbeats, then nominal bars to the end of the last note.
+    /// `metadata["pickup_quarters"]` is `pickupQuarters`, no `bar_start_quarters`, the beat grid a legacy
+    /// `BeatGrid`): a pickup (trimmed to its first note, dropped when silent), then bars between the grid's
+    /// downbeats (in the display pulse or the nominal one, whichever places the notes in their measures),
+    /// then nominal bars to the end of the last note. Irregular bars get a matching time signature.
     static func buildLayout(_ result: ScoreResult) -> MeasureLayout {
-        let segments = result.grid.measureTimeSignatures
-        let fallback = result.grid.timeSignature
+        let grid = result.grid
+        let segments = grid.measureTimeSignatures
+        let fallback = grid.timeSignature
+        let qpbSegments: [(startBar: Int, endBar: Int, quartersPerBeat: Double)] =
+            result.metreQPBSegments.map { ($0.startBar, $0.endBar, pyMax(0.0625, $0.quartersPerBeat)) }
         let ts0 = timeSignature(forBar: 0, segments: segments, fallback: fallback)
-        let pickupDivs = divs(result.pickupQuarters)
-        let hasPickup = pickupDivs > 0 && (!result.notes.isEmpty || !result.pedalLines.isEmpty)
-        let effPickup = hasPickup ? pickupDivs : 0
+        let qpb0 = quartersPerBeat(forBar: 0, defaultQPB: ts0.quartersPerBeat, segments: qpbSegments)
+        let pickupBeats = grid.pickupBeats
 
         var maxEnd = 0
         for nt in result.notes {
@@ -353,32 +512,259 @@ enum MusicXMLWriter {
             // A grace note takes no time; +1 makes the bar it lands on at a downbeat exist.
             maxEnd = max(maxEnd, nt.isGrace ? on + 1 : on + max(1, divs(nt.durationQuarter)))
         }
-        func build(_ lengths: [Int: Int]?) -> MeasureLayout {
-            layout(pickupDivs: effPickup, lengths: lengths, maxEnd: maxEnd, ts0: ts0, segments: segments, fallback: fallback)
+
+        // `_resolve_pickup_bounds` (`pickup_quarters` is always given): a pickup with notes or a pedal
+        // starts at its first note; a silent one is skipped.
+        let puDivs = divs(result.pickupQuarters)
+        let puOnsets = puDivs > 0 ? result.notes.map { max(0, divs($0.onsetQuarter)) }.filter { $0 < puDivs } : []
+        let hasPuPedal = puDivs > 0 && result.pedalLines.contains { divs($0.offsetQuarter) > 0 && divs($0.onsetQuarter) < puDivs }
+        let hasPickup = puDivs > 0 && (!puOnsets.isEmpty || hasPuPedal)
+        let effPickup = hasPickup ? puDivs : 0
+        let silentPickupSkip = puDivs > 0 && !hasPickup ? puDivs : 0
+        var pickupTrim = 0
+        if effPickup > 0, let minOn = puOnsets.min(), 0 < minOn && minOn < effPickup { pickupTrim = minOn }
+
+        let nBeats = grid.beatsSec.count
+        let downbeats = Array(Set(grid.downbeatIndices.filter { $0 >= 0 && $0 < nBeats })).sorted()
+
+        func build(_ lengths: [Int: Int]?, nomByBar: [Int: Bool]? = nil, nomByRegime: [Regime: Bool]? = nil) -> MeasureLayout {
+            func barUsesNominal(_ bar: Int, _ ts: TimeSignature, _ qpb: Double) -> Bool {
+                if let v = nomByBar?[bar] { return v }
+                if let v = nomByRegime?[Regime(numerator: ts.numerator, denominator: ts.denominator, qpb: pyRound4(qpb))] { return v }
+                return false
+            }
+            var starts: [Int: Int] = [:], ends: [Int: Int] = [:], sigs: [Int: TimeSignature] = [:]
+            var beatDivsMap: [Int: Int] = [:], tempoQPBMap: [Int: Double] = [:], gridQPBMap: [Int: Double] = [:]
+
+            let rawPickup = effPickup > 0 ? effPickup : silentPickupSkip
+            var pickupUsesNominal: Bool?
+            var pickupGridQ = barUsesNominal(1, ts0, qpb0) ? ts0.quartersPerBeat : qpb0
+            if pickupBeats > 0 && rawPickup > 0 && abs(qpb0 - ts0.quartersPerBeat) > 1e-4 {
+                let errNominal = abs(rawPickup - divs(Double(pickupBeats) * ts0.quartersPerBeat))
+                let errQPB = abs(rawPickup - divs(Double(pickupBeats) * qpb0))
+                if errNominal < errQPB {
+                    pickupGridQ = ts0.quartersPerBeat
+                    pickupUsesNominal = true
+                } else if errQPB < errNominal {
+                    pickupGridQ = qpb0
+                    pickupUsesNominal = false
+                }
+            }
+            gridQPBMap[0] = pickupGridQ
+
+            var cur = silentPickupSkip
+            let firstMeasure: Int
+            if effPickup > 0 {
+                starts[0] = pickupTrim
+                ends[0] = effPickup
+                sigs[0] = ts0
+                beatDivsMap[0] = max(1, divs(qpb0))
+                tempoQPBMap[0] = qpb0
+                cur = effPickup
+                firstMeasure = 0
+            } else {
+                firstMeasure = 1
+            }
+            var m = 1
+            while true {
+                let nomTS = timeSignature(forBar: m - 1, segments: segments, fallback: fallback)
+                let nomLen = max(1, divs(nomTS.quartersPerBar))
+                let mLen = lengths?[m] ?? nomLen
+                let effTS = syncTimeSignature(mLen, nominal: nomTS)
+                starts[m] = cur
+                ends[m] = cur + mLen
+                sigs[m] = effTS
+                let nomQPB = quartersPerBeat(forBar: m - 1, defaultQPB: nomTS.quartersPerBeat, segments: qpbSegments)
+                tempoQPBMap[m] = nomQPB
+                var gridQ = barUsesNominal(m, nomTS, nomQPB) ? nomTS.quartersPerBeat : nomQPB
+                if downbeats.count < 2, let nominal = pickupUsesNominal,
+                   nomTS.numerator == ts0.numerator && nomTS.denominator == ts0.denominator {
+                    gridQ = nominal ? nomTS.quartersPerBeat : nomQPB
+                }
+                if let lengths, lengths[m] != nil, m < downbeats.count, abs(nomQPB - nomTS.quartersPerBeat) > 1e-4,
+                   pyRoundInt(nomTS.quartersPerBar / pyMax(0.0625, nomQPB)) != nomTS.beatsPerBar {
+                    let dbBeats = downbeats[m] - downbeats[m - 1]
+                    if dbBeats > 0 {
+                        let errNominal = abs(mLen - divs(Double(dbBeats) * nomTS.quartersPerBeat))
+                        let errQPB = abs(mLen - divs(Double(dbBeats) * nomQPB))
+                        if errNominal < errQPB {
+                            gridQ = nomTS.quartersPerBeat
+                        } else if errQPB < errNominal {
+                            gridQ = nomQPB
+                        }
+                    }
+                }
+                gridQPBMap[m] = gridQ
+                let qpbM: Double
+                if effTS.numerator != nomTS.numerator || effTS.denominator != nomTS.denominator {
+                    let compoundOrShort = nomTS.isCompound || nomTS.denominator == 8 || nomTS.denominator == 16
+                    if compoundOrShort && effTS.denominator == 8 && mLen % 36 == 0 {
+                        qpbM = 1.5
+                    } else if compoundOrShort && effTS.denominator == 16 && mLen % 18 == 0 {
+                        qpbM = 0.75
+                    } else {
+                        qpbM = effTS.quartersPerBeat
+                    }
+                } else {
+                    qpbM = nomQPB
+                }
+                beatDivsMap[m] = max(1, divs(qpbM))
+                cur += mLen
+                if cur >= maxEnd { break }
+                m += 1
+            }
+            return MeasureLayout(firstMeasure: firstMeasure, lastMeasure: m, starts: starts, ends: ends, timeSignatures: sigs,
+                                 totalDivs: cur, beatDivs: beatDivsMap, tempoQPB: tempoQPBMap, gridQPB: gridQPBMap,
+                                 pickupPhaseDiv: pickupTrim)
         }
 
-        guard let lengths = downbeatBarLengths(result.grid, qpbSegments: result.metreQPBSegments) else { return build(nil) }
-        let explicit = build(lengths)
-        let nominal = build(nil)
-        if explicit == nominal { return explicit }
-        let mixedMetre = Set(segments.map { [$0.timeSignature.numerator, $0.timeSignature.denominator] }).count > 1
-        if !mixedMetre { return explicit }
+        // Per bar between downbeats: its length in the display pulse (metre QPB) and in the nominal pulse
+        // of its time signature. Where they differ, choose per run of like bars the pulse that places the
+        // notes in their measures.
+        var candQPB: [Int: Int] = [:], candNominal: [Int: Int] = [:]
+        var nomByBar: [Int: Bool] = [:], nomByRegime: [Regime: Bool] = [:]
+        if downbeats.count >= 2 {
+            var barSignature: [Int: BarSignature] = [:]
+            var barNominalLen: [Int: Int] = [:]
+            var hasOverride = false
+            for mIdx in 1..<downbeats.count {
+                let bar0 = mIdx - 1
+                let dbBeats = downbeats[mIdx] - downbeats[mIdx - 1]
+                if dbBeats <= 0 { continue }
+                let ts = timeSignature(forBar: bar0, segments: segments, fallback: fallback)
+                let qpb = quartersPerBeat(forBar: bar0, defaultQPB: ts.quartersPerBeat, segments: qpbSegments)
+                barSignature[mIdx] = BarSignature(regime: Regime(numerator: ts.numerator, denominator: ts.denominator,
+                                                                 qpb: pyRound4(qpb)), downbeatBeats: dbBeats)
+                barNominalLen[mIdx] = divs(ts.quartersPerBar)
+                candQPB[mIdx] = max(1, divs(Double(dbBeats) * qpb))
+                if abs(qpb - ts.quartersPerBeat) > 1e-4 && pyRoundInt(ts.quartersPerBar / pyMax(0.0625, qpb)) != ts.beatsPerBar {
+                    candNominal[mIdx] = max(1, divs(Double(dbBeats) * ts.quartersPerBeat))
+                    hasOverride = true
+                } else {
+                    candNominal[mIdx] = candQPB[mIdx]
+                }
+            }
 
-        // Mixed metre: keep the downbeats unless the notes' measures agree better with nominal bars.
-        var explicitMatches = 0, nominalMatches = 0
-        for nt in result.notes where nt.measure >= 0 {
-            let on = max(0, divs(nt.onsetQuarter))
-            if explicit.measureAndOffset(on).measure == nt.measure { explicitMatches += 1 }
-            if nominal.measureAndOffset(on).measure == nt.measure { nominalMatches += 1 }
+            if !candQPB.isEmpty && hasOverride {
+                var runs: [(signature: BarSignature, bars: [Int])] = []
+                var curSig: BarSignature?
+                var curBars: [Int] = []
+                for mIdx in candQPB.keys.sorted() {
+                    if candNominal[mIdx] == candQPB[mIdx] {
+                        if !curBars.isEmpty, let s = curSig {
+                            runs.append((s, curBars))
+                            curSig = nil
+                            curBars = []
+                        }
+                        continue
+                    }
+                    let sig = barSignature[mIdx]!
+                    if curSig == sig {
+                        curBars.append(mIdx)
+                    } else {
+                        if !curBars.isEmpty, let s = curSig { runs.append((s, curBars)) }
+                        curSig = sig
+                        curBars = [mIdx]
+                    }
+                }
+                if !curBars.isEmpty, let s = curSig { runs.append((s, curBars)) }
+
+                // No explicit bar starts, so every run is free.
+                var best = [Bool](repeating: false, count: runs.count)
+                if !runs.isEmpty {
+                    var noteSpans: [(on: Int, end: Int, measure: Int)] = []
+                    for nt in result.notes where nt.measure >= 0 {
+                        let on = max(0, divs(nt.onsetQuarter))
+                        noteSpans.append((on, on + max(1, divs(nt.durationQuarter)), nt.measure))
+                    }
+                    let hasOpenFinalBar = downbeats.count >= 2 && downbeats[downbeats.count - 1] < nBeats - 1
+                    let maxDeclaredMeasure = candQPB.keys.max()! + (hasOpenFinalBar ? 1 : 0)
+
+                    func score(_ choices: [Bool]) -> (Int, Int, Int, Int) {
+                        var barMap: [Int: Bool] = [:], regimeMap: [Regime: Bool] = [:]
+                        for (r, run) in runs.enumerated() {
+                            regimeMap[run.signature.regime] = choices[r]
+                            for b in run.bars { barMap[b] = choices[r] }
+                        }
+                        var lengths: [Int: Int] = [:]
+                        for (mI, q) in candQPB { lengths[mI] = barMap[mI] ?? false ? candNominal[mI]! : q }
+                        let barHits = lengths.filter { abs($0.value - barNominalLen[$0.key]!) <= 1 }.count
+                        let lay = build(lengths, nomByBar: barMap, nomByRegime: regimeMap)
+                        let validBounds = barHits > 0 || (maxEnd > 0 && maxEnd == lengths.values.reduce(0, +))
+                        let noOverflow = lay.lastMeasure <= maxDeclaredMeasure && validBounds ? 1 : 0
+                        var fullHits = 0, noteHits = 0
+                        for span in noteSpans where lay.measureAndOffset(span.on).measure == span.measure {
+                            noteHits += 1
+                            if span.measure >= 1 && span.end <= lay.ends[span.measure]! { fullHits += 1 }
+                        }
+                        return (noteHits, noOverflow, barHits, fullHits)
+                    }
+
+                    if runs.count <= 6 {
+                        var bestScore: (Int, Int, Int, Int)?
+                        for mask in 0..<(1 << runs.count) {
+                            let trial = (0..<runs.count).map { (mask >> $0) & 1 == 1 }
+                            let sc = score(trial)
+                            if bestScore == nil || sc > bestScore! {
+                                bestScore = sc
+                                best = trial
+                            }
+                        }
+                    } else {
+                        for (r, run) in runs.enumerated() {
+                            let nomHits = run.bars.filter { abs(candNominal[$0]! - barNominalLen[$0]!) <= 1 }.count
+                            let qpbHits = run.bars.filter { abs(candQPB[$0]! - barNominalLen[$0]!) <= 1 }.count
+                            best[r] = nomHits > qpbHits
+                        }
+                        var bestScore = score(best)
+                        for _ in 0..<2 {
+                            var improved = false
+                            for r in 0..<runs.count {
+                                var trial = best
+                                trial[r].toggle()
+                                let sc = score(trial)
+                                if sc > bestScore || (sc == bestScore && !trial[r] && best[r]) {
+                                    bestScore = sc
+                                    best = trial
+                                    improved = true
+                                }
+                            }
+                            if !improved { break }
+                        }
+                    }
+                }
+                for (r, run) in runs.enumerated() {
+                    nomByRegime[run.signature.regime] = best[r]
+                    for b in run.bars { nomByBar[b] = best[r] }
+                }
+            }
         }
-        if nominalMatches > explicitMatches { return nominal }
-        if explicitMatches > nominalMatches { return explicit }
-        let n = result.grid.beatsSec.count
-        let downbeats = Array(Set(result.grid.downbeatIndices.filter { $0 >= 0 && $0 < n })).sorted()
-        let steps = Set((1..<downbeats.count).map { downbeats[$0] - downbeats[$0 - 1] })
-        let segmentBeats = Set(segments.map(\.timeSignature.beatsPerBar))
-        if steps == [fallback.beatsPerBar] && segmentBeats.count > 1 { return nominal }
-        return explicit
+
+        // Bars between the grid's downbeats ("Priority 3").
+        if downbeats.count >= 2 && !candQPB.isEmpty {
+            var lengths: [Int: Int] = [:]
+            for (mI, q) in candQPB { lengths[mI] = nomByBar[mI] ?? false ? candNominal[mI]! : q }
+            let explicit = build(lengths, nomByBar: nomByBar, nomByRegime: nomByRegime)
+            let nominal = build(nil, nomByBar: nomByBar, nomByRegime: nomByRegime)
+            if explicit == nominal { return explicit }
+            let mixedMetre = Set(segments.map { [$0.timeSignature.numerator, $0.timeSignature.denominator] }).count > 1
+            if !mixedMetre { return explicit }
+
+            // Mixed metre: keep the downbeats unless the notes' measures agree better with nominal bars.
+            var explicitMatches = 0, nominalMatches = 0
+            for nt in result.notes where nt.measure >= 0 {
+                let on = max(0, divs(nt.onsetQuarter))
+                if explicit.measureAndOffset(on).measure == nt.measure { explicitMatches += 1 }
+                if nominal.measureAndOffset(on).measure == nt.measure { nominalMatches += 1 }
+            }
+            if nominalMatches > explicitMatches { return nominal }
+            if explicitMatches > nominalMatches { return explicit }
+            let steps = Set((1..<downbeats.count).map { downbeats[$0] - downbeats[$0 - 1] })
+            let segmentBeats = Set(segments.map(\.timeSignature.beatsPerBar))
+            if steps == [fallback.beatsPerBar] && segmentBeats.count > 1 { return nominal }
+            return explicit
+        }
+        return build(nil)
     }
 
     /// `_resolve_same_onset_voice_lanes`: each note's voice lane. Notes of one (staff, voice, onset)
@@ -452,7 +838,7 @@ enum MusicXMLWriter {
         return out
     }
 
-    /// `_split_notes_into_measures`: non-grace notes as measure-aligned segments on their voice lanes.
+    /// `_split_notes_into_measures`: non-grace notes as measure-aligned, metre-aware segments on their voice lanes.
     static func splitNotes(_ result: ScoreResult, layout: MeasureLayout) -> [Int: [Segment]] {
         var byMeasure: [Int: [Segment]] = [:]
         if result.notes.isEmpty { return byMeasure }
@@ -465,17 +851,16 @@ enum MusicXMLWriter {
             while curD < end {
                 let (m, _) = layout.measureAndOffset(curD)
                 let (mStart, mEnd) = layout.bounds(m)
+                if curD < mStart { curD = mStart }
                 let segEnd = min(end, mEnd)
-                let segDur = segEnd - curD
-                if segDur <= 0 { break }
-                var pCur = curD - mStart
-                var gCur = curD
-                for p in decompose(segDur) {
-                    byMeasure[m, default: []].append(Segment(measure: m, onsetDiv: pCur, globalOnsetDiv: gCur, durDiv: p,
+                if segEnd <= curD { break }
+                let parts = decomposeSpanForMetre(curD - mStart, segEnd - mStart, ts: layout.timeSignatures[m]!,
+                                                  beatDivs: layout.beatDivs(for: m), mLen: mEnd - mStart, isPickup: m == 0,
+                                                  phaseOffset: layout.phaseOffset(for: m))
+                for (pOn, pDur) in parts {
+                    byMeasure[m, default: []].append(Segment(measure: m, onsetDiv: pOn, globalOnsetDiv: mStart + pOn, durDiv: pDur,
                                                              note: nt, voice: lanes[groupID], spelling: spelling,
                                                              tieGroupID: groupID))
-                    pCur += p
-                    gCur += p
                 }
                 curD = segEnd
             }
@@ -483,52 +868,366 @@ enum MusicXMLWriter {
         return byMeasure
     }
 
-    /// `_build_reconciled_chord_records`.
+    /// `_lane_interval_free`.
+    private static func laneIntervalFree(_ intervals: [(Int, Int)], _ start: Int, _ end: Int) -> Bool {
+        !intervals.contains { $0.0 < end && $0.1 > start }
+    }
+
+    /// `_build_reconciled_chord_records`: non-overlapping chord records per (measure, staff, voice lane), with
+    /// ties only between contiguous segments of one note. Colliding attacks move to free (overflow) lanes of
+    /// the staff; a re-attack supersedes a tied tail of the same pitch; clamped durations are re-decomposed
+    /// for the metre.
     static func chordRecords(_ segsByMeasure: [Int: [Segment]], layout: MeasureLayout) -> [MSV: [ChordRecord]] {
+        struct GP: Hashable { var group: Int, pitch: Int }
+        struct GPS: Hashable { var group: Int, pitch: Int, staff: Int }
+        struct Slot: Hashable { var lane: Int, onset: Int, duration: Int }
+        struct ChainKey: Hashable { var group: Int, pitch: Int, voice: Int }
+        func gp(_ s: Segment) -> GP { GP(group: s.tieGroupID, pitch: s.pitch) }
+
         var records: [MSV: [ChordRecord]] = [:]
         var emittedByGroup: [TieKey: [Segment]] = [:]
+
+        var firstOnsetByGroup: [Int: Int] = [:]
+        var maxEndByGroup: [Int: Int] = [:]
+        var originalSpans: [MSV: [(Int, Int, Int)]] = [:]
+        var reservedSpans: [MSV: [(Int, Int, Int)]] = [:]
+        for (mk, segs) in segsByMeasure {
+            for seg in segs {
+                let gid = seg.tieGroupID
+                if let prev = firstOnsetByGroup[gid] {
+                    if seg.globalOnsetDiv < prev { firstOnsetByGroup[gid] = seg.globalOnsetDiv }
+                } else {
+                    firstOnsetByGroup[gid] = seg.globalOnsetDiv
+                }
+                let gEnd = seg.globalOnsetDiv + seg.durDiv
+                if gEnd > maxEndByGroup[gid] ?? 0 { maxEndByGroup[gid] = gEnd }
+                originalSpans[MSV(measure: mk, staff: seg.staff, voice: max(1, seg.voice)), default: []]
+                    .append((seg.onsetDiv, seg.onsetDiv + seg.durDiv, gid))
+            }
+        }
+
+        func futureLaneFree(_ staff: Int, _ lane: Int, from m: Int, until gEnd: Int, excluding: Set<Int>) -> Bool {
+            var mk = m + 1
+            while mk <= layout.lastMeasure {
+                let (s, e) = layout.bounds(mk)
+                if s >= gEnd { break }
+                let relEnd = min(e - s, gEnd - s)
+                if relEnd > 0 {
+                    let key = MSV(measure: mk, staff: staff, voice: lane)
+                    for (os, oe, gid) in originalSpans[key] ?? [] where !excluding.contains(gid) && os < relEnd && oe > 0 { return false }
+                    for (os, oe, gid) in reservedSpans[key] ?? [] where !excluding.contains(gid) && os < relEnd && oe > 0 { return false }
+                }
+                mk += 1
+            }
+            return true
+        }
+        func reserveFutureLane(_ staff: Int, _ lane: Int, from m: Int, until gEnd: Int, group: Int) {
+            var mk = m + 1
+            while mk <= layout.lastMeasure {
+                let (s, e) = layout.bounds(mk)
+                if s >= gEnd { break }
+                let relEnd = min(e - s, gEnd - s)
+                if relEnd > 0 { reservedSpans[MSV(measure: mk, staff: staff, voice: lane), default: []].append((0, relEnd, group)) }
+                mk += 1
+            }
+        }
+        func isFresh(_ s: Segment) -> Bool { s.globalOnsetDiv == (firstOnsetByGroup[s.tieGroupID] ?? s.globalOnsetDiv) }
+
+        // The lane each (note, pitch, staff) ended the previous bar in, so a tie across the bar line stays in it.
+        var lastBarEndVoice: [GPS: Int] = [:]
+
         for m in layout.firstMeasure...layout.lastMeasure {
             let (mStart, mEnd) = layout.bounds(m)
             let mLen = mEnd - mStart
-            var bySV: [MSV: [Segment]] = [:]
-            for seg in segsByMeasure[m] ?? [] {
-                bySV[MSV(measure: m, staff: seg.staff, voice: seg.voice), default: []].append(seg)
+            if mLen <= 0 { continue }
+            let ts = layout.timeSignatures[m]!
+            let beatDivs = layout.beatDivs(for: m)
+            let phase = layout.phaseOffset(for: m)
+            func metreParts(_ start: Int, _ end: Int) -> [(Int, Int)] {
+                decomposeSpanForMetre(start, end, ts: ts, beatDivs: beatDivs, mLen: mLen, isPickup: m == 0, phaseOffset: phase)
             }
-            for (key, segs) in bySV {
-                var byOn: [Int: [Segment]] = [:]
-                for s in segs { byOn[s.onsetDiv, default: []].append(s) }
-                let onsets = byOn.keys.sorted()
-                var out: [ChordRecord] = []
-                var cursor = 0
-                for (idx, rawOn) in onsets.enumerated() {
-                    let on = max(rawOn, cursor)
-                    if on >= mLen { break }
-                    let chord = stableSorted(byOn[on] ?? []) { $0.pitch < $1.pitch }
-                    var seen = Set<Int>()
-                    let uniq = chord.filter { seen.insert($0.pitch).inserted }
-                    // Unreachable in practice (onsets are distinct and records never overrun the next onset).
-                    guard !uniq.isEmpty else { continue }
-                    let nextOn = idx + 1 < onsets.count ? onsets[idx + 1] : mLen
-                    let maxAvail = min(mLen - on, max(1, nextOn - on))
-                    let effDur = min(uniq.map(\.durDiv).min()!, maxAvail)
-                    let legal = decomposeOrder.first { $0 <= effDur } ?? 1
-                    for c in uniq {
-                        c.onsetDiv = on
-                        c.globalOnsetDiv = mStart + on
-                        c.durDiv = legal
-                        c.tieStart = false
-                        c.tieStop = false
-                        emittedByGroup[TieKey(group: c.tieGroupID, pitch: c.pitch, staff: c.staff, voice: c.voice), default: []].append(c)
+
+            var byStaff: [Int: [Segment]] = [:]
+            for seg in segsByMeasure[m] ?? [] { byStaff[seg.staff, default: []].append(seg) }
+            var newBarEndVoice: [GPS: Int] = [:]
+
+            for staff in byStaff.keys.sorted() {
+                let staffSegs = byStaff[staff]!
+                let freshInBar = Set(staffSegs.filter(isFresh).map(gp))
+                var liveEntryVoice: [GP: Int] = [:]
+                for seg in staffSegs {
+                    if seg.onsetDiv < 0 {
+                        seg.onsetDiv = 0
+                        seg.globalOnsetDiv = mStart
+                    } else if seg.onsetDiv >= mLen {
+                        seg.onsetDiv = max(0, mLen - 1)
+                        seg.durDiv = min(seg.durDiv, mLen - seg.onsetDiv)
+                        seg.globalOnsetDiv = mStart + seg.onsetDiv
                     }
-                    out.append(ChordRecord(onset: on, duration: legal, notes: uniq))
-                    cursor = on + legal
+                    if !isFresh(seg) && seg.onsetDiv == 0,
+                       let prev = lastBarEndVoice[GPS(group: seg.tieGroupID, pitch: seg.pitch, staff: staff)] {
+                        liveEntryVoice[gp(seg)] = prev
+                    }
                 }
-                records[key] = out
+                var liveSegs: [Segment] = []
+                for seg in staffSegs {
+                    if !isFresh(seg) && !freshInBar.contains(gp(seg)) {
+                        // A continuation severed in the previous bar is dropped.
+                        guard let entry = liveEntryVoice[gp(seg)] else { continue }
+                        seg.voice = entry
+                    }
+                    liveSegs.append(seg)
+                }
+                var byVoice: [Int: [Segment]] = [:]
+                for seg in liveSegs { byVoice[max(1, seg.voice), default: []].append(seg) }
+
+                var laneRecords: [Int: [ChordRecord]] = [:]
+                var laneIntervals: [Int: [(Int, Int)]] = [:]
+                var overflow: [Segment] = []
+
+                // Stage A: each lane's own notes in onset order, without moving onsets.
+                for lane in byVoice.keys.sorted() {
+                    var byOnset: [Int: [Segment]] = [:]
+                    for s in byVoice[lane]! { byOnset[s.onsetDiv, default: []].append(s) }
+                    let onsets = byOnset.keys.sorted()
+                    var rerouted = Set<GP>()
+                    var liveEnd: [GP: Int] = [:]
+                    for (g, v) in liveEntryVoice where v == lane && !freshInBar.contains(g) { liveEnd[g] = 0 }
+                    var cursor = 0
+
+                    for (idx, onD) in onsets.enumerated() {
+                        var raw: [Segment] = []
+                        for s in byOnset[onD]! {
+                            let g = gp(s)
+                            if rerouted.contains(g) {
+                                if isFresh(s) || s.onsetDiv > 0 { overflow.append(s) }
+                            } else if !isFresh(s) && liveEnd[g] != onD {
+                                continue  // clamped or superseded earlier in this bar
+                            } else {
+                                raw.append(s)
+                            }
+                        }
+                        if raw.isEmpty { continue }
+
+                        if onD < cursor {
+                            for s in raw {
+                                let g = gp(s)
+                                if !isFresh(s) && liveEnd[g] != nil {
+                                    liveEnd[g] = nil
+                                    continue
+                                }
+                                rerouted.insert(g)
+                                overflow.append(s)
+                            }
+                            continue
+                        }
+
+                        raw = stableSorted(raw) { a, b in
+                            (isFresh(a) ? 0 : 1, a.pitch, a.durDiv, a.tieGroupID) < (isFresh(b) ? 0 : 1, b.pitch, b.durDiv, b.tieGroupID)
+                        }
+                        // One segment per pitch; a fresh attack supersedes a tied tail.
+                        var deduped: [Segment] = []
+                        var seenByPitch: [Int: Segment] = [:]
+                        for seg in raw {
+                            if let prev = seenByPitch[seg.pitch] {
+                                if isFresh(prev) && !isFresh(seg) {
+                                    liveEnd[gp(seg)] = nil
+                                    continue
+                                }
+                                rerouted.insert(gp(seg))
+                                overflow.append(seg)
+                            } else {
+                                seenByPitch[seg.pitch] = seg
+                                deduped.append(seg)
+                            }
+                        }
+
+                        // The next onset with live, non-rerouted segments.
+                        var nextOn = mLen
+                        for k in (idx + 1)..<onsets.count {
+                            let cand = onsets[k]
+                            if byOnset[cand]!.contains(where: { !rerouted.contains(gp($0)) && (isFresh($0) || liveEnd[gp($0)] != nil) }) {
+                                nextOn = cand
+                                break
+                            }
+                        }
+                        let maxAvail = min(mLen - onD, max(1, nextOn - onD))
+                        let distinct = Set(deduped.map(\.durDiv)).sorted()
+                        var stay: [Segment]
+                        if distinct.count > 1 {
+                            let contDurs = Set(deduped.filter { !isFresh($0) }.map(\.durDiv)).sorted()
+                            let keep: Int
+                            if !contDurs.isEmpty {
+                                keep = contDurs.filter { $0 <= maxAvail }.max() ?? contDurs.min()!
+                            } else {
+                                keep = distinct.filter { $0 <= maxAvail }.max() ?? distinct[0]
+                            }
+                            stay = []
+                            for seg in deduped {
+                                if seg.durDiv == keep {
+                                    stay.append(seg)
+                                } else if !isFresh(seg) {
+                                    liveEnd[gp(seg)] = nil
+                                } else {
+                                    rerouted.insert(gp(seg))
+                                    overflow.append(seg)
+                                }
+                            }
+                        } else {
+                            stay = deduped
+                        }
+
+                        if stay.count > 1, let keepEnd = stay.first(where: { !isFresh($0) }).map({ maxEndByGroup[$0.tieGroupID] ?? mEnd }) {
+                            var filtered: [Segment] = []
+                            for seg in stay {
+                                if isFresh(seg) && (maxEndByGroup[seg.tieGroupID] ?? mEnd) != keepEnd {
+                                    rerouted.insert(gp(seg))
+                                    overflow.append(seg)
+                                } else {
+                                    filtered.append(seg)
+                                }
+                            }
+                            stay = filtered
+                        }
+                        if stay.isEmpty { continue }
+
+                        let rawDur = stay[0].durDiv
+                        let effDur = max(1, min(rawDur, maxAvail))
+                        let parts = effDur == rawDur && divToSymbol[rawDur] != nil ? [(onD, rawDur)] : metreParts(onD, onD + effDur)
+                        for (pOn, pDur) in parts {
+                            var partSegs: [Segment] = []
+                            for c in stay {
+                                let cl = c.clone(onsetDiv: pOn, globalOnsetDiv: mStart + pOn, durDiv: pDur, voice: lane,
+                                                 tieStart: false, tieStop: false)
+                                partSegs.append(cl)
+                                emittedByGroup[TieKey(group: cl.tieGroupID, pitch: cl.pitch, staff: staff, voice: lane), default: []].append(cl)
+                                if pOn + pDur == mLen { newBarEndVoice[GPS(group: cl.tieGroupID, pitch: cl.pitch, staff: staff)] = lane }
+                            }
+                            laneRecords[lane, default: []].append(ChordRecord(onset: pOn, duration: pDur, notes: partSegs))
+                            laneIntervals[lane, default: []].append((pOn, pOn + pDur))
+                        }
+                        cursor = onD + effDur
+                        for c in stay { liveEnd[gp(c)] = effDur == rawDur ? cursor : nil }
+                    }
+                }
+
+                // Stage B: overflowing and duplicate-pitch chains into free lanes of the staff.
+                if !overflow.isEmpty {
+                    var chainOrder: [ChainKey] = []
+                    var chainMap: [ChainKey: [Segment]] = [:]
+                    for s in overflow {
+                        let k = ChainKey(group: s.tieGroupID, pitch: s.pitch, voice: max(1, s.voice))
+                        if chainMap[k] == nil { chainOrder.append(k) }
+                        chainMap[k, default: []].append(s)
+                    }
+                    let chains = stableSorted(chainOrder.map { chainMap[$0]! }) { a, b in
+                        (a.map(\.onsetDiv).min()!, -a.reduce(0) { $0 + $1.durDiv }, a[0].pitch, a[0].tieGroupID)
+                            < (b.map(\.onsetDiv).min()!, -b.reduce(0) { $0 + $1.durDiv }, b[0].pitch, b[0].tieGroupID)
+                    }
+                    // Exact (onset, duration) slots per lane, which a single segment may join as a chord note.
+                    var slots: [Slot: Int] = [:]
+                    for (lane, recs) in laneRecords {
+                        for (i, r) in recs.enumerated() { slots[Slot(lane: lane, onset: r.onset, duration: r.duration)] = i }
+                    }
+
+                    for chain in chains {
+                        var norm: [Segment] = []
+                        for s in stableSorted(chain, by: { $0.onsetDiv < $1.onsetDiv }) {
+                            let sEnd = min(mLen, max(s.onsetDiv + 1, s.onsetDiv + s.durDiv))
+                            if s.durDiv == sEnd - s.onsetDiv && divToSymbol[s.durDiv] != nil {
+                                norm.append(s)
+                            } else {
+                                for (pOn, pDur) in metreParts(s.onsetDiv, sEnd) {
+                                    norm.append(s.clone(onsetDiv: pOn, globalOnsetDiv: mStart + pOn, durDiv: pDur))
+                                }
+                            }
+                        }
+                        if norm.isEmpty { continue }
+
+                        let cOn = norm[0].onsetDiv
+                        let cEnd = norm.map { $0.onsetDiv + $0.durDiv }.max()!
+                        let origLane = max(1, norm[0].voice)
+                        let predLane = lastBarEndVoice[GPS(group: norm[0].tieGroupID, pitch: norm[0].pitch, staff: staff)]
+                        var prefs = [1, 2, 3, 4].filter { $0 != origLane } + [origLane]
+                        if let p = predLane { prefs = [p] + prefs.filter { $0 != p } }
+
+                        var joined = false
+                        if norm.count == 1 {
+                            let seg0 = norm[0]
+                            let seg0BarEnd = seg0.onsetDiv + seg0.durDiv == mLen
+                            let seg0GEnd = maxEndByGroup[seg0.tieGroupID] ?? mEnd
+                            let seg0RemAfter = max(0, seg0GEnd - mEnd)
+                            var joinLanes = laneRecords.keys.sorted().filter { $0 > 1 }
+                            if let p = predLane, joinLanes.contains(p) { joinLanes = [p] + joinLanes.filter { $0 != p } }
+                            for lane in joinLanes {
+                                guard let idx = slots[Slot(lane: lane, onset: seg0.onsetDiv, duration: seg0.durDiv)] else { continue }
+                                let slot = laneRecords[lane]![idx].notes
+                                guard slot.allSatisfy({ $0.pitch != seg0.pitch }) else { continue }
+                                if seg0BarEnd {
+                                    let sameRemainder = slot.allSatisfy { max(0, (maxEndByGroup[$0.tieGroupID] ?? mEnd) - mEnd) == seg0RemAfter }
+                                    guard sameRemainder && (seg0RemAfter == 0
+                                        || futureLaneFree(staff, lane, from: m, until: seg0GEnd,
+                                                          excluding: Set([seg0.tieGroupID] + slot.map(\.tieGroupID)))) else { continue }
+                                }
+                                let placed = seg0.clone(voice: lane, tieStart: false, tieStop: false)
+                                laneRecords[lane]![idx].notes = stableSorted(slot + [placed]) { $0.pitch < $1.pitch }
+                                emittedByGroup[TieKey(group: placed.tieGroupID, pitch: placed.pitch, staff: staff, voice: lane), default: []].append(placed)
+                                if placed.onsetDiv + placed.durDiv == mLen {
+                                    newBarEndVoice[GPS(group: placed.tieGroupID, pitch: placed.pitch, staff: staff)] = lane
+                                    if seg0RemAfter > 0 { reserveFutureLane(staff, lane, from: m, until: seg0GEnd, group: placed.tieGroupID) }
+                                }
+                                joined = true
+                                break
+                            }
+                        }
+                        if joined { continue }
+
+                        let tailEnd = maxEndByGroup[norm[0].tieGroupID] ?? mEnd
+                        let crossesOut = cEnd == mLen && tailEnd > mEnd
+                        let own: Set<Int> = [norm[0].tieGroupID]
+                        func laneOK(_ lane: Int) -> Bool {
+                            laneIntervalFree(laneIntervals[lane] ?? [], cOn, cEnd)
+                                && (!crossesOut || futureLaneFree(staff, lane, from: m, until: tailEnd, excluding: own))
+                        }
+                        var chosen: Int
+                        if let p = prefs.first(where: laneOK) {
+                            chosen = p
+                        } else {
+                            chosen = 5
+                            while !laneOK(chosen) { chosen += 1 }
+                        }
+                        if crossesOut { reserveFutureLane(staff, chosen, from: m, until: tailEnd, group: norm[0].tieGroupID) }
+
+                        for seg in norm {
+                            let placed = seg.clone(voice: chosen, tieStart: false, tieStop: false)
+                            laneRecords[chosen, default: []].append(ChordRecord(onset: placed.onsetDiv, duration: placed.durDiv, notes: [placed]))
+                            slots[Slot(lane: chosen, onset: placed.onsetDiv, duration: placed.durDiv)] = laneRecords[chosen]!.count - 1
+                            laneIntervals[chosen, default: []].append((placed.onsetDiv, placed.onsetDiv + placed.durDiv))
+                            emittedByGroup[TieKey(group: placed.tieGroupID, pitch: placed.pitch, staff: staff, voice: chosen), default: []].append(placed)
+                            if placed.onsetDiv + placed.durDiv == mLen {
+                                newBarEndVoice[GPS(group: placed.tieGroupID, pitch: placed.pitch, staff: staff)] = chosen
+                            }
+                        }
+                    }
+                }
+
+                for (lane, recs) in laneRecords where !recs.isEmpty {
+                    records[MSV(measure: m, staff: staff, voice: lane)] = stableSorted(recs) { $0.onset < $1.onset }
+                }
             }
+            lastBarEndVoice = newBarEndVoice
         }
+
+        // Ties only between contiguous realised segments; a continuation without its attack, or after a
+        // gap, is dropped so it never becomes a re-attack.
         var dropped = Set<ObjectIdentifier>()
-        for (_, list) in emittedByGroup where list.count >= 2 {
+        for (_, list) in emittedByGroup where !list.isEmpty {
             let sorted = stableSorted(list) { $0.globalOnsetDiv < $1.globalOnsetDiv }
+            if !isFresh(sorted[0]) {
+                for s in sorted { dropped.insert(ObjectIdentifier(s)) }
+                continue
+            }
+            if sorted.count < 2 { continue }
             var broken = false
             for i in 0..<(sorted.count - 1) {
                 let a = sorted[i], b = sorted[i + 1]
@@ -543,13 +1242,200 @@ enum MusicXMLWriter {
         }
         if !dropped.isEmpty {
             for (key, recs) in records {
-                records[key] = recs.compactMap { r in
+                let cleaned: [ChordRecord] = recs.compactMap { r in
                     let kept = r.notes.filter { !dropped.contains(ObjectIdentifier($0)) }
                     return kept.isEmpty ? nil : ChordRecord(onset: r.onset, duration: r.duration, notes: kept)
                 }
+                records[key] = cleaned.isEmpty ? nil : cleaned
             }
         }
         return records
+    }
+
+    /// `_tidy_micro_rests` (no repeat folding): grace notes 1-3 divisions before a chord, beat or bar line
+    /// move onto it; a short gap after a note (at most `min(6, max(3, beat / 4))` divisions) is absorbed
+    /// into a longer, simpler value, marked staccato when the note sounded under 55% of it.
+    static func tidyMicroRests(_ records: inout [MSV: [ChordRecord]], _ graces: inout [MSV: GraceOnsets], layout: MeasureLayout) {
+        // Phase 1: snap grace notes.
+        for m in layout.firstMeasure...layout.lastMeasure {
+            let mLen = layout.length(m)
+            if mLen <= 0 { continue }
+            let beatDivs = layout.beatDivs(for: m)
+            let phase = layout.phaseOffset(for: m)
+            for key in graces.keys.sorted() where key.measure == m && !(graces[key]!.isEmpty) {
+                let spans = (records[key] ?? []).map { ($0.onset, $0.onset + $0.duration) }
+                for gOn in graces[key]!.keys.sorted() {
+                    if spans.contains(where: { $0.0 <= gOn && gOn < $0.1 }) { continue }
+                    func move(to target: Int) {
+                        let moved = graces[key]!.removeValue(forKey: gOn)!
+                        graces[key]![target, default: []] += moved
+                    }
+                    if let nextOn = spans.map(\.0).filter({ $0 > gOn }).min() {
+                        if 0 < nextOn - gOn && nextOn - gOn <= 3 { move(to: nextOn) }
+                    } else {
+                        let nextKey = MSV(measure: m + 1, staff: key.staff, voice: key.voice)
+                        if 0 < mLen - gOn && mLen - gOn <= 2 && m < layout.lastMeasure,
+                           let nextRecs = records[nextKey], !nextRecs.isEmpty, nextRecs[0].onset == 0 {
+                            let moved = graces[key]!.removeValue(forKey: gOn)!
+                            graces[nextKey, default: [:]][0, default: []] += moved
+                        } else {
+                            let beatNext = min(mLen, (floorDiv(gOn + phase, beatDivs) + 1) * beatDivs - phase)
+                            if 0 < beatNext - gOn && beatNext - gOn <= 3 { move(to: beatNext) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Phase 2: absorb micro-gaps and short detached tails within each (measure, staff, voice).
+        for (key, recs) in records where !recs.isEmpty {
+            let m = key.measure
+            let mStart = layout.starts[m]!
+            let mLen = layout.length(m)
+            if mLen <= 0 { continue }
+            let ts = layout.timeSignatures[m]!
+            let beatDivs = layout.beatDivs(for: m)
+            let phase = layout.phaseOffset(for: m)
+            let isSecondary = key.voice > 1
+            let maxDetachGap = min(6, max(3, beatDivs / 4))
+            let graceOnsets = (graces[key] ?? [:]).keys.sorted()
+            func restCount(_ start: Int, _ end: Int) -> Int {
+                restSpans(from: start, to: end, beatDivs: beatDivs, ts: ts, mLen: mLen, isPickup: m == 0, phaseOffset: phase).count
+            }
+
+            // Contiguous tied chains inside this measure and voice.
+            var chains: [[ChordRecord]] = []
+            for rec in recs {
+                if let prev = chains.last?.last, prev.onset + prev.duration == rec.onset, prev.notes.count == rec.notes.count,
+                   prev.notes.allSatisfy(\.tieStart), rec.notes.allSatisfy(\.tieStop),
+                   Set(prev.notes.map { [$0.tieGroupID, $0.pitch] }) == Set(rec.notes.map { [$0.tieGroupID, $0.pitch] }) {
+                    chains[chains.count - 1].append(rec)
+                    continue
+                }
+                chains.append([rec])
+            }
+
+            var newRecs: [ChordRecord] = []
+            for (c, chain) in chains.enumerated() {
+                let cOn = chain[0].onset
+                let cEnd = chain[chain.count - 1].onset + chain[chain.count - 1].duration
+                let origTotal = cEnd - cOn
+                let tieIn = chain[0].notes.contains(where: \.tieStop)
+                let tieOut = chain[chain.count - 1].notes.contains(where: \.tieStart)
+                if tieOut {
+                    newRecs += chain
+                    continue
+                }
+                let nextChainOn = c + 1 < chains.count ? chains[c + 1][0].onset : mLen
+                let graceBarrier = graceOnsets.first { cEnd <= $0 && $0 < nextChainOn } ?? mLen
+                let nextLimit = min(nextChainOn, graceBarrier, mLen)
+                if nextLimit <= cEnd {
+                    newRecs += chain
+                    continue
+                }
+
+                let absEnd = cEnd + phase
+                let onBeat = floorMod(absEnd, beatDivs) == 0
+                let beatEnd = onBeat ? min(mLen, cEnd + beatDivs) : min(mLen, (floorDiv(absEnd, beatDivs) + 1) * beatDivs - phase)
+                var candidates: [Int] = []
+                if nextLimit - cEnd <= maxDetachGap
+                    && (floorDiv(cEnd - 1 + phase, beatDivs) == floorDiv(nextLimit - 1 + phase, beatDivs) || nextLimit - cEnd <= 3) {
+                    candidates.append(nextLimit)
+                }
+                if !onBeat && beatEnd <= nextLimit && beatEnd - cEnd <= maxDetachGap && !candidates.contains(beatEnd) {
+                    candidates.append(beatEnd)
+                }
+                if !isSecondary && !onBeat && (beatDivs == 24 || beatDivs == 36) {
+                    let subNext = (floorDiv(absEnd, 12) + 1) * 12 - phase
+                    if subNext < beatEnd && subNext <= nextLimit && subNext - cEnd <= maxDetachGap && !candidates.contains(subNext) {
+                        candidates.append(subNext)
+                    }
+                }
+
+                var chosenParts: [(Int, Int)]?
+                var chosenEnd = cEnd
+                let oldMinDur = chain.map(\.duration).min()!
+                for candEnd in candidates {
+                    let gap = candEnd - cEnd
+                    if !(1 <= gap && gap <= maxDetachGap) { continue }
+                    if isSecondary && candEnd != nextLimit { continue }
+                    if candEnd < nextLimit && !isSecondary {
+                        let horizon = min(nextLimit, beatEnd)
+                        if restCount(candEnd, horizon) >= restCount(cEnd, horizon) { continue }
+                    }
+                    let newParts = decomposeSpanForMetre(cOn, candEnd, ts: ts, beatDivs: beatDivs, mLen: mLen, isPickup: m == 0,
+                                                         phaseOffset: phase)
+                    let newMinDur = newParts.map(\.1).min()!
+                    let simplifies = newParts.count < chain.count || (newParts.count == chain.count && newMinDur >= oldMinDur)
+                    let closesBeat = gap <= 3 && candEnd == min(nextLimit, beatEnd)
+                        && floorDiv(cOn + phase, beatDivs) == floorDiv(candEnd - 1 + phase, beatDivs) && newMinDur >= 6
+                    if simplifies || closesBeat {
+                        chosenParts = newParts
+                        chosenEnd = candEnd
+                        break
+                    }
+                }
+                guard let parts = chosenParts else {
+                    newRecs += chain
+                    continue
+                }
+                let staccato = !tieIn && !tieOut && parts.count == 1 && Double(origTotal) < 0.55 * Double(chosenEnd - cOn)
+                let template = chain[0].notes
+                for (p, (pOn, pDur)) in parts.enumerated() {
+                    let partSegs = template.map { s in
+                        s.clone(onsetDiv: pOn, globalOnsetDiv: mStart + pOn, durDiv: pDur, tieStart: p < parts.count - 1,
+                                tieStop: p == 0 ? s.tieStop : true, staccato: staccato && p == 0)
+                    }
+                    newRecs.append(ChordRecord(onset: pOn, duration: pDur, notes: partSegs))
+                }
+            }
+            records[key] = newRecs
+        }
+    }
+
+    /// `_fix_chord_augmented_unisons_in_records`: respell a same-voice augmented unison in a chord (E5 + E#5
+    /// as E5 + F5) along the whole tie chain, and in grace chords.
+    static func fixChordAugmentedUnisons(_ records: [MSV: [ChordRecord]], keyByMeasure: [Int: (fifths: Int, mode: String)],
+                                         graces: [MSV: GraceOnsets]) {
+        var chains: [TieKey: [Segment]] = [:]
+        for (key, recs) in records {
+            for r in recs {
+                for seg in r.notes {
+                    chains[TieKey(group: seg.tieGroupID, pitch: seg.pitch, staff: key.staff, voice: key.voice), default: []].append(seg)
+                }
+            }
+        }
+        for key in records.keys.sorted() {
+            let kf = keyByMeasure[key.measure]?.fifths ?? 0
+            for r in records[key]! where r.notes.count >= 2 {
+                let mask = r.notes.map { !$0.tieStop }
+                if !mask.contains(true) { continue }
+                let old = r.notes.map { PitchSpelling(step: $0.step, alter: $0.alter, octave: $0.octave) }
+                let resolved = PitchSpeller.resolveChordAugmentedUnisons(pitches: r.notes.map(\.pitch), spellings: old,
+                                                                         keyFifths: kf, mutableMask: mask)
+                for (i, seg) in r.notes.enumerated() where resolved[i] != old[i] {
+                    for linked in chains[TieKey(group: seg.tieGroupID, pitch: seg.pitch, staff: key.staff, voice: key.voice)] ?? [seg] {
+                        linked.step = resolved[i].step
+                        linked.alter = resolved[i].alter
+                        linked.octave = resolved[i].octave
+                    }
+                }
+            }
+        }
+        for key in graces.keys.sorted() {
+            let kf = keyByMeasure[key.measure]?.fifths ?? 0
+            for (_, list) in graces[key]! where list.count >= 2 {
+                for cluster in clusterGraceNotes(list) where cluster.count >= 2 {
+                    let old = cluster.map { PitchSpelling(step: $0.step, alter: $0.alter, octave: $0.octave) }
+                    let resolved = PitchSpeller.resolveChordAugmentedUnisons(pitches: cluster.map(\.pitch), spellings: old, keyFifths: kf)
+                    for (i, g) in cluster.enumerated() where resolved[i] != old[i] {
+                        g.step = resolved[i].step
+                        g.alter = resolved[i].alter
+                        g.octave = resolved[i].octave
+                    }
+                }
+            }
+        }
     }
 
     /// Voice lanes per (measure, staff) with chord records or grace notes.
@@ -578,6 +1464,122 @@ enum MusicXMLWriter {
         if segments.isEmpty { return clamp(defaultBPM, 20, 300) }
         for s in segments where s.startBar <= bar && bar < s.endBar { return clamp(s.bpm, 20, 300) }
         return clamp(segments[segments.count - 1].bpm, 20, 300)
+    }
+
+    /// The legacy `BeatGrid.beat_to_sec` (`_beat_to_sec_for_grid` on the grid `score_piece_m2` returns).
+    private static func legacyBeatToSec(_ grid: BeatGrid, _ beatPos: Double) -> Double {
+        let beats = grid.beatsSec
+        let n = beats.count
+        if n == 0 { return beatPos * (60.0 / pyMax(grid.tempoBPMMedian, 1e-3)) }
+        if n == 1 { return beats[0] + beatPos * (60.0 / pyMax(grid.tempoBPMMedian, 1e-3)) }
+        if beatPos <= 0.0 { return beats[0] + beatPos * pyMax(beats[1] - beats[0], 1e-3) }
+        if beatPos >= Double(n - 1) { return beats[n - 1] + (beatPos - Double(n - 1)) * pyMax(beats[n - 1] - beats[n - 2], 1e-3) }
+        let idx = Int(beatPos)
+        let frac = beatPos - Double(idx)
+        return beats[idx] + frac * (beats[idx + 1] - beats[idx])
+    }
+
+    /// `_resolve_tempo_by_measure` without repeat folding: the metronome BPM (in the display beat) per measure.
+    /// With tempo segments, each bar's segment; without, the grid's tempo, or per-section tempi measured from
+    /// the grid where the display pulse differs from the grid's or the piece is long enough to have sections.
+    static func resolveTempoByMeasure(_ result: ScoreResult, layout: MeasureLayout) -> [Int: Double] {
+        let allMeasures = Array(layout.firstMeasure...layout.lastMeasure)
+        var rawDefault = result.grid.tempoBPMMedian
+        if !rawDefault.isFinite { rawDefault = 120.0 }
+        if !result.tempoSegments.isEmpty {
+            return Dictionary(uniqueKeysWithValues: allMeasures.map {
+                ($0, tempo(forBar: max(0, $0 - 1), defaultBPM: rawDefault, segments: result.tempoSegments))
+            })
+        }
+        let baseBPM = clamp(rawDefault, 20, 300)
+        func constant(_ bpm: Double) -> [Int: Double] { Dictionary(uniqueKeysWithValues: allMeasures.map { ($0, bpm) }) }
+        let uFirst = layout.firstMeasure, uLast = layout.lastMeasure
+        let barMeasures = allMeasures.filter { $0 >= 1 }
+        func mismatched(_ m: Int) -> Bool { abs(layout.gridQPB(for: m) - layout.tempoQPB(for: m)) > 1e-4 }
+        let hasPulseMismatch = allMeasures.contains(where: mismatched)
+        if !hasPulseMismatch && barMeasures.count < 8 { return constant(baseBPM) }
+
+        let beats = result.grid.beatsSec
+        let ibis = beats.count >= 2 ? (1..<beats.count).map { beats[$0] - beats[$0 - 1] } : []
+        let goodIBIs = ibis.filter { $0.isFinite && $0 > 1e-3 }
+        let medIBIBPM: Double? = goodIBIs.isEmpty ? nil : 60.0 / numpyMedian(goodIBIs)
+
+        var barGridBPM: [Int: Double] = [:]
+        if let _ = medIBIBPM {
+            var beatPos: [Int: Double] = [:]
+            let q0 = pyMax(0.0625, layout.gridQPB(for: uFirst == 1 ? 0 : uFirst))
+            var curB = (Double(layout.starts[uFirst]!) / Double(divisionsPerQuarter)) / q0
+            beatPos[uFirst] = curB
+            for m in allMeasures {
+                curB += (Double(layout.length(m)) / Double(divisionsPerQuarter)) / pyMax(0.0625, layout.gridQPB(for: m))
+                beatPos[m + 1] = curB
+            }
+            for m in barMeasures {
+                let dBeats = beatPos[m + 1]! - beatPos[m]!
+                let dSec = legacyBeatToSec(result.grid, beatPos[m + 1]!) - legacyBeatToSec(result.grid, beatPos[m]!)
+                if dBeats > 1e-4 && dSec > 1e-3 && dSec.isFinite { barGridBPM[m] = clamp((60.0 * dBeats) / dSec, 5.0, 1200.0) }
+            }
+        }
+
+        let rawBaseBPM = clamp(rawDefault, 5.0, 1200.0)
+        let refM = barMeasures.first(where: mismatched) ?? (barMeasures.first ?? uFirst)
+        let refRatio = layout.gridQPB(for: refM) / pyMax(0.0625, layout.tempoQPB(for: refM))
+        let refGridBPM = barGridBPM[refM] ?? medIBIBPM
+        var baseIsDisplayUnit = false
+        if medIBIBPM != nil, let refGrid = refGridBPM, abs(refRatio - 1.0) > 1e-4 {
+            if abs(rawBaseBPM - refGrid) > 0.15 * pyMax(rawBaseBPM, refGrid)
+                && abs(rawBaseBPM - refGrid * refRatio) <= 0.10 * pyMax(1.0, rawBaseBPM) {
+                baseIsDisplayUnit = true
+            }
+        }
+        var gridMatchesIBI = false
+        if let med = medIBIBPM {
+            gridMatchesIBI = abs(rawBaseBPM - med) <= 0.15 * pyMax(rawBaseBPM, med)
+                || barGridBPM.values.contains { abs($0 - rawBaseBPM) <= 0.15 * pyMax($0, rawBaseBPM) }
+        }
+
+        var gridBPMOut: [Int: Double] = [:]
+        if !barMeasures.isEmpty && barMeasures.allSatisfy({ barGridBPM[$0] != nil }) {
+            let qbpm = barMeasures.map { barGridBPM[$0]! * layout.gridQPB(for: $0) }
+            let runs = segmentLogTempoRuns(qbpm, minRelJump: 0.30, requireSmoothEdge: true)
+            let multiSegment = runs.count > 1
+            if !hasPulseMismatch && !(gridMatchesIBI && multiSegment) { return constant(baseBPM) }
+            for (s, e) in runs {
+                var subS = s
+                while subS < e {
+                    let regime = { (m: Int) in [pyRound4(layout.gridQPB(for: m)), pyRound4(layout.tempoQPB(for: m))] }
+                    let rk = regime(barMeasures[subS])
+                    var subE = subS + 1
+                    while subE < e && regime(barMeasures[subE]) == rk { subE += 1 }
+                    let segMedian = numpyMedian((subS..<subE).map { barGridBPM[barMeasures[$0]]! })
+                    let bpm: Double
+                    if baseIsDisplayUnit || (gridMatchesIBI && multiSegment) {
+                        bpm = segMedian
+                    } else if gridMatchesIBI && abs(segMedian - rawBaseBPM) > 0.15 * pyMax(segMedian, rawBaseBPM) {
+                        bpm = segMedian
+                    } else {
+                        bpm = rawBaseBPM
+                    }
+                    for k in subS..<subE { gridBPMOut[barMeasures[k]] = bpm }
+                    subS = subE
+                }
+            }
+        } else {
+            if !hasPulseMismatch { return constant(baseBPM) }
+            for m in barMeasures { gridBPMOut[m] = rawBaseBPM }
+        }
+
+        var out: [Int: Double] = [:]
+        for m in allMeasures {
+            if baseIsDisplayUnit && barGridBPM[m] == nil && (m == 0 && barGridBPM[1] == nil) {
+                out[m] = rawBaseBPM
+            } else {
+                let refU = m == 0 && gridBPMOut[1] != nil ? 1 : m
+                let g = gridBPMOut[refU] ?? rawBaseBPM
+                out[m] = (g * layout.gridQPB(for: refU)) / pyMax(0.0625, layout.tempoQPB(for: m))
+            }
+        }
+        return out
     }
 
     /// `_lookup_bar_qpb`.
@@ -725,7 +1727,7 @@ enum MusicXMLWriter {
 
     /// `_compute_beam_levels`: `<beam number="k">` states per chord record, for beam groups of
     /// contiguous eighth-or-shorter records within one beat.
-    private static func beamLevels(_ recs: [ChordRecord], beatDivs: Int) -> [[(Int, String)]] {
+    private static func beamLevels(_ recs: [ChordRecord], beatDivs: Int, phaseOffset ph: Int = 0) -> [[(Int, String)]] {
         let n = recs.count
         var beams = [[(Int, String)]](repeating: [], count: n)
         if n < 2 { return beams }
@@ -737,9 +1739,9 @@ enum MusicXMLWriter {
                 i += 1
                 continue
             }
-            let beat = floorDiv(recs[i].onset, beatDivs)
+            let beat = floorDiv(recs[i].onset + ph, beatDivs)
             var j = i
-            while j + 1 < n && depths[j + 1] > 0 && floorDiv(recs[j + 1].onset, beatDivs) == beat
+            while j + 1 < n && depths[j + 1] > 0 && floorDiv(recs[j + 1].onset + ph, beatDivs) == beat
                     && recs[j + 1].onset == recs[j].onset + recs[j].duration {
                 j += 1
             }
@@ -762,7 +1764,7 @@ enum MusicXMLWriter {
                         } else if idx == j {
                             state = "backward hook"
                         } else {
-                            state = floorMod(recs[idx].onset, subUnit) == 0 ? "forward hook" : "backward hook"
+                            state = floorMod(recs[idx].onset + ph, subUnit) == 0 ? "forward hook" : "backward hook"
                         }
                         noteBeams.append((k, state))
                     }
@@ -774,8 +1776,9 @@ enum MusicXMLWriter {
         return beams
     }
 
-    /// `_compute_tuplet_brackets`: (start, stop) flags of complete triplet groups.
-    private static func tupletBrackets(_ recs: [ChordRecord]) -> (starts: [Bool], stops: [Bool]) {
+    /// `_compute_tuplet_brackets`: (start, stop) flags of complete triplet groups (spans counted from the
+    /// untrimmed bar start, `phaseOffset` before the first record of a trimmed pickup).
+    private static func tupletBrackets(_ recs: [ChordRecord], phaseOffset ph: Int = 0) -> (starts: [Bool], stops: [Bool]) {
         let n = recs.count
         var starts = [Bool](repeating: false, count: n)
         var stops = [Bool](repeating: false, count: n)
@@ -789,17 +1792,18 @@ enum MusicXMLWriter {
                 continue
             }
             let onI = recs[i].onset, durI = recs[i].duration
+            let absOnI = onI + ph
             let span: Int
             switch durI {
             case 16:
                 span = i + 1 < n && triplet[i + 1] && recs[i + 1].duration == 8 && recs[i + 1].onset == onI + 16
-                    && floorMod(onI, 24) == 0 ? 24 : 48
+                    && floorMod(absOnI, 24) == 0 ? 24 : 48
             case 8:
                 span = 24
             case 4:
-                let beat = floorDiv(onI, 24)
+                let beat = floorDiv(absOnI, 24)
                 let has8 = (max(0, i - 3)..<min(n, i + 6)).contains { k in
-                    triplet[k] && recs[k].duration == 8 && floorDiv(recs[k].onset, 24) == beat
+                    triplet[k] && recs[k].duration == 8 && floorDiv(recs[k].onset + ph, 24) == beat
                 }
                 span = has8 ? 24 : 12
             case 2:
@@ -807,9 +1811,10 @@ enum MusicXMLWriter {
             default:
                 span = 3
             }
-            let spanStart = floorDiv(onI, span) * span
-            var spanEnd = spanStart + span
-            if onI + durI > spanEnd { spanEnd = onI + span }
+            let absStart = durI == 16 && span == 48 && floorMod(absOnI, 24) == 0 ? absOnI : floorDiv(absOnI, span) * span
+            var absEnd = absStart + span
+            if absOnI + durI > absEnd { absEnd = absOnI + span }
+            let spanStart = absStart - ph, spanEnd = absEnd - ph
 
             var j = i
             while j + 1 < n && triplet[j + 1] {
@@ -842,7 +1847,8 @@ enum MusicXMLWriter {
     private static func appendNote(_ parent: XMLNode, isRest: Bool, dur: Int, staff: Int, xmlVoice: Int,
                                    step: String = "C", alter: Int = 0, octave: Int = 4, isChord: Bool = false,
                                    tieStart: Bool = false, tieStop: Bool = false, accidental: String? = nil,
-                                   beams: [(Int, String)] = [], tupletStart: Bool = false, tupletStop: Bool = false) {
+                                   beams: [(Int, String)] = [], tupletStart: Bool = false, tupletStop: Bool = false,
+                                   staccato: Bool = false) {
         let note = parent.add("note")
         if isChord { note.add("chord") }
         if isRest {
@@ -872,12 +1878,14 @@ enum MusicXMLWriter {
                 note.add("beam", [("number", String(number))], text: state)
             }
         }
-        if tieStart || tieStop || tupletStart || tupletStop {
+        let emitStaccato = staccato && !isRest && !isChord
+        if tieStart || tieStop || tupletStart || tupletStop || emitStaccato {
             let notations = note.add("notations")
             if tieStop { notations.add("tied", [("type", "stop")]) }
             if tieStart { notations.add("tied", [("type", "start")]) }
             if tupletStart { notations.add("tuplet", [("type", "start")]) }
             if tupletStop { notations.add("tuplet", [("type", "stop")]) }
+            if emitStaccato { notations.add("articulations").add("staccato") }
         }
     }
 
@@ -921,25 +1929,19 @@ enum MusicXMLWriter {
         d.add("staff", text: "2")
     }
 
-    /// `_decompose_rest_span`: `[start, end)` as beat-respecting `(onset, duration)` rests.
-    private static func restSpans(from start: Int, to end: Int, beatDivs: Int) -> [(Int, Int)] {
-        var out: [(Int, Int)] = []
-        var pos = start, rem = end - start
-        while rem > 0 {
-            let into = floorMod(pos, beatDivs)
-            for d in decompose(into != 0 ? min(rem, beatDivs - into) : rem) {
-                out.append((pos, d))
-                pos += d
-                rem -= d
-            }
-        }
-        return out
+    /// `_decompose_rest_span` (with the measure's metre): `[start, end)` as beat- and metre-respecting
+    /// `(onset, duration)` rests.
+    private static func restSpans(from start: Int, to end: Int, beatDivs: Int, ts: TimeSignature, mLen: Int,
+                                  isPickup: Bool, phaseOffset: Int) -> [(Int, Int)] {
+        decomposeSpanForMetre(start, end, ts: ts, beatDivs: beatDivs, mLen: mLen, isRest: true, isPickup: isPickup,
+                              phaseOffset: phaseOffset)
     }
 
     /// `_emit_rests_with_pedals`: silent time over `[start, end)` — a `<forward>` in a secondary voice,
     /// else rests with the pedal changes inside them placed by `<offset>`. Returns the pedal pointer.
     private static func emitRestsWithPedals(_ parent: XMLNode, from start: Int, to end: Int, staff: Int, xmlVoice: Int,
-                                            beatDivs: Int, events: [(Int, String)], pointer: Int, useForward: Bool) -> Int {
+                                            beatDivs: Int, ts: TimeSignature, mLen: Int, isPickup: Bool, phaseOffset: Int,
+                                            events: [(Int, String)], pointer: Int, useForward: Bool) -> Int {
         if useForward {
             if end - start > 0 {
                 let fw = parent.add("forward")
@@ -954,7 +1956,8 @@ enum MusicXMLWriter {
             emitPedal(parent, events[p].1)
             p += 1
         }
-        for (rStart, rDur) in restSpans(from: start, to: end, beatDivs: beatDivs) {
+        for (rStart, rDur) in restSpans(from: start, to: end, beatDivs: beatDivs, ts: ts, mLen: mLen, isPickup: isPickup,
+                                        phaseOffset: phaseOffset) {
             while p < events.count && events[p].0 <= rStart {
                 emitPedal(parent, events[p].1)
                 p += 1
@@ -976,22 +1979,32 @@ enum MusicXMLWriter {
 
     // MARK: - Tree
 
-    /// `build_musicxml_tree(result, auto_clefs, detect_repeats=False)`. `clefSegments` plays the part of
-    /// `metadata["clef_segments"]` (already validated); staves without an explicit entry get estimated
-    /// (or default) clefs.
+    /// The chord records and grace notes `build_musicxml_tree` prints (before accidentals and respelling):
+    /// split, reconciled and, with `tidy` (`tidy_micro_rests`, on by default), tidied.
+    static func realisedRecords(_ result: ScoreResult, layout: MeasureLayout,
+                                tidy: Bool = true) -> (records: [MSV: [ChordRecord]], graces: [MSV: GraceOnsets]) {
+        var records = chordRecords(splitNotes(result, layout: layout), layout: layout)
+        var graces = graceNotes(result, layout: layout)
+        if tidy { tidyMicroRests(&records, &graces, layout: layout) }
+        return (records, graces)
+    }
+
+    /// `build_musicxml_tree(result, auto_clefs, detect_repeats=False, tidy_micro_rests)`. `clefSegments` plays
+    /// the part of `metadata["clef_segments"]` (already validated); staves without an explicit entry get
+    /// estimated (or default) clefs.
     static func buildTree(_ result: ScoreResult, clefSegments explicitClefs: [Int: [ClefSegment]] = [:],
-                          autoClefs: Bool = true) -> XMLNode {
+                          autoClefs: Bool = true, tidyMicroRests tidy: Bool = true) -> XMLNode {
         let layout = buildLayout(result)
-        let records = chordRecords(splitNotes(result, layout: layout), layout: layout)
-        let graces = graceNotes(result, layout: layout)
+        let (records, graces) = realisedRecords(result, layout: layout, tidy: tidy)
         let firstM = layout.firstMeasure, lastM = layout.lastMeasure
         let total = layout.totalDivs
+        let totalStart = layout.starts[firstM]!
 
-        // Pedal intervals in divisions, merged where they touch or overlap.
+        // Pedal intervals in divisions (clipped to the printed measures), merged where they touch or overlap.
         var pedalDivs: [(Int, Int)] = []
         for pl in result.pedalLines {
-            let on = max(0, min(total, divs(pl.onsetQuarter)))
-            let off = max(0, min(total, divs(pl.offsetQuarter)))
+            let on = max(totalStart, min(total, divs(pl.onsetQuarter)))
+            let off = max(totalStart, min(total, divs(pl.offsetQuarter)))
             if off > on { pedalDivs.append((on, off)) }
         }
         pedalDivs.sort { $0 < $1 }
@@ -1020,19 +2033,18 @@ enum MusicXMLWriter {
         }
 
         var keyByMeasure: [Int: (fifths: Int, mode: String)] = [:]
-        var tempoByMeasure: [Int: Double] = [:]
+        let tempoByMeasure = resolveTempoByMeasure(result, layout: layout)
         var qpbByMeasure: [Int: Double] = [:]
         var clefByMeasure: [Int: (Clef, Clef)] = [:]
         for m in firstM...lastM {
             let bar = max(0, m - 1)
-            let ts = layout.timeSignatures[m]!
             keyByMeasure[m] = key(forBar: bar, defaultFifths: result.keyFifths, defaultMode: result.keyMode, segments: result.keySegments)
-            tempoByMeasure[m] = tempo(forBar: bar, defaultBPM: result.grid.tempoBPMMedian, segments: result.tempoSegments)
-            qpbByMeasure[m] = quartersPerBeat(forBar: bar, defaultQPB: ts.quartersPerBeat, segments: result.metreQPBSegments)
+            qpbByMeasure[m] = layout.tempoQPB(for: m)
             clefByMeasure[m] = (Clef.forBar(bar, default: .treble, segments: resolvedClefs[1]!),
                                 Clef.forBar(bar, default: .bass, segments: resolvedClefs[2]!))
         }
 
+        fixChordAugmentedUnisons(records, keyByMeasure: keyByMeasure, graces: graces)
         assignAccidentals(records, layout: layout, keyByMeasure: keyByMeasure, graces: graces)
 
         var pedalEvents: [Int: [(Int, String)]] = [:]
@@ -1063,15 +2075,15 @@ enum MusicXMLWriter {
             let qpb = qpbByMeasure[m]!
             let (fifths, mode) = keyByMeasure[m]!
             let (clef1, clef2) = clefByMeasure[m]!
-            let rawTempo = clamp(tempoByMeasure[m]!, 20, 300)
+            let rawTempo = clamp(tempoByMeasure[m]!, 5, 1200)
             let bpm = pyRoundInt(rawTempo)
             let (unit, dotted) = metronomeBeatUnit(ts, qpb: qpb)
             let soundTempo = formatSoundTempo(beatBPM: rawTempo, qpb: qpb)
             let tempoSig = (unit, dotted, bpm, soundTempo)
 
-            let beatDivs = max(1, divs(qpb))
+            let beatDivs = layout.beatDivs(for: m)
             var attrs = [("number", String(m))]
-            if m == 0 { attrs.append(("implicit", "yes")) }
+            if m == 0 || mLen != max(1, divs(ts.quartersPerBar)) { attrs.append(("implicit", "yes")) }
             let mEl = part.add("measure", attrs)
 
             if m == firstM {
@@ -1143,12 +2155,14 @@ enum MusicXMLWriter {
                     }
                 }
                 var p = 0
-                let beams = beamLevels(recs, beatDivs: beatDivs)
-                let (tupletStarts, tupletStops) = tupletBrackets(recs)
+                let phase = layout.phaseOffset(for: m)
+                let beams = beamLevels(recs, beatDivs: beatDivs, phaseOffset: phase)
+                let (tupletStarts, tupletStops) = tupletBrackets(recs, phaseOffset: phase)
                 let secondary = voice > 1
                 func rests(to end: Int, from cur: Int) {
-                    p = emitRestsWithPedals(mEl, from: cur, to: end, staff: staff, xmlVoice: xv, beatDivs: beatDivs,
-                                            events: events, pointer: p, useForward: secondary)
+                    p = emitRestsWithPedals(mEl, from: cur, to: end, staff: staff, xmlVoice: xv, beatDivs: beatDivs, ts: ts,
+                                            mLen: mLen, isPickup: m == 0, phaseOffset: phase, events: events, pointer: p,
+                                            useForward: secondary)
                 }
                 func pedalsUpTo(_ cur: Int) {
                     while p < events.count && events[p].0 <= cur {
@@ -1188,7 +2202,7 @@ enum MusicXMLWriter {
                                    step: seg.step, alter: seg.alter, octave: seg.octave, isChord: c > 0,
                                    tieStart: seg.tieStart, tieStop: seg.tieStop, accidental: seg.accidental,
                                    beams: c == 0 ? beams[r] : [], tupletStart: c == 0 && tupletStarts[r],
-                                   tupletStop: c == 0 && tupletStops[r])
+                                   tupletStop: c == 0 && tupletStops[r], staccato: c == 0 && seg.staccato)
                     }
                     cur += rec.duration
                 }

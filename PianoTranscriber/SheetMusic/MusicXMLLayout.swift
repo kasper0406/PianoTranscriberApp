@@ -3,8 +3,8 @@
 //  PianoTranscriber
 //
 //  Per-staff clef segments and section tempo segments for the MusicXML writer, ported from
-//  midi-to-score v0.3.0 `scorer/musicxml.py` (`estimate_clef_segments`, `_parse_clef_segments_metadata`,
-//  `estimate_tempo_segments`).
+//  midi-to-score v0.4.1 `scorer/musicxml.py` (`estimate_clef_segments`, `_parse_clef_segments_metadata`,
+//  `estimate_tempo_segments`, `_segment_log_tempo_runs`).
 //
 
 import Foundation
@@ -113,7 +113,7 @@ extension MusicXMLWriter {
     /// Estimated clefs per staff (1, 2) for a result, as the writer prints them without overrides.
     static func estimateClefSegments(for result: ScoreResult) -> [Int: [ClefSegment]] {
         let layout = buildLayout(result)
-        return estimateClefSegments(layout: layout, records: chordRecords(splitNotes(result, layout: layout), layout: layout))
+        return estimateClefSegments(layout: layout, records: realisedRecords(result, layout: layout).records)
     }
 
     /// `estimate_clef_segments(notes, layout=, records_by_msv=)`: 2-state (treble/bass) Viterbi per staff
@@ -296,8 +296,20 @@ extension MusicXMLWriter {
             return out
         }
 
+        return emitRuns(segmentLogTempoRuns(barQBPM, minSegmentBars: minSegmentBars, minRelJump: minRelJump,
+                                            l2Penalty: l2Penalty))
+    }
+
+    /// `_segment_log_tempo_runs`: optimal delayed-PELT segmentation of per-bar quarter BPMs in log space
+    /// (after a 3-bar running median that drops 1-bar fermatas), then a greedy merge of adjacent runs whose
+    /// tempo jump is too small (whole-run medians, 2-bar boundary medians, and with `requireSmoothEdge` the
+    /// smoothed boundary bars). Half-open bar runs.
+    static func segmentLogTempoRuns(_ barQBPM: [Double], minSegmentBars: Int = 4, minRelJump: Double = 0.15,
+                                    l2Penalty: Double = 0.060, requireSmoothEdge: Bool = false) -> [(Int, Int)] {
+        let nBars = barQBPM.count
+        if nBars <= 0 { return [] }
         let L = max(1, minSegmentBars)
-        if nBars < 2 * L { return emitRuns([(0, nBars)]) }
+        if nBars < 2 * L { return [(0, nBars)] }
 
         // 3-bar running median removes 1-bar fermatas but keeps step edges.
         var smooth = barQBPM
@@ -334,7 +346,7 @@ extension MusicXMLWriter {
         }
 
         let pen = pyMax(0.0, l2Penalty)
-        if segSSE(0, nBars) <= pen + 1e-12 { return emitRuns([(0, nBars)]) }
+        if segSSE(0, nBars) <= pen + 1e-12 { return [(0, nBars)] }
 
         // Optimal partitioning with delayed PELT pruning.
         let inf = 1e18
@@ -393,7 +405,9 @@ extension MusicXMLWriter {
                 let locL = numpyMedian(Array(barQBPM[Swift.max(s0, e0 - 2)..<e0]))
                 let locR = numpyMedian(Array(barQBPM[s1..<Swift.min(e1, s1 + 2)]))
                 let localRatio = pyMax(locL, locR) / pyMax(pyMin(locL, locR), 1e-6)
-                if ratio < minRatio || localRatio < minLocalRatio {
+                let edgeL = smooth[e0 - 1], edgeR = smooth[s1]
+                let edgeRatio = pyMax(edgeL, edgeR) / pyMax(pyMin(edgeL, edgeR), 1e-6)
+                if ratio < minRatio || localRatio < minLocalRatio || (requireSmoothEdge && edgeRatio < minRatio) {
                     let dsse = segSSE(s0, e1) - (segSSE(s0, e0) + segSSE(s1, e1))
                     if dsse < bestDSSE - 1e-12 {
                         bestDSSE = dsse
@@ -404,7 +418,7 @@ extension MusicXMLWriter {
             if bestI < 0 { break }
             segs.replaceSubrange(bestI...(bestI + 1), with: [(segs[bestI].0, segs[bestI + 1].1)])
         }
-        return emitRuns(segs)
+        return segs
     }
 
     /// Python's built-in `min(a, b)`: returns `a` unless `b` is strictly smaller.
