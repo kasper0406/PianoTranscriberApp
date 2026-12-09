@@ -28,6 +28,7 @@
 		C0DEC0DE000000000000000A /* ModelUtil.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000009 /* ModelUtil.xcframework */; };
 		E3A70E0E0000000000000002 /* PianoEmulator.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000001 /* PianoEmulator.xcframework */; };
 		E3A70E0E0000000000000005 /* ModelledPiano.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000004 /* ModelledPiano.swift */; };
+		0A11E0B50000000000000002 /* OutputLimiter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A11E0B50000000000000001 /* OutputLimiter.swift */; };
 		C0DEC0DE000000000000000D /* TranscriptionPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */; };
 		C0DEC0DE000000000000000F /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000E /* Fixtures */; };
 		C0DEC0DE0000000000000011 /* TranscriptionRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */; };
@@ -142,6 +143,7 @@
 		E3A70E0E0000000000000001 /* PianoEmulator.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = PianoEmulator.xcframework; path = piano_emulator/PianoEmulator.xcframework; sourceTree = "<group>"; };
 		E3A70E0E0000000000000003 /* piano_emulator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = piano_emulator.h; path = piano_emulator/Headers/piano_emulator.h; sourceTree = "<group>"; };
 		E3A70E0E0000000000000004 /* ModelledPiano.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelledPiano.swift; sourceTree = "<group>"; };
+		0A11E0B50000000000000001 /* OutputLimiter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputLimiter.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionPipelineTests.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000000E /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionRecord.swift; sourceTree = "<group>"; };
@@ -384,6 +386,7 @@
 				746821112C076D8B00CB4015 /* AudioManager.swift */,
 				C0DEC0DE0000000000000007 /* MidiFile.swift */,
 				E3A70E0E0000000000000004 /* ModelledPiano.swift */,
+				0A11E0B50000000000000001 /* OutputLimiter.swift */,
 			);
 			path = PianoRoll;
 			sourceTree = "<group>";
@@ -609,6 +612,7 @@
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
 				C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */,
 				E3A70E0E0000000000000005 /* ModelledPiano.swift in Sources */,
+				0A11E0B50000000000000002 /* OutputLimiter.swift in Sources */,
 				746820C12BF647C600CB4015 /* MidiDecoder.swift in Sources */,
 				7414BDBE2BF50753003E242C /* PianoTranscriberApp.swift in Sources */,
 				746821102C06095F00CB4015 /* PianoRollView.swift in Sources */,
