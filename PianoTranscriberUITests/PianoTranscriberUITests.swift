@@ -59,6 +59,60 @@ final class PianoTranscriberUITests: XCTestCase {
         }
     }
 
+    /// Share > PDF shows that the PDF is being made (the share button turns into a progress
+    /// indicator, so it cannot be asked for twice), then opens the share sheet with it. Cancel
+    /// stops it, and a failure is reported. Needs a saved transcription.
+    func testSharePDFShowsProgressThenShareSheet() throws {
+        let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "2"])
+        let share = app.buttons["Share"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 180), "the score is ready to share")
+
+        sharePDF(app)
+        XCTAssertTrue(app.staticTexts["Preparing PDF…"].waitForExistence(timeout: 2), "the screen says the PDF is being made")
+        XCTAssertTrue(app.descendants(matching: .any)["Preparing PDF"].exists, "the share button shows progress")
+        XCTAssertFalse(app.buttons["Share"].exists, "no second PDF can be asked for meanwhile")
+        let shareSheet = app.otherElements["ActivityListView"].firstMatch
+        XCTAssertTrue(shareSheet.waitForExistence(timeout: 60), "the share sheet opens with the PDF")
+        XCTAssertFalse(app.staticTexts["Preparing PDF…"].exists)
+    }
+
+    func testSharePDFCanBeCancelled() throws {
+        let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "3"])
+        XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 180))
+        sharePDF(app)
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 2))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 2), "the share button is back")
+        XCTAssertFalse(app.staticTexts["Preparing PDF…"].exists)
+        // Past the time the PDF would have taken: no share sheet opens later.
+        XCTAssertFalse(app.otherElements["ActivityListView"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    func testSharePDFReportsFailure() throws {
+        let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "0.5", "-PTSheetMusicPDFFail", "YES"])
+        XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 180))
+        sharePDF(app)
+        let alert = app.alerts["Can't Make the PDF"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "a failure is reported")
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 2), "and the PDF can be asked for again")
+    }
+
+    private func launchSheetMusic(extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTOpenSheetMusic", "YES"] + extra
+        app.launch()
+        return app
+    }
+
+    private func sharePDF(_ app: XCUIApplication) {
+        app.buttons["Share"].firstMatch.tap()
+        let pdf = app.buttons["PDF"].firstMatch
+        XCTAssertTrue(pdf.waitForExistence(timeout: 5), "PDF in the share menu")
+        pdf.tap()
+    }
+
     func testLaunchPerformance() throws {
         if #available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 7.0, *) {
             // This measures how long it takes to launch your application.

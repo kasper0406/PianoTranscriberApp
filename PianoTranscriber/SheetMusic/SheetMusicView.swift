@@ -25,6 +25,11 @@ struct SheetMusicView: View {
     @State private var showsReadOnly = false
     /// The model's sheet revision the web view has drawn; editing waits for the latest.
     @State private var renderedRevision = -1
+    /// The PDF being made to share, nil when none is; the share sheet opens when it is made.
+    @State private var pdfRequest: PDFShareRequest?
+    /// The PDF the share sheet offers, while it is open.
+    @State private var sharedPDF: URL?
+    @State private var pdfError: String?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// `noteOffsets` is what the transcription's note offsets mean (see
@@ -59,6 +64,14 @@ struct SheetMusicView: View {
             } message: {
                 Text(SheetMusicModel.readOnlyMessage)
             }
+            .alert("Can't Make the PDF", isPresented: Binding(get: { pdfError != nil }, set: { if !$0 { pdfError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(pdfError ?? "")
+            }
+            .background(ShareSheetPresenter(item: $sharedPDF, anchorTitle: Self.shareButtonTitle))
+            // Leaving the screen cancels a PDF still being made, so no share sheet opens later.
+            .task(id: pdfRequest?.id) { await makePDF() }
             // A change still being scored when the screen goes away is dropped, never saved: a
             // reopened screen starts from what is stored.
             .onDisappear { model.cancel() }
@@ -101,9 +114,17 @@ struct SheetMusicView: View {
                 } label: {
                     Label("Adjust", systemImage: "slider.horizontal.3")
                 }
-                // The document on screen may be from before a change that is still being scored.
-                shareMenu(document)
-                    .disabled(!model.isUpToDate)
+                .disabled(pdfRequest != nil)
+                if pdfRequest != nil {
+                    // In place of the share button, so the PDF cannot be asked for twice.
+                    ProgressView()
+                        .accessibilityLabel("Preparing PDF")
+                        .accessibilityIdentifier("sheet-music-preparing-pdf")
+                } else {
+                    // The document on screen may be from before a change that is still being scored.
+                    shareMenu(document)
+                        .disabled(!model.isUpToDate)
+                }
             }
         }
     }
@@ -196,6 +217,20 @@ struct SheetMusicView: View {
                 .background(.regularMaterial, in: Capsule())
                 .accessibilityElement(children: .combine)
             }
+            if pdfRequest != nil {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Preparing PDF…")
+                        .font(.footnote)
+                    Button("Cancel") { pdfRequest = nil }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .accessibilityElement(children: .contain)
+            }
             if let notice = model.notice {
                 Text(notice)
                     .font(.footnote.weight(.medium))
@@ -211,6 +246,7 @@ struct SheetMusicView: View {
         }
         .padding(.top, 8)
         .animation(.default, value: model.updating == nil)
+        .animation(.default, value: pdfRequest == nil)
         .animation(.default, value: model.notice)
     }
 
@@ -249,18 +285,47 @@ struct SheetMusicView: View {
         if !actions.isEmpty { tapChoice = ScoreTapChoice(title: title, actions: actions) }
     }
 
+    /// The share button's title, by which the share sheet's popover finds it to point at on iPad.
+    static let shareButtonTitle = "Share"
+
     /// PDF for reading and printing (forScore, Files, Mail) first; MusicXML for notation editors.
+    /// The PDF takes seconds to lay out for a long piece, so it is made before the share sheet
+    /// opens, with the screen showing that it is busy. The MusicXML file is written at once, so
+    /// it is shared straight away.
     private func shareMenu(_ document: String) -> some View {
         Menu {
-            ShareLink(item: SheetMusicPDFExport(title: title, document: document), preview: SharePreview(title)) {
+            Button {
+                pdfRequest = PDFShareRequest(export: SheetMusicPDFExport(title: title, document: document))
+            } label: {
                 Label("PDF", systemImage: "doc.richtext")
             }
             ShareLink(item: MusicXMLExport(title: title, document: document), preview: SharePreview(title)) {
                 Label("MusicXML", systemImage: "music.note.list")
             }
         } label: {
-            Label("Share", systemImage: "square.and.arrow.up")
+            Label(Self.shareButtonTitle, systemImage: "square.and.arrow.up")
         }
+    }
+
+    /// Makes the requested PDF and opens the share sheet with it. Cancelled when the request is
+    /// (Cancel) or the screen goes away.
+    private func makePDF() async {
+        guard let request = pdfRequest else { return }
+        AccessibilityNotification.Announcement("Preparing PDF").post()
+        do {
+            #if DEBUG
+            try await DebugLaunchOptions.delaySheetMusicPDF()
+            #endif
+            let url = try await request.export.writeTemporaryFile()
+            try Task.checkCancellation()
+            sharedPDF = url
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            pdfError = error.localizedDescription
+        }
+        if pdfRequest?.id == request.id { pdfRequest = nil }
     }
 
     private func failure(_ message: String) -> some View {
@@ -282,6 +347,92 @@ struct SheetMusicView: View {
         case .placingBars: "Placing bar lines…"
         case .placingNotes: "Placing notes…"
         case .writingScore: "Writing the score…"
+        }
+    }
+}
+
+/// A PDF the sheet music screen is making, to share once it is made.
+struct PDFShareRequest: Identifiable {
+    let id = UUID()
+    let export: SheetMusicPDFExport
+}
+
+/// Opens the system share sheet with the file `item` when it is set, and sets it back to nil when
+/// the sheet closes. On iPad the sheet is a popover pointing at the toolbar button titled
+/// `anchorTitle`. Nothing opens unless this view is on screen, so a file
+/// made for a screen that has since gone away is never offered.
+struct ShareSheetPresenter: UIViewControllerRepresentable {
+    @Binding var item: URL?
+    let anchorTitle: String
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        let item = $item
+        controller.onClose = { item.wrappedValue = nil }
+        controller.show(self.item, anchorTitle: anchorTitle)
+    }
+
+    final class Controller: UIViewController {
+        private static let logger = Logger(
+            subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
+
+        var onClose: () -> Void = {}
+        /// The file being shown, or about to be.
+        private var shown: URL?
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+
+        func show(_ url: URL?, anchorTitle: String) {
+            guard let url, url != shown else { return }
+            shown = url
+            // A turn later, so the toolbar has its share button back to point at.
+            Task { @MainActor in self.present(url, anchorTitle: anchorTitle) }
+        }
+
+        private func present(_ url: URL, anchorTitle: String) {
+            guard shown == url else { return }
+            guard view.window != nil else {
+                close(url)
+                return
+            }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in self?.close(url) }
+            if let popover = sheet.popoverPresentationController {
+                if let button = barButtonItem(titled: anchorTitle) {
+                    popover.sourceItem = button
+                } else {
+                    // No button to point at: point at the top trailing corner, under the toolbar.
+                    Self.logger.error("Share button not found; the share popover points at the corner")
+                    popover.sourceView = view
+                    popover.sourceRect = CGRect(x: view.bounds.maxX - 40, y: view.safeAreaInsets.top, width: 1, height: 1)
+                }
+            }
+            present(sheet, animated: true)
+        }
+
+        private func close(_ url: URL) {
+            guard shown == url else { return }
+            shown = nil
+            onClose()
+        }
+
+        /// The toolbar button titled `title` on this screen.
+        private func barButtonItem(titled title: String) -> UIBarButtonItem? {
+            var controller: UIViewController? = self
+            while let current = controller {
+                let navigationItem = current.navigationItem
+                let items = (navigationItem.rightBarButtonItems ?? []) + (navigationItem.leftBarButtonItems ?? [])
+                    + navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
+                    + navigationItem.leadingItemGroups.flatMap(\.barButtonItems)
+                    + navigationItem.centerItemGroups.flatMap(\.barButtonItems)
+                if let item = items.first(where: { $0.title == title }) { return item }
+                controller = current.parent
+            }
+            return nil
         }
     }
 }
@@ -702,6 +853,14 @@ extension DebugLaunchOptions {
     }
 
     @MainActor private static var didApplyAdjust = false
+
+    /// `-PTSheetMusicPDFDelay <seconds>` waits that long before making a PDF to share, to look
+    /// at (and cancel) the screen while it is being made; `-PTSheetMusicPDFFail YES` then fails.
+    static func delaySheetMusicPDF() async throws {
+        let seconds = UserDefaults.standard.double(forKey: "PTSheetMusicPDFDelay")
+        if seconds > 0 { try await Task.sleep(for: .seconds(seconds)) }
+        if UserDefaults.standard.bool(forKey: "PTSheetMusicPDFFail") { throw ScorePDFError.loadFailed("test failure") }
+    }
 
     /// `-PTSheetMusicScoreDelay <seconds>` waits that long before each scoring, to try changes
     /// made while one is still being scored.

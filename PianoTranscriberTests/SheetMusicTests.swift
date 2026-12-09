@@ -1983,6 +1983,75 @@ final class SheetMusicTests: XCTestCase {
         XCTAssertEqual(MusicXMLExport.contentType.preferredFilenameExtension, "musicxml")
     }
 
+    // MARK: - PDF cache
+
+    /// Requests for the same PDF share one rendering, and a made PDF is reused.
+    @MainActor
+    func testPDFCacheSharesOneRendering() async throws {
+        let stub = StubPDFRenderer()
+        let cache = ScorePDFCache(render: stub.render)
+        async let first = cache.pdf(document: "a", title: "A")
+        async let second = cache.pdf(document: "a", title: "A")
+        try await Self.until { stub.calls == 1 }
+        stub.released = true
+        let pages = try await [first.pageCount, second.pageCount]
+        XCTAssertEqual(pages, [1, 1])
+        _ = try await cache.pdf(document: "a", title: "A")
+        XCTAssertEqual(stub.calls, 1, "the made PDF is reused")
+        _ = try await cache.pdf(document: "b", title: "A")
+        XCTAssertEqual(stub.calls, 2, "a changed document is drawn again")
+    }
+
+    /// Cancelling the only request (Cancel, or leaving the screen) stops the rendering, and the
+    /// next request draws the PDF afresh.
+    @MainActor
+    func testPDFCacheCancelsRenderingNobodyWaitsFor() async throws {
+        let stub = StubPDFRenderer()
+        let cache = ScorePDFCache(render: stub.render)
+        let request = Task { try await cache.pdf(document: "a", title: "A") }
+        try await Self.until { stub.calls == 1 }
+        request.cancel()
+        try await Self.until { stub.cancellations == 1 }
+        await XCTAssertThrowsCancellation(request)
+        stub.released = true
+        _ = try await cache.pdf(document: "a", title: "A")
+        XCTAssertEqual(stub.calls, 2)
+    }
+
+    /// A cancelled request gets no PDF, but the rendering goes on for another request waiting for it.
+    @MainActor
+    func testPDFCacheKeepsRenderingForRemainingRequest() async throws {
+        let stub = StubPDFRenderer()
+        let cache = ScorePDFCache(render: stub.render)
+        let cancelled = Task { try await cache.pdf(document: "a", title: "A") }
+        let kept = Task { try await cache.pdf(document: "a", title: "A") }
+        try await Self.until { stub.calls == 1 }
+        try await Task.sleep(for: .milliseconds(50))   // both are waiting
+        cancelled.cancel()
+        try await Task.sleep(for: .milliseconds(50))
+        stub.released = true
+        let pdf = try await kept.value
+        XCTAssertEqual(pdf.pageCount, 1)
+        await XCTAssertThrowsCancellation(cancelled)
+        XCTAssertEqual(stub.cancellations, 0)
+        _ = try await cache.pdf(document: "a", title: "A")
+        XCTAssertEqual(stub.calls, 1, "the PDF made for the remaining request is kept")
+    }
+
+    private struct TimedOut: Error {}
+
+    @MainActor
+    private static func until(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("condition not met in time", file: file, line: line)
+                throw TimedOut()
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     // MARK: - MusicXML validity
 
     /// Well-formed XML whose every measure fills exactly its time signature in each voice, with
@@ -2001,6 +2070,38 @@ final class SheetMusicTests: XCTestCase {
 
 /// Counts ties/pedals and checks each voice of each measure sums to the measure length (a
 /// voice's `<forward>` skips count towards it: the v0.3.0 writer moves secondary voices on with them).
+/// Stands in for the PDF renderer: counts renderings, which wait until `released` (or are cancelled).
+@MainActor
+private final class StubPDFRenderer {
+    var calls = 0
+    var cancellations = 0
+    var released = false
+
+    nonisolated var render: ScorePDFCache.Render {
+        { [self] _, _ in try await self.draw() }
+    }
+
+    private func draw() async throws -> ScorePDF {
+        calls += 1
+        do {
+            while !released { try await Task.sleep(for: .milliseconds(5)) }
+        } catch {
+            cancellations += 1
+            throw error
+        }
+        return ScorePDF(data: Data("%PDF".utf8), pageCount: 1)
+    }
+}
+
+private func XCTAssertThrowsCancellation<T: Sendable>(_ task: Task<T, Error>, file: StaticString = #filePath, line: UInt = #line) async {
+    do {
+        _ = try await task.value
+        XCTFail("expected cancellation", file: file, line: line)
+    } catch {
+        XCTAssertTrue(error is CancellationError, "\(error)", file: file, line: line)
+    }
+}
+
 private final class MusicXMLChecker: NSObject, XMLParserDelegate {
     var tieStarts = 0, tieStops = 0, pedalStarts = 0, pedalStops = 0, notes = 0
     var badMeasures: [String] = []

@@ -5,7 +5,6 @@
 //  Paginated vector PDF of a MusicXML score, drawn on device by the bundled renderer.
 //
 
-import CoreTransferable
 import os
 import UIKit
 import WebKit
@@ -80,6 +79,7 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
         let webView = try await loadPage(width: PDFPaper.cssWidth,
                                          height: PDFPaper.cssWidth * PDFPaper.points.height / PDFPaper.points.width)
         defer { webView.navigationDelegate = nil }
+        let loaded = ContinuousClock.now
         try Task.checkCancellation()
         let result = try await webView.callAsyncJavaScript(
             "return await renderPages(xml, format);", arguments: ["xml": document, "format": PDFPaper.pageFormat],
@@ -87,22 +87,27 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
         guard let rects = (result as? [[Double]])?.compactMap(Self.rect(_:)), !rects.isEmpty else {
             throw ScorePDFError.noPages
         }
-        var pages: [CGPDFPage] = []
+        let laidOut = ContinuousClock.now
+        var pages: [Data] = []
         for (index, rect) in rects.enumerated() {
             try Task.checkCancellation()
             let configuration = WKPDFConfiguration()
             configuration.rect = rect
             let data = try await webView.pdf(configuration: configuration)
-            guard let provider = CGDataProvider(data: data as CFData),
-                  let page = CGPDFDocument(provider)?.page(at: 1) else {
-                throw ScorePDFError.pageFailed(index + 1)
-            }
-            pages.append(page)
+            guard Self.firstPage(of: data) != nil else { throw ScorePDFError.pageFailed(index + 1) }
+            pages.append(data)
         }
-        let data = Self.compose(pages, title: title)
-        let elapsed = ContinuousClock.now - started
-        Self.logger.notice("PDF: pages=\(pages.count) bytes=\(data.count) paper=A4 seconds=\(Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18, format: .fixed(precision: 3))")
+        let captured = ContinuousClock.now
+        // Drawing the pages onto the paper takes a while for a long score (about 0.35 s for 27
+        // pages in the simulator, more on a phone), so it is done off the main thread.
+        let data = try await Self.compose(pages, title: title)
+        let done = ContinuousClock.now
+        Self.logger.notice("PDF: pages=\(pages.count) bytes=\(data.count) paper=A4 seconds=\(Self.seconds(done - started), format: .fixed(precision: 3)) load=\(Self.seconds(loaded - started), format: .fixed(precision: 3)) layout=\(Self.seconds(laidOut - loaded), format: .fixed(precision: 3)) capture=\(Self.seconds(captured - laidOut), format: .fixed(precision: 3)) compose=\(Self.seconds(done - captured), format: .fixed(precision: 3))")
         return ScorePDF(data: data, pageCount: pages.count)
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
     private static func rect(_ values: [Double]) -> CGRect? {
@@ -163,9 +168,15 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
         return url.isFileURL || url.scheme == "about" ? .allow : .cancel
     }
 
-    /// Draws each captured page across the paper's width (the capture has the paper's aspect ratio)
-    /// and numbers the pages at the bottom centre.
-    private static func compose(_ pages: [CGPDFPage], title: String) -> Data {
+    private nonisolated static func firstPage(of data: Data) -> CGPDFPage? {
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGPDFDocument(provider)?.page(at: 1)
+    }
+
+    /// Draws each captured page (a one-page PDF with the paper's aspect ratio) across the paper's
+    /// width and numbers the pages at the bottom centre. Runs off the main actor.
+    @concurrent
+    private nonisolated static func compose(_ pages: [Data], title: String) async throws -> Data {
         let bounds = CGRect(origin: .zero, size: PDFPaper.points)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [
@@ -176,8 +187,11 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
             .font: UIFont(name: "Times New Roman", size: 10) ?? UIFont.systemFont(ofSize: 10),
             .foregroundColor: UIColor.black,
         ]
-        return UIGraphicsPDFRenderer(bounds: bounds, format: format).pdfData { context in
-            for (index, page) in pages.enumerated() {
+        var failedPage: Int?
+        let data = UIGraphicsPDFRenderer(bounds: bounds, format: format).pdfData { context in
+            for (index, pageData) in pages.enumerated() {
+                if Task.isCancelled { return }
+                guard let page = firstPage(of: pageData) else { failedPage = index + 1; return }
                 context.beginPage()
                 let cg = context.cgContext
                 let source = page.getBoxRect(.mediaBox)
@@ -195,21 +209,18 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
                 number.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: bounds.height - 28 - size.height))
             }
         }
+        try Task.checkCancellation()
+        if let failedPage { throw ScorePDFError.pageFailed(failedPage) }
+        return data
     }
 }
 
-/// Sheet music shared as a PDF (`ShareLink(item:)`). The PDF is drawn when the share sheet asks
-/// for it; the last one is kept, so sharing the same score again is immediate.
-struct SheetMusicPDFExport: Transferable, Sendable {
+/// Sheet music shared as a PDF. The sheet music screen makes the file first (`writeTemporaryFile`,
+/// with the screen showing that it is busy) and then offers it in the share sheet; the last PDF is
+/// kept, so sharing the same score again is immediate.
+struct SheetMusicPDFExport: Sendable {
     let title: String
     let document: String
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .pdf) { export in
-            SentTransferredFile(try await export.writeTemporaryFile())
-        }
-        .suggestedFileName { $0.fileName }
-    }
 
     var fileName: String {
         MidiExport.fileName(title: title, fileExtension: ".pdf")
@@ -222,6 +233,12 @@ struct SheetMusicPDFExport: Transferable, Sendable {
     /// Writes the PDF to its own folder under `temporaryDirectory` and returns its URL.
     func writeTemporaryFile() async throws -> URL {
         let data = try await pdf().data
+        try Task.checkCancellation()
+        return try await Self.write(data, named: fileName)
+    }
+
+    @concurrent
+    private static func write(_ data: Data, named fileName: String) async throws -> URL {
         let folder = MidiExport.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: fileName, directoryHint: .notDirectory)
@@ -235,32 +252,75 @@ struct SheetMusicPDFExport: Transferable, Sendable {
     }
 }
 
-/// Keeps the most recent PDF and shares one rendering between concurrent requests for it.
+/// Keeps the most recent PDF and shares one rendering between concurrent requests for it. When
+/// every request for a rendering still in progress has been cancelled, the rendering is cancelled.
 @MainActor
 final class ScorePDFCache {
     static let shared = ScorePDFCache()
+
+    typealias Render = @Sendable (_ document: String, _ title: String) async throws -> ScorePDF
 
     private struct Key: Equatable {
         let document: String
         let title: String
     }
 
+    /// One request waiting for the rendering; leaves it once, when it is answered or cancelled.
+    @MainActor private final class Waiter {
+        var left = false
+    }
+
+    private let render: Render
     private var key: Key?
     private var task: Task<ScorePDF, Error>?
+    /// Requests waiting for `task` that have not been cancelled.
+    private var waiting = 0
+
+    init(render: @escaping Render = { try await ScorePDFRenderer.pdf(document: $0, title: $1) }) {
+        self.render = render
+    }
 
     func pdf(document: String, title: String) async throws -> ScorePDF {
+        try Task.checkCancellation()
         let requested = Key(document: document, title: title)
         if requested != key || task == nil {
             key = requested
-            task = Task { try await ScorePDFRenderer.pdf(document: document, title: title) }
+            waiting = 0
+            let render = render
+            task = Task { try await render(document, title) }
         }
         let current = task!
+        let waiter = Waiter()
+        waiting += 1
+        let pdf: ScorePDF
         do {
-            return try await current.value
+            pdf = try await withTaskCancellationHandler {
+                try await current.value
+            } onCancel: {
+                Task { @MainActor in self.leave(current, waiter, cancelled: true) }
+            }
         } catch {
+            leave(current, waiter, cancelled: false)
             // Let the next request try again.
-            if task == current { key = nil; task = nil }
+            if task == current { key = nil; task = nil; waiting = 0 }
             throw error
+        }
+        leave(current, waiter, cancelled: false)
+        // A request cancelled while others kept the rendering going gets no PDF.
+        try Task.checkCancellation()
+        return pdf
+    }
+
+    private func leave(_ rendering: Task<ScorePDF, Error>, _ waiter: Waiter, cancelled: Bool) {
+        guard !waiter.left else { return }
+        waiter.left = true
+        guard task == rendering else { return }
+        waiting -= 1
+        if cancelled, waiting == 0 {
+            // Nobody wants this PDF any more: stop drawing it, and draw it afresh when asked again.
+            rendering.cancel()
+            key = nil
+            task = nil
         }
     }
 }
