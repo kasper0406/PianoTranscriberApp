@@ -185,6 +185,15 @@ final class AudioManager: PlaybackEngine {
         try audioSession.setActive(true)
         try engine.start()
         isSetUp = true
+        // Whether the output node resamples after the limiter (the hardware is not at 48 kHz).
+        let hardwareRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let bufferMilliseconds = audioSession.ioBufferDuration * 1000
+        let latencyMilliseconds = outputLatency * 1000
+        ModelledPianoUnit.logger.notice("""
+            Output: hardware \(hardwareRate, format: .fixed(precision: 0)) Hz, bus \(self.busRate, format: .fixed(precision: 0)) Hz, \
+            I/O buffer \(bufferMilliseconds, format: .fixed(precision: 1)) ms, \
+            latency \(latencyMilliseconds, format: .fixed(precision: 1)) ms with the limiter's lookahead
+            """)
     }
 
     /// Runs `setup()` unless it has succeeded since the last `releaseResources()`.
