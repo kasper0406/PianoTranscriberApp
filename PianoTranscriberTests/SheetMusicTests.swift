@@ -555,7 +555,8 @@ final class SheetMusicTests: XCTestCase {
     }
 
     private func assertSameDocument(_ xml: String, _ expected: String, _ name: String) {
-        guard xml != expected else { return }
+        // Byte for byte: `String` equality is canonical equivalence (a precomposed é equals e + U+0301).
+        guard !xml.utf8.elementsEqual(expected.utf8) else { return }
         let a = xml.split(separator: "\n", omittingEmptySubsequences: false)
         let b = expected.split(separator: "\n", omittingEmptySubsequences: false)
         let first = zip(a, b).enumerated().first { $0.element.0 != $0.element.1 }
@@ -1489,8 +1490,9 @@ final class SheetMusicTests: XCTestCase {
     func testEndToEndCoreMLCPUMatchesReference() throws { try checkEndToEnd(.cpuOnly) }
     func testEndToEndCoreMLAllMatchesReference() throws { try checkEndToEnd(.all) }
 
-    /// The FP16 models change a few logits; beats, bars, metre and key must still match the
-    /// reference exactly. The voice decoder links each note to an earlier one by its affinities,
+    /// The FP16 models change a few logits; the beat count, the downbeats (which beats start bars), the
+    /// pickup, the time signatures and the key segments must still match the reference exactly (beat times
+    /// may move slightly). The voice decoder links each note to an earlier one by its affinities,
     /// so one changed affinity can move a run of notes to the other lane: it gets a looser bound.
     private func checkEndToEnd(_ units: MLComputeUnits) throws {
         let models = try CoreMLScoreModels(computeUnits: units, bundle: Bundle(for: SheetMusicEngine.self))
@@ -1503,7 +1505,7 @@ final class SheetMusicTests: XCTestCase {
             let e = fx.expected
             let expectedNotes = e["notes"].array
             XCTAssertEqual(result.grid.beatsSec.count, e["beats_sec"].array.count, "\(label) \(name): beats")
-            XCTAssertEqual(result.grid.downbeatIndices.count, e["downbeat_indices"].array.count, "\(label) \(name): bars")
+            XCTAssertEqual(result.grid.downbeatIndices, e["downbeat_indices"].array.map(\.int), "\(label) \(name): bars")
             XCTAssertEqual(result.grid.pickupBeats, e["pickup_beats"].int, "\(label) \(name): pickup")
             XCTAssertEqual(result.grid.metreSegments.map(\.timeSignature.description),
                            e["metre_segments"].array.map { $0["time_signature"].string }, "\(label) \(name): time signatures")
