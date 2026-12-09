@@ -123,10 +123,10 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertFalse(playback.isPlaying)
     }
 
-    /// End to end through the player's audio path (MIDI file → sequencer → sampler): since v0.5.0
-    /// notes end at the key release, so a note under the sustain pedal must keep sounding after
-    /// its note-off, and stop without the pedal. Plays in real time and records the sampler's output
-    /// 0.5–0.9 s after the key comes up.
+    /// End to end through the player's audio path (MIDI file → sequencer → modelled piano): since
+    /// v0.5.0 notes end at the key release, so a note under the sustain pedal must keep sounding
+    /// after its note-off, and stop without the pedal or once the pedal has lifted. Plays in real
+    /// time and records the piano's output 0.5–0.9 s after the key comes up.
     func testPlaybackSustainsReleasedNotesWithThePedal() async throws {
         let silence = try makeSineWav(filename: "silence.wav", sampleRate: 44100, channels: 2, frequency: 0, duration: 2.5)
         let notes = [TranscribedNote(onset: 0.2, offset: 0.4, key: 60, velocity: 100)]
@@ -155,12 +155,12 @@ final class PianoTranscriberTests: XCTestCase {
             defer { audioManager.releaseResources() }
             try audioManager.stage(Transcription(audioFileUrl: silence, notes: notes, pedals: pedals))
             let recorder = TapRecorder()
-            let sampler = audioManager.sampler
+            let piano = audioManager.piano
             // @Sendable: the tap runs on an audio thread, so it must not inherit the test's main actor.
-            sampler.installTap(onBus: 0, bufferSize: 1024, format: sampler.outputFormat(forBus: 0)) { @Sendable buffer, _ in
+            piano.installTap(onBus: 0, bufferSize: 1024, format: piano.outputFormat(forBus: 0)) { @Sendable buffer, _ in
                 recorder.append(buffer)
             }
-            defer { sampler.removeTap(onBus: 0) }
+            defer { piano.removeTap(onBus: 0) }
             try audioManager.play()
             func wait(until position: Double) async throws {
                 let deadline = Date().addingTimeInterval(5)
@@ -179,12 +179,17 @@ final class PianoTranscriberTests: XCTestCase {
 
         let sustained = try await levelAfterKeyRelease(pedals: [SustainPedalEvent(onset: 0.1, offset: 2.0)])
         let released = try await levelAfterKeyRelease(pedals: [])
-        print(String(format: "[playback] sampler RMS 0.5-0.9 s after the key release: pedal held %.5f (%d samples), no pedal %.5f (%d samples)",
-                     sustained.rms, sustained.count, released.rms, released.count))
-        XCTAssertGreaterThan(sustained.count, 4_410)
-        XCTAssertGreaterThan(released.count, 4_410)
+        let lifted = try await levelAfterKeyRelease(pedals: [SustainPedalEvent(onset: 0.1, offset: 0.6)])
+        print(String(format: "[playback] piano RMS 0.5-0.9 s after the key release: pedal held %.5f (%d samples), no pedal %.5f (%d samples), pedal lifted 0.2 s after the key %.5f (%d samples)",
+                     sustained.rms, sustained.count, released.rms, released.count, lifted.rms, lifted.count))
+        // At least 0.1 s of audio each, at the piano's own rate (the sampler's was 44.1 kHz).
+        let minimumSamples = Int(0.1 * ModelledPianoUnit.sampleRate)
+        XCTAssertGreaterThan(sustained.count, minimumSamples)
+        XCTAssertGreaterThan(released.count, minimumSamples)
+        XCTAssertGreaterThan(lifted.count, minimumSamples)
         XCTAssertGreaterThan(sustained.rms, 0.005, "the pedal must keep the released note sounding")
         XCTAssertGreaterThan(sustained.rms, 4 * released.rms)
+        XCTAssertGreaterThan(sustained.rms, 4 * lifted.rms, "the note must stop when the pedal lifts, not ring to some later end")
     }
 
     func testResamplerSurfacesConversionError() throws {
