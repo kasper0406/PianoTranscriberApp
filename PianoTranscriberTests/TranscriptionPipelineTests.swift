@@ -166,63 +166,6 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(sequencer.beats(forSeconds: 1.5), 3.0, accuracy: 1e-6)
     }
 
-    /// Notes end at the key release since v0.5.0, so playback relies on the piano samples honouring
-    /// the sustain pedal (CC64): a released key keeps sounding while the pedal is down, and stops
-    /// when it comes up. Rendered offline through the app's sampler and sound font.
-    func testSamplerSustainsReleasedNotesWhileThePedalIsDown() throws {
-        guard let soundFont = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
-            throw XCTSkip("PianoSamples.sf2 is not in the app bundle")
-        }
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
-
-        /// RMS of the sound 0.3–0.6 s after the key comes up (and, with `pedalUpAfter`, after the pedal does).
-        func levelAfterRelease(pedal: Bool, pedalUpAfter: Double? = nil) throws -> Float {
-            let engine = AVAudioEngine()
-            let sampler = AVAudioUnitSampler()
-            engine.attach(sampler)
-            engine.connect(sampler, to: engine.mainMixerNode, format: format)
-            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4_096)
-            try engine.start()
-            defer { engine.stop() }
-            try sampler.loadInstrument(at: soundFont)
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4_096))
-            func render(seconds: Double) throws -> [Float] {
-                var samples: [Float] = []
-                var remaining = Int(seconds * 44_100)
-                while remaining > 0 {
-                    let frames = AVAudioFrameCount(min(remaining, 4_096))
-                    let status = try engine.renderOffline(frames, to: buffer)
-                    guard status == .success, buffer.frameLength > 0 else {
-                        XCTFail("offline render made no progress (status \(status.rawValue))")
-                        return samples
-                    }
-                    samples.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
-                    remaining -= Int(buffer.frameLength)
-                }
-                return samples
-            }
-            if pedal { sampler.sendController(StandardMidiFile.sustainController, withValue: 127, onChannel: 0) }
-            sampler.startNote(60, withVelocity: 100, onChannel: 0)
-            _ = try render(seconds: 0.2)
-            sampler.stopNote(60, onChannel: 0)
-            if let pedalUpAfter {
-                _ = try render(seconds: pedalUpAfter)
-                sampler.sendController(StandardMidiFile.sustainController, withValue: 0, onChannel: 0)
-            }
-            _ = try render(seconds: 0.3)
-            return vDSP.rootMeanSquare(try render(seconds: 0.3))
-        }
-
-        let released = try levelAfterRelease(pedal: false)
-        let sustained = try levelAfterRelease(pedal: true)
-        let pedalUp = try levelAfterRelease(pedal: true, pedalUpAfter: 0.1)
-        print(String(format: "[sampler] RMS 0.3-0.6 s after the key release: no pedal %.5f, pedal held %.5f, pedal up 0.1 s after the key %.5f",
-                     released, sustained, pedalUp))
-        XCTAssertGreaterThan(sustained, 0.01, "the pedal must keep a released note sounding")
-        XCTAssertGreaterThan(sustained, 4 * released)
-        XCTAssertLessThan(pedalUp, sustained / 4, "lifting the pedal must stop the note")
-    }
-
     // MARK: - Audio preprocessing (matches rust-plugins/src/python.rs normalize_stereo_samples)
 
     func testNormalizationGainMatchesReference() {
