@@ -231,6 +231,40 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertLessThan(released, held / 10, "the dampers fall when the pedal lifts")
     }
 
+    /// A key-release transcription (audio-to-midi v0.5.0) as the sequencer plays it: the MIDI file the
+    /// app loads releases each key at its key-up, not at the pedal's release, and the pedal (CC 64)
+    /// holds the string from there until it lifts. So the note rings on under the pedal (not cut short
+    /// at key-up), is damped once the pedal lifts (not held on by a note extended to the pedal's end),
+    /// and without the pedal stops at the key-up.
+    func testKeyReleaseTranscriptionIsHeldByThePedalUntilItLifts() throws {
+        let note = TranscribedNote(onset: 0.2, offset: 0.4, key: 60, velocity: 90)
+        func play(pedals: [SustainPedalEvent]) throws -> (struck: Double, held: Double, after: Double) {
+            var piece = Piece(duration: 3)
+            piece.notes = [note]
+            piece.pedals = pedals
+            let (events, pedalDown) = sequencerEvents(piece)
+            XCTAssertFalse(pedalDown)
+            let offs = events.filter { $0.bytes.0 & 0xF0 == 0x80 || ($0.bytes.0 & 0xF0 == 0x90 && $0.bytes.2 == 0) }
+            XCTAssertEqual(offs.map(\.frame), [frames(0.4)], "the key comes up at its key release, whatever the pedal")
+            let driver = try UnitDriver()
+            defer { driver.finish() }
+            let audio = driver.render(frames: frames(3), events: events)
+            return (rms(audio.left[frames(0.25)..<frames(0.4)]), rms(audio.left[frames(1.0)..<frames(1.4)]),
+                    rms(audio.left[frames(2.4)..<frames(2.8)]))
+        }
+        let pedalled = try play(pedals: [SustainPedalEvent(onset: 0.1, offset: 2.0)])
+        let unpedalled = try play(pedals: [])
+        let liftedEarly = try play(pedals: [SustainPedalEvent(onset: 0.1, offset: 0.6)])
+        print(String(format: "[emulator] key-release note RMS struck/held(1.0-1.4 s)/after(2.4-2.8 s): pedal to 2.0 s %.5f/%.5f/%.5f, no pedal %.5f/%.5f/%.5f, pedal to 0.6 s %.5f/%.5f/%.5f",
+                     pedalled.struck, pedalled.held, pedalled.after, unpedalled.struck, unpedalled.held, unpedalled.after,
+                     liftedEarly.struck, liftedEarly.held, liftedEarly.after))
+        XCTAssertGreaterThan(pedalled.struck, 0.002)
+        XCTAssertGreaterThan(pedalled.held, pedalled.struck / 10, "the pedal keeps the released key ringing")
+        XCTAssertLessThan(pedalled.after, pedalled.held / 10, "the dampers fall when the pedal lifts")
+        XCTAssertLessThan(unpedalled.held, pedalled.held / 10, "without the pedal the note stops at the key release")
+        XCTAssertLessThan(liftedEarly.held, pedalled.held / 10, "the note stops when the pedal lifts, after the key")
+    }
+
     /// What pause and seek rely on: silencing from the main thread stops every string and lifts
     /// the pedal; the main thread's pedal request is what play and seek restore.
     func testAllOffSilencesAndThePedalRequestHolds() throws {
