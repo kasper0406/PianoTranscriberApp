@@ -500,6 +500,20 @@ final class EditorDesign: RollDesign {
         let selectedIndex = selection?.index
         var selectedRect: CGRect?
         let showsNoteNames = rowHeight >= frame.labelSize + 2
+        // Notes that end at the key release: a faint, thin tail after the note while the pedal
+        // keeps the string sounding (up to `RollNote.release`), as in the Waterfall.
+        if model.noteEnd == .keyRelease {
+            var tails = rollContext
+            tails.opacity = WaterfallDesign.pedalTailOpacity
+            model.forEachRingingNote(from: times.lowerBound, to: times.upperBound) { _, note in
+                guard note.isHeldByPedal, keys.contains(note.key) else { return }
+                let rect = viewport.noteRect(note)
+                let tailHeight = max(1.5, rect.height * 0.3)
+                let tail = CGRect(x: rect.maxX, y: rect.midY - tailHeight / 2,
+                                  width: max(0, viewport.x(note.release) - rect.maxX), height: tailHeight)
+                tails.fill(Path(tail), with: .color(style.notes.color(note).color))
+            }
+        }
         model.forEachNote(from: times.lowerBound, to: times.upperBound) { index, note in
             let isSounding = note.isSounding(at: position)
             if isSounding {

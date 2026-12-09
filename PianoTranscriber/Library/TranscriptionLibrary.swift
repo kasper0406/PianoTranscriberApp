@@ -156,7 +156,8 @@ final class TranscriptionLibrary {
         try Task.checkCancellation()
         guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
 
-        let eventsData = try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals).encoded()
+        let eventsData = try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals,
+                                                 noteEnd: transcription.noteEnd).encoded()
         let duration = try? await Self.duration(of: audioURL)
         try Task.checkCancellation()
         guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
@@ -240,7 +241,8 @@ final class TranscriptionLibrary {
                 audioFilename: audioURL.lastPathComponent,
                 noteCount: transcription.notes.count,
                 modelIdentifier: modelIdentifier,
-                eventsData: try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals).encoded()
+                eventsData: try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals,
+                                                    noteEnd: transcription.noteEnd).encoded()
             )
             try Task.checkCancellation()
             modelContext.insert(record)
@@ -339,7 +341,7 @@ final class TranscriptionLibrary {
     func transcription(for record: TranscriptionRecord) async throws -> Transcription {
         let audioURL = audioURL(for: record)
         let events = try await events(for: record)
-        return Transcription(audioFileUrl: audioURL, notes: events.notes, pedals: events.pedals)
+        return Transcription(audioFileUrl: audioURL, notes: events.notes, pedals: events.pedals, noteEnd: events.noteEnd)
     }
 
     // MARK: - Editing

@@ -72,8 +72,16 @@ final class TranscriptionRecord {
 
 /// The persisted notes and sustain pedal events of a transcription: a binary property list
 /// with each event as an unkeyed tuple (see `TranscribedNote`'s `Codable` conformance).
+///
+/// Format versions (the encoding is the same; the version says what a note's offset means):
+/// - 1: the offset is when the sound ends, the sustain pedal folded in (`NoteEnd.soundEnd`;
+///   models up to v0.4.0). Such records are kept, and shown and played as they were.
+/// - 2: the offset is the key release, and the pedal presses sustain the notes
+///   (`NoteEnd.keyRelease`; finger-release decoding, model v0.5.0 on).
 struct TranscriptionEvents: Codable, Equatable, Sendable {
-    static let currentFormatVersion = 1
+    static let currentFormatVersion = 2
+    /// The last version whose offsets are sound ends.
+    static let soundEndFormatVersion = 1
 
     var formatVersion: Int
     /// Sorted by onset.
@@ -81,10 +89,15 @@ struct TranscriptionEvents: Codable, Equatable, Sendable {
     /// Sorted by onset.
     var pedals: [SustainPedalEvent]
 
-    init(notes: [TranscribedNote], pedals: [SustainPedalEvent]) {
-        formatVersion = Self.currentFormatVersion
+    init(notes: [TranscribedNote], pedals: [SustainPedalEvent], noteEnd: NoteEnd = .keyRelease) {
+        formatVersion = noteEnd == .keyRelease ? Self.currentFormatVersion : Self.soundEndFormatVersion
         self.notes = notes
         self.pedals = pedals
+    }
+
+    /// What the stored offsets mean.
+    var noteEnd: NoteEnd {
+        formatVersion > Self.soundEndFormatVersion ? .keyRelease : .soundEnd
     }
 
     func encoded() throws -> Data {
@@ -93,8 +106,14 @@ struct TranscriptionEvents: Codable, Equatable, Sendable {
         return try encoder.encode(self)
     }
 
+    /// Throws for a version this build does not know, rather than guess what its offsets mean.
     static func decode(_ data: Data) throws -> TranscriptionEvents {
-        try PropertyListDecoder().decode(TranscriptionEvents.self, from: data)
+        let events = try PropertyListDecoder().decode(TranscriptionEvents.self, from: data)
+        guard (1...currentFormatVersion).contains(events.formatVersion) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [CodingKeys.formatVersion],
+                                                    debugDescription: "Unsupported events format version \(events.formatVersion)"))
+        }
+        return events
     }
 
     /// Decodes off the main actor; long recordings can hold tens of thousands of notes.

@@ -98,7 +98,7 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(record.source, .imported)
         XCTAssertEqual(record.noteCount, notes.count)
         XCTAssertEqual(record.modelIdentifier, TranscriptionEngine.modelIdentifier)
-        XCTAssertEqual(record.modelIdentifier, "v0.4.0")
+        XCTAssertEqual(record.modelIdentifier, "v0.5.0")
         XCTAssertEqual(record.duration, 20, accuracy: 0.01)
 
         // Saved, and the events read back bit-for-bit (in the transcription's sorted order).
@@ -112,11 +112,59 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(events.notes.map(\.onset.bitPattern), expected.notes.map(\.onset.bitPattern))
         XCTAssertEqual(events.notes.map(\.offset.bitPattern), expected.notes.map(\.offset.bitPattern))
         XCTAssertEqual(events.pedals.map(\.offset.bitPattern), expected.pedals.map(\.offset.bitPattern))
+        XCTAssertEqual(events.formatVersion, 2)
+        XCTAssertEqual(events.noteEnd, .keyRelease)
 
         let reopened = try await library.transcription(for: saved)
         XCTAssertEqual(reopened.audioFileUrl.standardizedFileURL, audioURL.standardizedFileURL)
         XCTAssertEqual(reopened.notes, expected.notes)
         XCTAssertEqual(reopened.pedals, expected.pedals)
+        XCTAssertEqual(reopened.noteEnd, .keyRelease)
+    }
+
+    /// A record saved before v0.5.0: format 1, written by the previous app as a binary property
+    /// list `{formatVersion: 1, notes: [[onset, offset, key, velocity]], pedals: [[onset, offset]]}`
+    /// (the events' own unkeyed encoding, which has not changed). It must open with its notes and
+    /// pedals unchanged and be marked as sound-end notes, so the roll draws it as before; its MIDI
+    /// (playback and export) is byte for byte what it was.
+    func testRecordsOfTheEarlierFormatOpenUnchanged() async throws {
+        struct LegacyEvents: Encodable {
+            var formatVersion = 1
+            var notes: [TranscribedNote]
+            var pedals: [SustainPedalEvent]
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let legacyNotes = notes.sorted { ($0.onset, $0.key) < ($1.onset, $1.key) }
+        let legacyData = try encoder.encode(LegacyEvents(notes: legacyNotes, pedals: pedals))
+        let events = try TranscriptionEvents.decode(legacyData)
+        XCTAssertEqual(events.formatVersion, 1)
+        XCTAssertEqual(events.noteEnd, .soundEnd)
+        XCTAssertEqual(events.notes, legacyNotes)
+        XCTAssertEqual(events.pedals, pedals)
+
+        let source = try sourceAudio()
+        let record = try await library.importAudio(from: source) { url in Transcription(audioFileUrl: url, notes: []) }
+        record.eventsData = legacyData
+        record.modelIdentifier = "v0.4.0"
+        let reopened = try await library.transcription(for: record)
+        XCTAssertEqual(reopened.noteEnd, .soundEnd)
+        XCTAssertEqual(reopened.notes, legacyNotes)
+        XCTAssertEqual(reopened.pedals.count, pedals.count)
+        XCTAssertEqual(RollModel(transcription: reopened, duration: 20).noteEnd, .soundEnd)
+        XCTAssertEqual(try MidiExport(title: "Old", eventsData: legacyData).midiData(),
+                       StandardMidiFile.data(notes: legacyNotes, pedals: pedals))
+
+        // Saving a sound-end transcription keeps format 1; a new one is format 2.
+        XCTAssertEqual(TranscriptionEvents(notes: [], pedals: [], noteEnd: .soundEnd).formatVersion, 1)
+        XCTAssertEqual(TranscriptionEvents(notes: [], pedals: []).formatVersion, TranscriptionEvents.currentFormatVersion)
+        XCTAssertEqual(try TranscriptionEvents.decode(try TranscriptionEvents(notes: notes, pedals: pedals, noteEnd: .soundEnd).encoded()).noteEnd, .soundEnd)
+
+        // A version this build does not know is refused rather than given a guessed meaning.
+        for unknown in [0, TranscriptionEvents.currentFormatVersion + 1] {
+            let data = try encoder.encode(LegacyEvents(formatVersion: unknown, notes: legacyNotes, pedals: pedals))
+            XCTAssertThrowsError(try TranscriptionEvents.decode(data), "format version \(unknown)")
+        }
     }
 
     func testImportWithTheRealModelPersistsTheTranscriptionExactly() async throws {
