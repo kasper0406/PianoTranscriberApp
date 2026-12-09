@@ -7,3 +7,7 @@
 
 // C API of the midi-to-score beat reconciler (model_utils/ScorerReconciler.xcframework).
 #include "ScorerReconciler.h"
+
+// C API of the physically modelled piano (piano_emulator/PianoEmulator.xcframework), an
+// experimental playback instrument; see PianoRoll/ModelledPiano.swift.
+#include "piano_emulator.h"

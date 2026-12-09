@@ -79,5 +79,5 @@ To run the unit tests from the command line:
 xcodebuild test -project PianoTranscriber.xcodeproj -scheme PianoTranscriber -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:PianoTranscriberTests
 ```
 
-## Piano samples acknowledgements
-For this app, I used the [Yamaha-Grand-Lite-SF-v1.1](https://drive.google.com/file/d/1L-y9m4UyTKRa8kbiC7Vx4dESe2wcEXat/view?usp=sharing) Piano samples from [Soundfonts 4U](https://sites.google.com/site/soundfonts4u/).
+## Piano sound
+Transcriptions play on the physically modelled piano of the piano-emulator project (MIT), synthesised live; its C library is bundled as `piano_emulator/PianoEmulator.xcframework`, built from piano-emulator commit `3210a4e` (C ABI version 4). The instrument is its `salamander-c5` preset (`PianoTranscriber/Resources/salamander-c5.toml`), whose parameters were estimated from the Salamander Grand Piano V3 by Alexander Holm, a Yamaha C5 ([CC BY 3.0](http://creativecommons.org/licenses/by/3.0/)), with piano-emulator's own open-plate soundboard voicing; no recordings are bundled. It plays at +9 dB over the engine's calibrated level, ahead of the engine's safety limiter, the most that leaves the limiter idle on loud playing. `piano_emulator/build-xcframework.sh /path/to/piano-emulator` rebuilds the library and refreshes the preset.

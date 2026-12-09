@@ -695,30 +695,30 @@ final class PianoTranscriberTests: XCTestCase {
         audioManager.setPlaybackTime(0.0)
     }
 
-    /// Ratio of the energy in harmonics 2...6 to the fundamental, for ~0.5 s of the sampler's
-    /// output while it plays middle C through the sequencer. A piano is rich in harmonics; the
-    /// sampler's built-in fallback tone is a pure sine (ratio near 0).
-    private func samplerHarmonicRatio(_ audioManager: AudioManager, audioUrl: URL) async throws -> Double {
+    /// Ratio of the energy in harmonics 2...6 to the fundamental, for ~0.5 s of the piano's
+    /// output while it plays middle C through the sequencer. A piano is rich in harmonics; a
+    /// sequencer that fell back to a built-in synthesiser would sound otherwise, or not at all.
+    private func pianoHarmonicRatio(_ audioManager: AudioManager, audioUrl: URL) async throws -> Double {
         let note = TranscribedNote(onset: 0.0, offset: 1.5, key: 60, velocity: 100)
         try audioManager.stage(Transcription(audioFileUrl: audioUrl, notes: [note]))
         final class Collector: @unchecked Sendable { let lock = NSLock(); var samples: [Float] = [] }
         let collector = Collector()
         try audioManager.play()
-        let sampleRate = audioManager.sampler.outputFormat(forBus: 0).sampleRate
+        let sampleRate = audioManager.piano.outputFormat(forBus: 0).sampleRate
         // The tap runs on an audio thread, so its block must not be main-actor isolated.
         let tap: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { buffer, _ in
             guard let channel = buffer.floatChannelData?[0] else { return }
             let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
             collector.lock.withLock { collector.samples += samples }
         }
-        audioManager.sampler.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tap)
+        audioManager.piano.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tap)
         try await Task.sleep(for: .seconds(1.2))
-        audioManager.sampler.removeTap(onBus: 0)
+        audioManager.piano.removeTap(onBus: 0)
         audioManager.pause()
         let all = collector.lock.withLock { collector.samples }
         let loud = all.firstIndex { abs($0) > 0.005 } ?? 0
         let window = Array(all.dropFirst(loud).prefix(Int(sampleRate * 0.5)))
-        XCTAssertGreaterThan(window.count, Int(sampleRate * 0.3), "the sampler produced too little sound")
+        XCTAssertGreaterThan(window.count, Int(sampleRate * 0.3), "the piano produced too little sound")
         func magnitude(_ frequency: Double) -> Double {
             var re = 0.0, im = 0.0
             for (i, v) in window.enumerated() {
@@ -732,14 +732,14 @@ final class PianoTranscriberTests: XCTestCase {
         return harmonics / max(magnitude(fundamental), 1e-9)
     }
 
-    /// Stopping the engine resets the sampler to a sine tone, so the piano samples must be
-    /// loaded again whenever the engine is started (e.g. when a second piece is opened).
+    /// The piano plays through the sequencer, and again after the audio engine was stopped and
+    /// started (e.g. when a second piece is opened).
     func testMidiPlaybackSoundsLikeAPianoAlsoAfterTheEngineWasReleased() async throws {
         let audioUrl = try makeSineWav(filename: "piano_tone.wav", sampleRate: 44100, channels: 2, duration: 2.0)
         let audioManager = AudioManager()
-        let first = try await samplerHarmonicRatio(audioManager, audioUrl: audioUrl)
+        let first = try await pianoHarmonicRatio(audioManager, audioUrl: audioUrl)
         audioManager.releaseResources()
-        let second = try await samplerHarmonicRatio(audioManager, audioUrl: audioUrl)
+        let second = try await pianoHarmonicRatio(audioManager, audioUrl: audioUrl)
         audioManager.releaseResources()
         XCTAssertGreaterThan(first, 0.2)
         XCTAssertGreaterThan(second, 0.2)
