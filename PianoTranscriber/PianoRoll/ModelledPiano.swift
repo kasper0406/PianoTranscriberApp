@@ -224,12 +224,19 @@ final class ModelledPianoUnit: AUAudioUnit {
     static let defaultReleaseVelocity: UInt32 = 64
 
     /// The engine is calibrated for the loudest thing a pianist can do; transcriptions sit far
-    /// below that, so they play this much louder: as loud as the sampler the app used before
-    /// (the reference piece measures -23.4 LUFS here, -23.6 on the sampler). On piano-emulator
-    /// 3210a4e's salamander-c5 the reference piece peaks at -5.8 dBFS, under the engine's safety
-    /// limiter (-1 dBFS); the limiter holds back the loudest playing (it acts from +9.65 dB on
-    /// the reference piece with every velocity +40, where the sampler clipped).
-    static let outputLevelDB: Float = 15
+    /// below that, so they play this much louder. The level stops where the engine's safety
+    /// limiter would start to act on loud playing: that limiter is a per-sample tanh with 1 dB of
+    /// headroom above -1 dBFS (`soft_clip`, no lookahead, no release), so what it holds back it
+    /// distorts, and dense loud playing rattles. On piano-emulator 3210a4e's salamander-c5 the
+    /// reference piece with every velocity +40 peaks at -1.65 dBFS here (the limiter acts from
+    /// +9.65 dB). Rush E, the densest and loudest transcription measured, peaks at -7.66 dBFS at
+    /// 0 dB: here the limiter shapes 274 of its 17 M samples by up to 1.35 dB, where at +15 it
+    /// shaped 74,000 by up to 7.3 dB and its distortion outweighed the piano above 5 kHz in 167
+    /// 10 ms windows. The cost is loudness: the reference piece measures -28.8 LUFS here against
+    /// -23.6 on the sampler the app used before (-23.4 at +15), seven other transcriptions play
+    /// 4.1-4.7 LU below the sampler, and Rush E -15.9 against -12.8 (the sampler clipped 3,160
+    /// of its samples past full scale).
+    static let outputLevelDB: Float = 9
     /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
     /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
     /// only if the file is missing.

@@ -437,6 +437,28 @@ final class ModelledPianoTests: XCTestCase {
         return [("reference", normal), ("loud", loud)]
     }
 
+    /// Loud playing stays under the engine's safety limiter at the app's output level. The
+    /// limiter (`soft_clip` in piano-emulator's soundboard.rs) is a per-sample tanh with 1 dB of
+    /// headroom and no lookahead or release: whatever it holds back it distorts, and on dense
+    /// loud playing that is heard as a rattle rather than as compression. The reference passage
+    /// with every velocity +40 (up to 127) must peak under its -1 dBFS threshold, where it is
+    /// bit-transparent. (Rush E, denser, still reaches it briefly: see `outputLevelDB`.)
+    func testLoudPlayingStaysUnderTheLimiterAtTheAppsLevel() throws {
+        guard let loud = try auditionPassages().first(where: { $0.name == "loud" })?.piece else {
+            return XCTFail("no loud passage")
+        }
+        let (events, pedalDown) = sequencerEvents(loud)
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        driver.unit.setSustain(pedalDown ? 1 : 0)
+        let audio = driver.render(frames: frames(loud.duration + 1), bufferFrames: 512, events: events)
+        let peak = zip(audio.left, audio.right).map { max(abs($0), abs($1)) }.max() ?? 0
+        print(String(format: "[emulator] loud passage at the app's level (%+.1f dB): peak %.2f dBFS",
+                     ModelledPianoUnit.outputLevelDB, 20 * log10(Double(peak))))
+        XCTAssertGreaterThan(peak, 0.1, "the passage is played")
+        XCTAssertLessThanOrEqual(peak, 0.891_251, "the limiter stays idle on loud playing at the app's level")
+    }
+
     private func writeWAV(_ url: URL, left: [Float], right: [Float], sampleRate: Double) throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(left.count))!
@@ -479,11 +501,8 @@ final class ModelledPianoTests: XCTestCase {
             XCTAssertEqual(app.right, again.right, "\(name): two runs are identical")
             let peak = zip(app.left, app.right).map { max(abs($0), abs($1)) }.max() ?? 0
             XCTAssertLessThanOrEqual(peak, 1, "\(name): no sample past full scale")
-            // -1 dBFS: below it the engine's safety limiter is bit-transparent. The loud passage
-            // is meant to reach it at the app's level.
-            if name == "reference" {
-                XCTAssertLessThanOrEqual(peak, 0.891_251, "\(name): the limiter stays idle at the app's level")
-            }
+            // -1 dBFS: below it the engine's safety limiter is bit-transparent.
+            XCTAssertLessThanOrEqual(peak, 0.891_251, "\(name): the limiter stays idle at the app's level")
             XCTAssertTrue(app.left.allSatisfy(\.isFinite) && app.right.allSatisfy(\.isFinite))
             try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag).wav"), left: app.left, right: app.right, sampleRate: rate)
             let zero = try render(level: 0)
@@ -500,42 +519,137 @@ final class ModelledPianoTests: XCTestCase {
         guard let directory = environment["PT_AUDITION_DIR"], let soundFont = environment["PT_SAMPLER_SF2"] else {
             throw XCTSkip("set TEST_RUNNER_PT_AUDITION_DIR and TEST_RUNNER_PT_SAMPLER_SF2 to render the sampler")
         }
-        let samplerRate = 44100.0
         for (name, piece) in try auditionPassages() {
-            let engine = AVAudioEngine()
-            let sampler = AVAudioUnitSampler()
-            engine.attach(sampler)
-            let format = AVAudioFormat(standardFormatWithSampleRate: samplerRate, channels: 2)!
-            engine.connect(sampler, to: engine.mainMixerNode, format: format)
-            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
-            try engine.start()
-            try sampler.loadInstrument(at: URL(fileURLWithPath: soundFont))
-            let (events, pedalDown) = sequencerEvents(piece, rate: samplerRate)
-            sampler.sendController(StandardMidiFile.sustainController, withValue: pedalDown ? 127 : 0, onChannel: 0)
-            let length = Int((piece.duration + 3) * samplerRate)
-            let slice = 32
-            let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: AVAudioFrameCount(slice))!
-            var left: [Float] = [], right: [Float] = []
-            var next = 0
-            var frame = 0
-            while frame < length {
-                while next < events.count, events[next].frame < frame + slice {
-                    let (status, key, value) = events[next].bytes
-                    switch status & 0xF0 {
-                    case 0x90: sampler.startNote(key, withVelocity: value, onChannel: 0)
-                    case 0x80: sampler.stopNote(key, onChannel: 0)
-                    default: sampler.sendController(key, withValue: value, onChannel: 0)
-                    }
-                    next += 1
+            let (left, right) = try renderSampler(piece, soundFont: soundFont)
+            try writeWAV(URL(fileURLWithPath: directory).appendingPathComponent("\(name)-sampler.wav"), left: left, right: right, sampleRate: 44100)
+        }
+    }
+
+    /// `piece` on main's sampler at 44.1 kHz (see `testSamplerAuditionRenders`).
+    private func renderSampler(_ piece: Piece, soundFont: String) throws -> (left: [Float], right: [Float]) {
+        let samplerRate = 44100.0
+        let engine = AVAudioEngine()
+        let sampler = AVAudioUnitSampler()
+        engine.attach(sampler)
+        let format = AVAudioFormat(standardFormatWithSampleRate: samplerRate, channels: 2)!
+        engine.connect(sampler, to: engine.mainMixerNode, format: format)
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+        try engine.start()
+        try sampler.loadInstrument(at: URL(fileURLWithPath: soundFont))
+        let (events, pedalDown) = sequencerEvents(piece, rate: samplerRate)
+        sampler.sendController(StandardMidiFile.sustainController, withValue: pedalDown ? 127 : 0, onChannel: 0)
+        let length = Int((piece.duration + 3) * samplerRate)
+        let slice = 32
+        let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: AVAudioFrameCount(slice))!
+        var left: [Float] = [], right: [Float] = []
+        var next = 0
+        var frame = 0
+        while frame < length {
+            while next < events.count, events[next].frame < frame + slice {
+                let (status, key, value) = events[next].bytes
+                switch status & 0xF0 {
+                case 0x90: sampler.startNote(key, withVelocity: value, onChannel: 0)
+                case 0x80: sampler.stopNote(key, onChannel: 0)
+                default: sampler.sendController(key, withValue: value, onChannel: 0)
                 }
-                let status = try engine.renderOffline(AVAudioFrameCount(slice), to: buffer)
-                XCTAssertEqual(status, .success)
-                left += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
-                right += UnsafeBufferPointer(start: buffer.floatChannelData![1], count: Int(buffer.frameLength))
-                frame += slice
+                next += 1
             }
-            engine.stop()
-            try writeWAV(URL(fileURLWithPath: directory).appendingPathComponent("\(name)-sampler.wav"), left: left, right: right, sampleRate: samplerRate)
+            let status = try engine.renderOffline(AVAudioFrameCount(slice), to: buffer)
+            XCTAssertEqual(status, .success)
+            left += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+            right += UnsafeBufferPointer(start: buffer.floatChannelData![1], count: Int(buffer.frameLength))
+            frame += slice
+        }
+        engine.stop()
+        return (left, right)
+    }
+
+    /// A transcription in the app-events format (`{"notes": [{onset_sec, offset_sec, midi_note,
+    /// midi_velocity}], "pedals": [{onset_sec, offset_sec}]}`, what `-PTSheetMusicOutput` writes).
+    private func transcriptionPiece(at path: String) throws -> Piece {
+        struct Events: Decodable {
+            struct Note: Decodable { let onset_sec: Double; let offset_sec: Double; let midi_note: Int; let midi_velocity: Int }
+            struct Pedal: Decodable { let onset_sec: Double; let offset_sec: Double }
+            let notes: [Note]
+            let pedals: [Pedal]
+        }
+        let events = try JSONDecoder().decode(Events.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let end = max(events.notes.map(\.offset_sec).max() ?? 0, events.pedals.map(\.offset_sec).max() ?? 0)
+        var piece = Piece(duration: end)
+        piece.notes = events.notes.map {
+            TranscribedNote(onset: $0.onset_sec, offset: $0.offset_sec, key: $0.midi_note, velocity: $0.midi_velocity)
+        }
+        piece.pedals = events.pedals.map { SustainPedalEvent(onset: $0.onset_sec, offset: $0.offset_sec) }
+        return piece
+    }
+
+    /// Diagnostics for a whole transcription (`TEST_RUNNER_PT_DIAG_EVENTS`, app-events JSON) played
+    /// through the render block as the sequencer plays it, written to `PT_AUDITION_DIR` as
+    /// `<PT_AUDITION_TAG>-L<level>.wav` for each level of `PT_DIAG_LEVELS` (dB, or `app` for
+    /// `outputLevelDB`; default 0,9,13,15; 512-frame buffers), `<tag>-timing-<frames>.csv` (per buffer: first frame, render time over
+    /// the buffer's duration, voices) at the app's level for each size of `PT_DIAG_BUFFERS`
+    /// (default 256,512,1024), and with `PT_SAMPLER_SF2` also `<tag>-sampler.wav`.
+    func testTranscriptionDiagnosticRenders() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["PT_DIAG_EVENTS"], let directory = environment["PT_AUDITION_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_PT_DIAG_EVENTS and TEST_RUNNER_PT_AUDITION_DIR to render a transcription's diagnostics")
+        }
+        let tag = environment["PT_AUDITION_TAG"] ?? "diag"
+        let outputDirectory = URL(fileURLWithPath: directory)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let piece = try transcriptionPiece(at: path)
+        let (events, pedalDown) = sequencerEvents(piece)
+        let length = frames(piece.duration + 3)
+        // The MIDI file the sequencer plays, for rendering elsewhere (piano-emulator's CLI).
+        try StandardMidiFile.data(notes: piece.notes, pedals: piece.pedals, timeBase: MidiTimeBase())
+            .write(to: outputDirectory.appendingPathComponent("\(tag).mid"))
+        func list(_ key: String, _ fallback: String) -> [String] {
+            (environment[key] ?? fallback).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+
+        // "app" is the app's own level (`outputLevelDB`, not set by the test).
+        for name in list("PT_DIAG_LEVELS", "0,9,13,15") {
+            let level = name == "app" ? nil : Float(name)
+            guard name == "app" || level != nil else { continue }
+            let driver = try UnitDriver()
+            defer { driver.finish() }
+            if let level { driver.unit.setOutputLevel(level) }
+            driver.unit.setSustain(pedalDown ? 1 : 0)
+            _ = driver.unit.takeLoad()
+            let audio = driver.render(frames: length, bufferFrames: 512, events: events)
+            let peak = zip(audio.left, audio.right).map { max(abs($0), abs($1)) }.max() ?? 0
+            let load = driver.unit.takeLoad()
+            let label = level.map { String(format: "%g", $0) } ?? "app"
+            print(String(format: "[diag] %@ level %@: peak %.3f dBFS, peak voices %d", tag, label, 20 * log10(Double(peak)), load.peakVoices))
+            try writeWAV(outputDirectory.appendingPathComponent("\(tag)-L\(label).wav"), left: audio.left, right: audio.right, sampleRate: rate)
+        }
+
+        for bufferFrames in list("PT_DIAG_BUFFERS", "256,512,1024").compactMap(Int.init) {
+            let driver = try UnitDriver()
+            defer { driver.finish() }
+            driver.unit.setSustain(pedalDown ? 1 : 0)
+            _ = driver.unit.takeLoad()
+            var csv = "frame,load,voices\n"
+            var total = ModelledPianoLoad()
+            var next = 0
+            while driver.frame < length {
+                let start = driver.frame
+                let count = min(bufferFrames, length - start)
+                var end = next
+                while end < events.count, events[end].frame < start + count { end += 1 }
+                _ = driver.render(frames: count, bufferFrames: count, events: Array(events[next..<end]))
+                next = end
+                let load = driver.unit.takeLoad()
+                total.merge(load)
+                csv += String(format: "%d,%.6f,%d\n", start, load.peakLoad, load.peakVoices)
+            }
+            log(total, "\(tag), render block, \(bufferFrames)-frame buffers")
+            try Data(csv.utf8).write(to: outputDirectory.appendingPathComponent("\(tag)-timing-\(bufferFrames).csv"))
+        }
+
+        if let soundFont = environment["PT_SAMPLER_SF2"] {
+            let (left, right) = try renderSampler(piece, soundFont: soundFont)
+            try writeWAV(outputDirectory.appendingPathComponent("\(tag)-sampler.wav"), left: left, right: right, sampleRate: 44100)
         }
     }
 
