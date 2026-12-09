@@ -155,12 +155,14 @@ final class PianoTranscriberTests: XCTestCase {
             defer { audioManager.releaseResources() }
             try audioManager.stage(Transcription(audioFileUrl: silence, notes: notes, pedals: pedals))
             let recorder = TapRecorder()
-            let piano = audioManager.piano
+            // What is heard: the output bus, where the piano is raised to the app's level (the
+            // engine itself plays 13 dB lower, at its calibrated level).
+            let bus = audioManager.limiter
             // @Sendable: the tap runs on an audio thread, so it must not inherit the test's main actor.
-            piano.installTap(onBus: 0, bufferSize: 1024, format: piano.outputFormat(forBus: 0)) { @Sendable buffer, _ in
+            bus.installTap(onBus: 0, bufferSize: 1024, format: bus.outputFormat(forBus: 0)) { @Sendable buffer, _ in
                 recorder.append(buffer)
             }
-            defer { piano.removeTap(onBus: 0) }
+            defer { bus.removeTap(onBus: 0) }
             try audioManager.play()
             func wait(until position: Double) async throws {
                 let deadline = Date().addingTimeInterval(5)
@@ -180,9 +182,9 @@ final class PianoTranscriberTests: XCTestCase {
         let sustained = try await levelAfterKeyRelease(pedals: [SustainPedalEvent(onset: 0.1, offset: 2.0)])
         let released = try await levelAfterKeyRelease(pedals: [])
         let lifted = try await levelAfterKeyRelease(pedals: [SustainPedalEvent(onset: 0.1, offset: 0.6)])
-        print(String(format: "[playback] piano RMS 0.5-0.9 s after the key release: pedal held %.5f (%d samples), no pedal %.5f (%d samples), pedal lifted 0.2 s after the key %.5f (%d samples)",
+        print(String(format: "[playback] piano RMS out of the bus 0.5-0.9 s after the key release: pedal held %.5f (%d samples), no pedal %.5f (%d samples), pedal lifted 0.2 s after the key %.5f (%d samples)",
                      sustained.rms, sustained.count, released.rms, released.count, lifted.rms, lifted.count))
-        // At least 0.1 s of audio each, at the piano's own rate (the sampler's was 44.1 kHz).
+        // At least 0.1 s of audio each, at the piano's and the bus's rate (the sampler's was 44.1 kHz).
         let minimumSamples = Int(0.1 * ModelledPianoUnit.sampleRate)
         XCTAssertGreaterThan(sustained.count, minimumSamples)
         XCTAssertGreaterThan(released.count, minimumSamples)

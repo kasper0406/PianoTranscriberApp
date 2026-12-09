@@ -90,6 +90,61 @@ private final class UnitDriver {
     }
 }
 
+/// Drives an `OutputLimiterUnit`'s render block directly, the way the audio engine does: its
+/// pull block hands over the next frames of `input`.
+@MainActor
+private final class BusDriver {
+    let node: AVAudioUnitEffect
+    let unit: OutputLimiterUnit
+    private let block: AUInternalRenderBlock
+    private var frame = 0
+
+    init() throws {
+        (node, unit) = OutputLimiterUnit.makeEffect()
+        try unit.allocateRenderResources()
+        block = unit.internalRenderBlock
+    }
+
+    func finish() {
+        unit.deallocateRenderResources()
+    }
+
+    /// The output for the next `left.count` frames of input, in buffers of `bufferFrames`.
+    /// `beforeBuffer` runs ahead of each buffer's render with the buffer's first frame.
+    func render(_ left: [Float], _ right: [Float], bufferFrames: Int = 512,
+                beforeBuffer: (Int) -> Void = { _ in }) -> (left: [Float], right: [Float]) {
+        let format = AVAudioFormat(standardFormatWithSampleRate: ModelledPianoUnit.sampleRate, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(bufferFrames))!
+        var outLeft: [Float] = [], outRight: [Float] = []
+        var offset = 0
+        while offset < left.count {
+            let count = min(bufferFrames, left.count - offset)
+            let start = offset
+            let pull: AURenderPullInputBlock = { _, _, frames, _, list in
+                let buffers = UnsafeMutableAudioBufferListPointer(list)
+                for (channel, source) in [left, right].enumerated() {
+                    let destination = buffers[channel].mData!.assumingMemoryBound(to: Float.self)
+                    source.withUnsafeBufferPointer { destination.update(from: $0.baseAddress! + start, count: Int(frames)) }
+                }
+                return noErr
+            }
+            beforeBuffer(start)
+            var flags = AudioUnitRenderActionFlags()
+            var timestamp = AudioTimeStamp()
+            timestamp.mSampleTime = Double(frame)
+            timestamp.mFlags = .sampleTimeValid
+            buffer.frameLength = AVAudioFrameCount(count)
+            let status = block(&flags, &timestamp, AUAudioFrameCount(count), 0, buffer.mutableAudioBufferList, nil, pull)
+            XCTAssertEqual(status, noErr)
+            outLeft += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: count)
+            outRight += UnsafeBufferPointer(start: buffer.floatChannelData![1], count: count)
+            offset += count
+            frame += count
+        }
+        return (outLeft, outRight)
+    }
+}
+
 @MainActor
 final class ModelledPianoTests: XCTestCase {
     private let rate = ModelledPianoUnit.sampleRate
@@ -437,26 +492,138 @@ final class ModelledPianoTests: XCTestCase {
         return [("reference", normal), ("loud", loud)]
     }
 
-    /// Loud playing stays under the engine's safety limiter at the app's output level. The
-    /// limiter (`soft_clip` in piano-emulator's soundboard.rs) is a per-sample tanh with 1 dB of
-    /// headroom and no lookahead or release: whatever it holds back it distorts, and on dense
-    /// loud playing that is heard as a rattle rather than as compression. The reference passage
-    /// with every velocity +40 (up to 127) must peak under its -1 dBFS threshold, where it is
-    /// bit-transparent. (Rush E, denser, still reaches it briefly: see `outputLevelDB`.)
-    func testLoudPlayingStaysUnderTheLimiterAtTheAppsLevel() throws {
-        guard let loud = try auditionPassages().first(where: { $0.name == "loud" })?.piece else {
-            return XCTFail("no loud passage")
-        }
-        let (events, pedalDown) = sequencerEvents(loud)
+    /// What the app hears from `audio`: it through the output bus (`PeakLimiter.Settings.app`) in
+    /// buffers of `bufferFrames`, flushed, with the bus's latency taken off so that frame i of the
+    /// result is frame i of `audio`; and the limiter's gain on each frame.
+    private func throughBus(_ audio: (left: [Float], right: [Float]), settings: PeakLimiter.Settings = .app,
+                            bufferFrames: Int = 512) -> (left: [Float], right: [Float], gains: [Float]) {
+        var limiter = PeakLimiter(settings: settings, sampleRate: rate)
+        let latency = limiter.latency
+        let count = audio.left.count + latency
+        let inLeft = audio.left + [Float](repeating: 0, count: latency)
+        let inRight = audio.right + [Float](repeating: 0, count: latency)
+        var left = [Float](repeating: 0, count: count), right = left, gains = left
+        inLeft.withUnsafeBufferPointer { il in inRight.withUnsafeBufferPointer { ir in
+            left.withUnsafeMutableBufferPointer { ol in right.withUnsafeMutableBufferPointer { or in
+                gains.withUnsafeMutableBufferPointer { g in
+                    var start = 0
+                    while start < count {
+                        let n = min(bufferFrames, count - start)
+                        limiter.process(left: il.baseAddress! + start, right: ir.baseAddress! + start,
+                                        into: ol.baseAddress! + start, or.baseAddress! + start, frames: n, gains: g.baseAddress! + start)
+                        start += n
+                    }
+                }
+            }}
+        }}
+        return (Array(left[latency...]), Array(right[latency...]), Array(gains[latency...]))
+    }
+
+    private func peak(_ audio: (left: [Float], right: [Float])) -> Float {
+        zip(audio.left, audio.right).map { max(abs($0), abs($1)) }.max() ?? 0
+    }
+
+    /// The engine's output for `piece` at the app's settings (its calibrated 0 dB), as the sequencer plays it.
+    private func renderEngine(_ piece: Piece, tail: Double = 1, level: Float? = nil) throws -> (left: [Float], right: [Float]) {
+        let (events, pedalDown) = sequencerEvents(piece)
         let driver = try UnitDriver()
         defer { driver.finish() }
+        if let level { driver.unit.setOutputLevel(level) }
         driver.unit.setSustain(pedalDown ? 1 : 0)
-        let audio = driver.render(frames: frames(loud.duration + 1), bufferFrames: 512, events: events)
-        let peak = zip(audio.left, audio.right).map { max(abs($0), abs($1)) }.max() ?? 0
-        print(String(format: "[emulator] loud passage at the app's level (%+.1f dB): peak %.2f dBFS",
-                     ModelledPianoUnit.outputLevelDB, 20 * log10(Double(peak))))
-        XCTAssertGreaterThan(peak, 0.1, "the passage is played")
-        XCTAssertLessThanOrEqual(peak, 0.891_251, "the limiter stays idle on loud playing at the app's level")
+        return driver.render(frames: frames(piece.duration + tail), bufferFrames: 512, events: events)
+    }
+
+    private func passage(_ name: String) throws -> Piece {
+        guard let piece = try auditionPassages().first(where: { $0.name == name })?.piece else {
+            throw XCTSkip("no \(name) passage")
+        }
+        return piece
+    }
+
+    /// The engine plays at its calibrated level, where its safety clipper (`soft_clip` in
+    /// piano-emulator's soundboard.rs: a per-sample tanh from -1 dBFS, which distorts whatever it
+    /// holds back) is idle: the reference passage with every velocity +40 (up to 127) peaks well
+    /// under its threshold. The loudness is made up on the output bus instead.
+    func testTheEngineStaysUnderItsClipperAtTheAppsSettings() throws {
+        let audio = try renderEngine(try passage("loud"))
+        let peak = peak(audio)
+        print(String(format: "[emulator] loud passage from the engine at the app's settings: peak %.2f dBFS", 20 * log10(Double(peak))))
+        XCTAssertGreaterThan(peak, 0.05, "the passage is played")
+        XCTAssertLessThanOrEqual(peak, 0.891_251, "the engine's clipper stays idle on loud playing")
+    }
+
+    /// The loud passage through the output bus: raised by the makeup gain past full scale, held
+    /// under the ceiling by the limiter, and still loud.
+    func testTheOutputBusHoldsLoudPlayingUnderItsCeiling() throws {
+        let engine = try renderEngine(try passage("loud"))
+        let bus = throughBus(engine)
+        let settings = PeakLimiter.Settings.app
+        let ceiling = Float(pow(10, Double(settings.ceilingDB) / 20))
+        let raised = peak(engine) * Float(pow(10, Double(settings.gainDB) / 20))
+        let out = peak((bus.left, bus.right))
+        let reduction = -20 * log10(Double(bus.gains.min() ?? 1))
+        print(String(format: "[bus] loud passage: %.2f dBFS raised, %.3f dBFS out, at most %.2f dB of limiting, more than 0.1 dB on %.1f %% of frames",
+                     20 * log10(Double(raised)), 20 * log10(Double(out)), reduction,
+                     100 * Double(bus.gains.filter { $0 < 0.988_553 }.count) / Double(bus.gains.count)))
+        XCTAssertGreaterThan(raised, 1, "the makeup gain alone would take the passage past full scale")
+        XCTAssertLessThanOrEqual(out, ceiling, "nothing passes the ceiling")
+        XCTAssertGreaterThan(out, ceiling * 0.95, "the loudest peak is brought to the ceiling, not below it")
+        XCTAssertTrue(bus.left.allSatisfy(\.isFinite) && bus.right.allSatisfy(\.isFinite))
+    }
+
+    /// Where nothing nears the ceiling the bus is the makeup gain and nothing else: every frame
+    /// of the reference passage comes out as the engine's frame times the gain, bit for bit, `latency` later.
+    func testAQuietPassageThroughTheBusIsTheEngineTimesTheGain() throws {
+        let engine = try renderEngine(try passage("reference"))
+        let bus = throughBus(engine)
+        let makeup = Float(pow(10, Double(PeakLimiter.Settings.app.gainDB) / 20))
+        print(String(format: "[bus] reference passage: engine peak %.2f dBFS, %.2f dBFS out",
+                     20 * log10(Double(peak(engine))), 20 * log10(Double(peak((bus.left, bus.right))))))
+        XCTAssertGreaterThan(peak(engine), 0.01, "the passage is played")
+        XCTAssertEqual(bus.gains.min(), 1, "the limiter never acts")
+        XCTAssertEqual(bus.left, engine.left.map { $0 * makeup })
+        XCTAssertEqual(bus.right, engine.right.map { $0 * makeup })
+    }
+
+    /// The limiter is a function of its input alone: the same input in buffers of other sizes,
+    /// or a second time, gives the same output, sample for sample.
+    func testTheLimiterIsDeterministic() throws {
+        let engine = try renderEngine(try passage("loud"), tail: 0.5)
+        let a = throughBus(engine, bufferFrames: 512)
+        let b = throughBus(engine, bufferFrames: 441)
+        let c = throughBus(engine, bufferFrames: 100)
+        let again = throughBus(engine, bufferFrames: 512)
+        XCTAssertLessThan(a.gains.min() ?? 1, 0.9, "the limiter acts on this passage")
+        XCTAssertEqual(a.left, b.left)
+        XCTAssertEqual(a.right, b.right)
+        XCTAssertEqual(a.left, c.left)
+        XCTAssertEqual(a.right, c.right)
+        XCTAssertEqual(a.left, again.left)
+        XCTAssertEqual(a.right, again.right)
+    }
+
+    /// The gain comes down ahead of a peak, not at it, and for the peaks between samples too: a
+    /// full-scale 6 kHz tone after silence, phased so that its samples reach only 0.924 (-0.69 dB)
+    /// and its peaks fall between them, is limited from its first sample to where its true peak,
+    /// not its samples, meets the ceiling. (A limiter that looked at samples alone would let the
+    /// tone's peaks 0.69 dB over.)
+    func testTheLimiterLooksAheadAndCatchesInterSamplePeaks() {
+        let count = frames(0.5)
+        let onset = frames(0.1)
+        let tone = (0..<count).map { $0 < onset ? Float(0) : Float(sin(Double.pi / 4 * Double($0) + .pi / 8)) }
+        let bus = throughBus((tone, tone))
+        let settings = PeakLimiter.Settings.app
+        let ceiling = pow(10, Double(settings.ceilingDB) / 20)
+        let makeup = pow(10, Double(settings.gainDB) / 20)
+        let steady = Double(bus.gains[onset + frames(0.1)])
+        let truePeak = steady * makeup
+        print(String(format: "[bus] 6 kHz tone: gain %.4f, true peak out %.3f dBTP, sample peak %.3f dBFS", steady,
+                     20 * log10(truePeak), 20 * log10(Double(peak((bus.left, bus.right))))))
+        XCTAssertLessThanOrEqual(20 * log10(truePeak), settings.ceilingDB.double + 0.05, "the true peak stays at the ceiling")
+        XCTAssertGreaterThan(20 * log10(truePeak), settings.ceilingDB.double - 0.1, "and is not held lower than it needs")
+        XCTAssertLessThanOrEqual(Double(bus.gains[onset]), steady * 1.0001, "limited from the first sample")
+        XCTAssertEqual(bus.gains[..<(onset - frames(0.004))].min(), 1, "no earlier than the lookahead")
+        XCTAssertLessThanOrEqual(Double(peak((bus.left, bus.right))), ceiling * 0.93, "the samples sit 0.69 dB under the ceiling")
     }
 
     private func writeWAV(_ url: URL, left: [Float], right: [Float], sampleRate: Double) throws {
@@ -473,10 +640,10 @@ final class ModelledPianoTests: XCTestCase {
         try file.write(from: buffer)
     }
 
-    /// Renders the audition passages through the render block (the app's playback path) and
-    /// writes them as 32-bit float WAVs to `PT_AUDITION_DIR`, named `<passage>-<PT_AUDITION_TAG>`:
-    /// at the app's output level and at 0 dB (`-trim0`), plus a second run at the app's level
-    /// that must be identical to the first. Only with `TEST_RUNNER_PT_AUDITION_DIR` set.
+    /// Renders the audition passages as the app plays them (the render block, then the output
+    /// bus) and writes them as 32-bit float WAVs to `PT_AUDITION_DIR`: `<passage>-<PT_AUDITION_TAG>`
+    /// is what the app plays, `-engine` the engine's output ahead of the bus. Only with
+    /// `TEST_RUNNER_PT_AUDITION_DIR` set.
     func testAuditionRenders() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["PT_AUDITION_DIR"] else {
@@ -485,29 +652,21 @@ final class ModelledPianoTests: XCTestCase {
         let tag = environment["PT_AUDITION_TAG"] ?? "render"
         let outputDirectory = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        let ceiling = Float(pow(10, Double(PeakLimiter.Settings.app.ceilingDB) / 20))
         for (name, piece) in try auditionPassages() {
-            let (events, pedalDown) = sequencerEvents(piece)
-            let length = frames(piece.duration + 3)
-            func render(level: Float?) throws -> (left: [Float], right: [Float]) {
-                let driver = try UnitDriver()
-                defer { driver.finish() }
-                if let level { driver.unit.setOutputLevel(level) }
-                driver.unit.setSustain(pedalDown ? 1 : 0)
-                return driver.render(frames: length, bufferFrames: 512, events: events)
-            }
-            let app = try render(level: nil)
-            let again = try render(level: nil)
-            XCTAssertEqual(app.left, again.left, "\(name): two runs are identical")
-            XCTAssertEqual(app.right, again.right, "\(name): two runs are identical")
-            let peak = zip(app.left, app.right).map { max(abs($0), abs($1)) }.max() ?? 0
-            XCTAssertLessThanOrEqual(peak, 1, "\(name): no sample past full scale")
-            // -1 dBFS: below it the engine's safety limiter is bit-transparent.
-            XCTAssertLessThanOrEqual(peak, 0.891_251, "\(name): the limiter stays idle at the app's level")
-            XCTAssertTrue(app.left.allSatisfy(\.isFinite) && app.right.allSatisfy(\.isFinite))
-            try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag).wav"), left: app.left, right: app.right, sampleRate: rate)
-            let zero = try render(level: 0)
-            try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag)-trim0.wav"), left: zero.left, right: zero.right, sampleRate: rate)
-            print(String(format: "[audition] %@ %@: peak %.2f dBFS at the app's level", name, tag, 20 * log10(Double(peak))))
+            let engine = try renderEngine(piece, tail: 3)
+            let again = try renderEngine(piece, tail: 3)
+            XCTAssertEqual(engine.left, again.left, "\(name): two runs are identical")
+            XCTAssertEqual(engine.right, again.right, "\(name): two runs are identical")
+            // -1 dBFS: below it the engine's clipper is bit-transparent.
+            XCTAssertLessThanOrEqual(peak(engine), 0.891_251, "\(name): the engine's clipper stays idle")
+            let bus = throughBus(engine)
+            XCTAssertLessThanOrEqual(peak((bus.left, bus.right)), ceiling, "\(name): nothing passes the bus's ceiling")
+            XCTAssertTrue(bus.left.allSatisfy(\.isFinite) && bus.right.allSatisfy(\.isFinite))
+            try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag).wav"), left: bus.left, right: bus.right, sampleRate: rate)
+            try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag)-engine.wav"), left: engine.left, right: engine.right, sampleRate: rate)
+            print(String(format: "[audition] %@ %@: engine peak %.2f dBFS, %.2f dBFS out of the bus", name, tag,
+                         20 * log10(Double(peak(engine))), 20 * log10(Double(peak((bus.left, bus.right))))))
         }
     }
 
@@ -564,6 +723,36 @@ final class ModelledPianoTests: XCTestCase {
         return (left, right)
     }
 
+    /// Stereo audio at the engine's rate converted to `sampleRate` by `AVAudioConverter`, as the
+    /// output node would where the hardware runs at another rate.
+    private func convert(_ left: [Float], _ right: [Float], to sampleRate: Double) throws -> (left: [Float], right: [Float]) {
+        let from = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+        let to = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
+        let input = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(left.count))!
+        input.frameLength = AVAudioFrameCount(left.count)
+        left.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: left.count) }
+        right.withUnsafeBufferPointer { input.floatChannelData![1].update(from: $0.baseAddress!, count: right.count) }
+        let converter = try XCTUnwrap(AVAudioConverter(from: from, to: to))
+        let capacity = AVAudioFrameCount(Double(left.count) * sampleRate / rate) + 4096
+        let output = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: capacity)!
+        var given = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, inputStatus in
+            if given {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            given = true
+            inputStatus.pointee = .haveData
+            return input
+        }
+        if let error { throw error }
+        XCTAssertNotEqual(status, .error)
+        let count = Int(output.frameLength)
+        return (Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: count)),
+                Array(UnsafeBufferPointer(start: output.floatChannelData![1], count: count)))
+    }
+
     /// A transcription in the app-events format (`{"notes": [{onset_sec, offset_sec, midi_note,
     /// midi_velocity}], "pedals": [{onset_sec, offset_sec}]}`, what `-PTSheetMusicOutput` writes).
     private func transcriptionPiece(at path: String) throws -> Piece {
@@ -584,11 +773,14 @@ final class ModelledPianoTests: XCTestCase {
     }
 
     /// Diagnostics for a whole transcription (`TEST_RUNNER_PT_DIAG_EVENTS`, app-events JSON) played
-    /// through the render block as the sequencer plays it, written to `PT_AUDITION_DIR` as
-    /// `<PT_AUDITION_TAG>-L<level>.wav` for each level of `PT_DIAG_LEVELS` (dB, or `app` for
-    /// `outputLevelDB`; default 0,9,13,15; 512-frame buffers), `<tag>-timing-<frames>.csv` (per buffer: first frame, render time over
-    /// the buffer's duration, voices) at the app's level for each size of `PT_DIAG_BUFFERS`
-    /// (default 256,512,1024), and with `PT_SAMPLER_SF2` also `<tag>-sampler.wav`.
+    /// as the app plays it, written to `PT_AUDITION_DIR`: `<PT_AUDITION_TAG>-L0.wav`, the engine at
+    /// the app's settings (0 dB); `<tag>-bus.wav`, that through the output bus with its latency
+    /// taken off (frame i is the engine's frame i), with the limiter's gain on each frame as raw
+    /// float32 in `<tag>-bus.gain` and the bus converted to 44.1 kHz by `AVAudioConverter` in
+    /// `<tag>-bus-44k.wav`; `<tag>-L<level>.wav` for each other engine level of `PT_DIAG_LEVELS` (dB,
+    /// default none); `<tag>-timing-<frames>.csv` (per buffer: first frame, render time over the
+    /// buffer's duration, voices) for each size of `PT_DIAG_BUFFERS` (default 512); and with
+    /// `PT_SAMPLER_SF2` also `<tag>-sampler.wav`. 512-frame buffers throughout.
     func testTranscriptionDiagnosticRenders() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let path = environment["PT_DIAG_EVENTS"], let directory = environment["PT_AUDITION_DIR"] else {
@@ -607,24 +799,30 @@ final class ModelledPianoTests: XCTestCase {
             (environment[key] ?? fallback).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
 
-        // "app" is the app's own level (`outputLevelDB`, not set by the test).
-        for name in list("PT_DIAG_LEVELS", "0,9,13,15") {
-            let level = name == "app" ? nil : Float(name)
-            guard name == "app" || level != nil else { continue }
-            let driver = try UnitDriver()
-            defer { driver.finish() }
-            if let level { driver.unit.setOutputLevel(level) }
-            driver.unit.setSustain(pedalDown ? 1 : 0)
-            _ = driver.unit.takeLoad()
-            let audio = driver.render(frames: length, bufferFrames: 512, events: events)
-            let peak = zip(audio.left, audio.right).map { max(abs($0), abs($1)) }.max() ?? 0
-            let load = driver.unit.takeLoad()
-            let label = level.map { String(format: "%g", $0) } ?? "app"
-            print(String(format: "[diag] %@ level %@: peak %.3f dBFS, peak voices %d", tag, label, 20 * log10(Double(peak)), load.peakVoices))
-            try writeWAV(outputDirectory.appendingPathComponent("\(tag)-L\(label).wav"), left: audio.left, right: audio.right, sampleRate: rate)
+        let engine = try renderEngine(piece, tail: 3)
+        print(String(format: "[diag] %@ engine at the app's settings: peak %.3f dBFS", tag, 20 * log10(Double(peak(engine)))))
+        try writeWAV(outputDirectory.appendingPathComponent("\(tag)-L0.wav"), left: engine.left, right: engine.right, sampleRate: rate)
+        let start = ContinuousClock.now
+        let bus = throughBus(engine)
+        let busTime = ContinuousClock.now - start
+        let busSeconds = Double(busTime.components.seconds) + Double(busTime.components.attoseconds) * 1e-18
+        print(String(format: "[diag] %@ bus: peak %.3f dBFS, at most %.2f dB of limiting, more than 0.1 dB on %.2f %% of frames; %.3f s for %.1f s of audio (%.3f %% of real time)",
+                     tag, 20 * log10(Double(peak((bus.left, bus.right)))), -20 * log10(Double(bus.gains.min() ?? 1)),
+                     100 * Double(bus.gains.filter { $0 < 0.988_553 }.count) / Double(bus.gains.count),
+                     busSeconds, Double(length) / rate, 100 * busSeconds / (Double(length) / rate)))
+        try writeWAV(outputDirectory.appendingPathComponent("\(tag)-bus.wav"), left: bus.left, right: bus.right, sampleRate: rate)
+        try bus.gains.withUnsafeBufferPointer { Data(buffer: $0) }.write(to: outputDirectory.appendingPathComponent("\(tag)-bus.gain"))
+        let converted = try convert(bus.left, bus.right, to: 44100)
+        try writeWAV(outputDirectory.appendingPathComponent("\(tag)-bus-44k.wav"), left: converted.left, right: converted.right, sampleRate: 44100)
+
+        for name in list("PT_DIAG_LEVELS", "") {
+            guard let level = Float(name) else { continue }
+            let audio = try renderEngine(piece, tail: 3, level: level)
+            print(String(format: "[diag] %@ engine at %g dB: peak %.3f dBFS", tag, level, 20 * log10(Double(peak(audio)))))
+            try writeWAV(outputDirectory.appendingPathComponent("\(tag)-L\(name).wav"), left: audio.left, right: audio.right, sampleRate: rate)
         }
 
-        for bufferFrames in list("PT_DIAG_BUFFERS", "256,512,1024").compactMap(Int.init) {
+        for bufferFrames in list("PT_DIAG_BUFFERS", "512").compactMap(Int.init) {
             let driver = try UnitDriver()
             defer { driver.finish() }
             driver.unit.setSustain(pedalDown ? 1 : 0)
@@ -690,6 +888,81 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertGreaterThan(audioManager.playLoad.peakVoices, 1)
     }
 
+    // MARK: - The output bus as an audio unit
+
+    /// The unit plays what `PeakLimiter` does with `.app`, `latency` later, and says so.
+    func testTheBusUnitIsTheLimiterWithItsLatency() throws {
+        let bus = try BusDriver()
+        defer { bus.finish() }
+        let latency = PeakLimiter.latency(settings: .app, sampleRate: rate)
+        XCTAssertEqual(bus.unit.latency, Double(latency) / rate, accuracy: 1e-12)
+        XCTAssertEqual(bus.unit.latency, 0.003, accuracy: 0.0002, "about 3 ms")
+        // A tone that rises past the ceiling after the makeup gain.
+        let count = frames(1)
+        let tone = (0..<count).map { Float(0.5 * Double($0) / Double(count) * sin(2 * .pi * 440 * Double($0) / rate)) }
+        let out = bus.render(tone, tone, bufferFrames: 441)
+        let expected = throughBus((tone, tone))
+        XCTAssertEqual(Array(out.left[latency...]), Array(expected.left[..<(count - latency)]))
+        XCTAssertEqual(Array(out.right[latency...]), Array(expected.right[..<(count - latency)]))
+        let statistics = bus.unit.takeStatistics()
+        XCTAssertEqual(statistics.frames, count)
+        XCTAssertGreaterThan(statistics.maximumReductionDB, 3)
+        XCTAssertGreaterThan(statistics.limitedFrames, 0)
+        XCTAssertEqual(bus.unit.takeStatistics().frames, 0, "taking the statistics starts a new measurement")
+    }
+
+    /// After the piano's all-off (a seek or a pause during loud playing) the bus starts afresh:
+    /// what plays next comes out at the makeup gain from its first frame, not at the gain the
+    /// cut passage needed. Without the all-off, the gain would still be recovering.
+    func testTheBusHoldsNoGainFromAPassageCutByTheAllOff() throws {
+        let loud = (0..<frames(0.5)).map { Float(sin(2 * .pi * 110 * Double($0) / rate)) }
+        let soft = (0..<frames(0.5)).map { Float(0.01 * sin(2 * .pi * 330 * Double($0) / rate)) }
+        let makeup = Float(pow(10, Double(PeakLimiter.Settings.app.gainDB) / 20))
+        let latency = PeakLimiter.latency(settings: .app, sampleRate: rate)
+        func play(cut: Bool) throws -> [Float] {
+            let silences = SilenceCount()
+            let bus = try BusDriver()
+            defer { bus.finish() }
+            bus.unit.resetOnSilence(of: silences)
+            _ = bus.render(loud, loud)
+            // The piano applies the all-off in the render the bus pulls: the next buffer.
+            if cut { silences.value.pointee.add(1, ordering: .releasing) }
+            return bus.render(soft, soft).left
+        }
+        let afresh = try play(cut: true)
+        XCTAssertEqual(afresh[..<latency].map(abs).max(), 0, "the cut passage's last 3 ms are dropped")
+        XCTAssertEqual(Array(afresh[latency...]), soft[..<(soft.count - latency)].map { $0 * makeup },
+                       "the next passage at the makeup gain from its first frame")
+        let held = try play(cut: false)
+        let heldRatio = (held[frames(0.05)..<frames(0.1)].map(abs).max() ?? 0) / (0.01 * makeup)
+        XCTAssertLessThan(heldRatio, 0.5, "without the all-off the gain of the loud passage would linger")
+
+        // `reset()` (the audio engine's) starts afresh the same way.
+        let bus = try BusDriver()
+        defer { bus.finish() }
+        _ = bus.render(loud, loud)
+        bus.unit.reset()
+        let reset = bus.render(soft, soft).left
+        XCTAssertEqual(reset, afresh)
+    }
+
+    /// The piano's render block raises its silence count once for each all-off it applies.
+    func testAllOffRaisesTheSilenceCount() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let silences = driver.unit.silences.value
+        let before = silences.pointee.load(ordering: .acquiring)
+        _ = driver.render(frames: 512)
+        XCTAssertEqual(silences.pointee.load(ordering: .acquiring), before)
+        driver.unit.allOff(thenSustain: 1)
+        XCTAssertEqual(silences.pointee.load(ordering: .acquiring), before, "applied by the render block, not when requested")
+        _ = driver.render(frames: 512)
+        XCTAssertEqual(silences.pointee.load(ordering: .acquiring), before + 1)
+        driver.unit.setSustain(0)
+        _ = driver.render(frames: 512)
+        XCTAssertEqual(silences.pointee.load(ordering: .acquiring), before + 1, "a pedal request alone is no silence")
+    }
+
     // MARK: - Through AudioManager
 
     private func silence(seconds: Double) throws -> URL {
@@ -730,7 +1003,8 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertNil(playback.playbackError)
         XCTAssertTrue(audioManager.pianoUnit.hasEngine)
         XCTAssertTrue(playback.isPlaying)
-        audioManager.piano.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tap)
+        // What is heard: the output bus.
+        audioManager.limiter.installTap(onBus: 0, bufferSize: 4096, format: nil, block: tap)
         try await Task.sleep(for: .seconds(0.8))
         XCTAssertGreaterThan(takePeak(), 0.01, "the piano is heard")
 
@@ -742,7 +1016,7 @@ final class ModelledPianoTests: XCTestCase {
         try await Task.sleep(for: .seconds(0.3))
         _ = takePeak()
         try await Task.sleep(for: .seconds(0.5))
-        audioManager.piano.removeTap(onBus: 0)
+        audioManager.limiter.removeTap(onBus: 0)
         XCTAssertLessThan(takePeak(), 1e-4, "nothing rings on after pause")
 
         let load = audioManager.playLoad
@@ -752,14 +1026,37 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertGreaterThan(load.bufferFrames, 0)
     }
 
-    /// The audio modes set the piano's volume as they did the sampler's.
+    /// The audio modes set the piano's volume as they did the sampler's, and the original audio's
+    /// so that, after the output bus's makeup gain, it plays at its own level.
     func testAudioModesSetThePianoVolume() {
         let audioManager = AudioManager()
+        let makeup = Float(pow(10, Double(PeakLimiter.Settings.app.gainDB) / 20))
         audioManager.selectAudio(.original)
         XCTAssertEqual(audioManager.piano.volume, 0)
+        XCTAssertEqual(audioManager.player.volume * makeup, 1, accuracy: 1e-6)
         audioManager.selectAudio(.mix)
         XCTAssertEqual(audioManager.piano.volume, 0.6, accuracy: 1e-6)
+        XCTAssertEqual(audioManager.player.volume * makeup, 0.6, accuracy: 1e-6)
         audioManager.selectAudio(.midi)
         XCTAssertEqual(audioManager.piano.volume, 1)
+        XCTAssertEqual(audioManager.player.volume, 0)
     }
+
+    /// The graph: piano and original audio into the mixer at the piano engine's rate, the mixer
+    /// into the output bus, the bus into the output node; and the roll's latency includes the bus's.
+    func testTheOutputBusFollowsTheMixerAtTheEnginesRate() {
+        let audioManager = AudioManager()
+        let engine = audioManager.engine
+        XCTAssertEqual(engine.outputConnectionPoints(for: audioManager.piano, outputBus: 0).first?.node, engine.mainMixerNode)
+        XCTAssertEqual(engine.outputConnectionPoints(for: engine.mainMixerNode, outputBus: 0).map(\.node), [audioManager.limiter])
+        XCTAssertEqual(engine.outputConnectionPoints(for: audioManager.limiter, outputBus: 0).first?.node, engine.outputNode)
+        XCTAssertEqual(audioManager.piano.outputFormat(forBus: 0).sampleRate, ModelledPianoUnit.sampleRate)
+        XCTAssertEqual(engine.mainMixerNode.outputFormat(forBus: 0).sampleRate, ModelledPianoUnit.sampleRate)
+        XCTAssertEqual(audioManager.limiter.outputFormat(forBus: 0).sampleRate, ModelledPianoUnit.sampleRate)
+        XCTAssertEqual(audioManager.outputLatency, 0, "nothing to compensate before the engine starts")
+    }
+}
+
+private extension Float {
+    var double: Double { Double(self) }
 }

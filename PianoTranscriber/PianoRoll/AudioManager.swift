@@ -71,9 +71,17 @@ protocol PlaybackTransport: AnyObject {
 /// Time base: the transcription is rendered to a Standard MIDI File with an explicit tempo
 /// (`timeBase`, 120 bpm) and loaded into `AVAudioSequencer`, whose track positions are in beats.
 /// All public times on this type are in seconds; the sequencer converts via its tempo track.
+///
+/// The graph: the piano (at its engine's 48 kHz) and the original audio go into the main mixer,
+/// which runs at 48 kHz too; the mixer feeds the output bus's limiter (`OutputLimiter.swift`:
+/// makeup gain, then lookahead peak limiting to -1 dBTP), and the limiter the output node, which
+/// converts to the hardware's rate if that is not 48 kHz: the only resampling after the limiter.
 @MainActor
 final class AudioManager: PlaybackEngine {
+    /// The rate the original audio is handed to the mixer at.
     let sampleRate = 44100.0
+    /// The rate of the mixer and the output bus: the piano engine's own.
+    let busRate = ModelledPianoUnit.sampleRate
     let timeBase = MidiTimeBase()
 
     // Audio library instances
@@ -89,6 +97,9 @@ final class AudioManager: PlaybackEngine {
     /// built-in synthesiser, or it fails to start), so the old one is released first.
     private(set) var sequencer: AVAudioSequencer!
     let player: AVAudioPlayerNode
+    /// The output bus: makeup gain and peak limiter, after the mixer.
+    let limiter: AVAudioUnitEffect
+    let limiterUnit: OutputLimiterUnit
     let audioSession: AVAudioSession
 
     private(set) var originalAudioFile: AVAudioFile?
@@ -111,6 +122,8 @@ final class AudioManager: PlaybackEngine {
     private var loadMonitor: Task<Void, Never>?
     /// The load since playback started, for the summary on pause.
     private(set) var playLoad = ModelledPianoLoad()
+    /// What the output bus's limiter did since playback started.
+    private(set) var playLimiting = OutputLimiterStatistics()
     /// The engine is running and the audio session active (see `setup` / `releaseResources`).
     private var isSetUp = false
 
@@ -122,19 +135,26 @@ final class AudioManager: PlaybackEngine {
             channels: 2,
             interleaved: false)!
 
+        let busFormat = AVAudioFormat(standardFormatWithSampleRate: busRate, channels: 2)!
+
         engine = AVAudioEngine()
         (piano, pianoUnit) = ModelledPianoUnit.makeInstrument()
         player = AVAudioPlayerNode()
+        (limiter, limiterUnit) = OutputLimiterUnit.makeEffect()
+        // After the piano's all-off (seek, pause) the limiter holds no gain from what was cut.
+        limiterUnit.resetOnSilence(of: pianoUnit.silences)
 
-        // Setup the engine. The piano runs at its engine's own rate; the mixer converts.
+        // The piano and the mixer at the engine's own rate: the piano is never resampled ahead of
+        // the limiter, which would undo its ceiling. The original audio is converted by the mixer.
         engine.attach(piano)
-        engine.connect(piano, to: engine.mainMixerNode,
-                       format: AVAudioFormat(standardFormatWithSampleRate: ModelledPianoUnit.sampleRate, channels: 2))
+        engine.connect(piano, to: engine.mainMixerNode, format: busFormat)
 
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
 
-        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        engine.attach(limiter)
+        engine.connect(engine.mainMixerNode, to: limiter, format: busFormat)
+        engine.connect(limiter, to: engine.outputNode, format: busFormat)
 
         audioSession = AVAudioSession.sharedInstance()
         observeAudioSession()
@@ -142,19 +162,19 @@ final class AudioManager: PlaybackEngine {
         selectAudio(self.audioSelector)
     }
 
+    /// The output bus raises everything by its makeup gain, which is the piano's; the original
+    /// audio is lowered by as much ahead of it, so it plays at its own level.
+    var originalAudioTrim: Float { Float(pow(10, -Double(limiterUnit.settings.gainDB) / 20)) }
+
     func selectAudio(_ audioSelector: AudioSelector) {
         self.audioSelector = audioSelector
-        switch audioSelector {
-        case .midi:
-            player.volume = 0.0
-            piano.volume = 1.0
-        case .original:
-            player.volume = 1.0
-            piano.volume = 0.0
-        case .mix:
-            player.volume = 0.6
-            piano.volume = 0.6
+        let (pianoVolume, originalVolume): (Float, Float) = switch audioSelector {
+        case .midi: (1.0, 0.0)
+        case .original: (0.0, 1.0)
+        case .mix: (0.6, 0.6)
         }
+        piano.volume = pianoVolume
+        player.volume = originalVolume * originalAudioTrim
     }
 
     /// Activates the playback audio session and starts the engine. The `.playback` category is
@@ -402,9 +422,10 @@ final class AudioManager: PlaybackEngine {
         sequencer?.currentPositionInSeconds ?? 0
     }
 
-    /// Output latency of the current route; the roll shows what is being heard, not what is rendered.
+    /// Output latency of the current route plus the output bus's lookahead (3 ms); the roll shows
+    /// what is being heard, not what is rendered.
     var outputLatency: TimeInterval {
-        isSetUp ? audioSession.outputLatency : 0
+        isSetUp ? audioSession.outputLatency + limiterUnit.latency : 0
     }
 
     func setPlaybackTime(_ time: TimeInterval) {
@@ -463,14 +484,18 @@ final class AudioManager: PlaybackEngine {
     private func startLoadMonitor() {
         loadMonitor?.cancel()
         _ = pianoUnit.takeLoad()
+        _ = limiterUnit.takeStatistics()
         playLoad = ModelledPianoLoad()
+        playLimiting = OutputLimiterStatistics()
         loadMonitor = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled, let self else { return }
                 let load = self.pianoUnit.takeLoad()
+                let limiting = self.limiterUnit.takeStatistics()
                 self.playLoad.merge(load)
-                Self.log(load, as: "Piano load")
+                self.playLimiting.merge(limiting)
+                Self.log(load, limiting, as: "Piano load")
             }
         }
     }
@@ -479,15 +504,18 @@ final class AudioManager: PlaybackEngine {
         loadMonitor?.cancel()
         loadMonitor = nil
         playLoad.merge(pianoUnit.takeLoad())
-        Self.log(playLoad, as: "Piano load, run")
+        playLimiting.merge(limiterUnit.takeStatistics())
+        Self.log(playLoad, playLimiting, as: "Piano load, run")
     }
 
-    private static func log(_ load: ModelledPianoLoad, as label: String) {
+    private static func log(_ load: ModelledPianoLoad, _ limiting: OutputLimiterStatistics, as label: String) {
         ModelledPianoUnit.logger.notice("""
             \(label, privacy: .public): average \(load.averageLoad * 100, format: .fixed(precision: 1)) %, \
             peak \(load.peakLoad * 100, format: .fixed(precision: 1)) %, peak \(load.peakVoices) voices, \
             buffer \(load.bufferFrames) frames, \(load.overruns) overruns in \(load.buffers) buffers \
-            (\(load.audioSeconds, format: .fixed(precision: 1)) s)
+            (\(load.audioSeconds, format: .fixed(precision: 1)) s); limiter: at most \
+            \(limiting.maximumReductionDB, format: .fixed(precision: 2)) dB, on \
+            \(limiting.limitedShare * 100, format: .fixed(precision: 1)) % of \(limiting.frames) frames
             """)
     }
 

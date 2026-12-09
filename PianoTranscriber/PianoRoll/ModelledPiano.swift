@@ -10,6 +10,10 @@
 //  its engine as an `AVAudioUnitMIDIInstrument` and points the sequencer's tracks at it, so the
 //  sequencer stays the clock and its MIDI arrives in the render block's event list.
 //
+//  The engine plays at its calibrated level (0 dB), where it is clean and its safety clipper
+//  is idle; the app's output bus raises it to the sampler's loudness and limits its peaks
+//  (`OutputLimiter.swift`).
+//
 //  The thread contract of the C ABI shapes the code:
 //  - `pe_create` and `pe_load_preset_toml` allocate and take about 0.12 s each (Mac), so the
 //    engine is built once on a dedicated thread and published to the render block with a release
@@ -77,6 +81,8 @@ private struct RenderState: ~Copyable {
     /// everything, pedals up), then `sustainBit` with a pedal position in the low 32 bits (Float
     /// bits). One word, so a seek's all-off and the pedal restored after it are taken together.
     let request = Atomic<UInt64>(0)
+    /// Counts the all-offs the render block has applied, for the output bus (`SilenceCount`).
+    let silences: UnsafeMutablePointer<Atomic<UInt64>>
 
     // Load, accumulated by the audio thread and taken (reset) by the main thread.
     let buffers = Atomic<UInt64>(0)
@@ -120,9 +126,12 @@ private final class RenderResources: @unchecked Sendable {
     private var isBuilding = false
     private var retired: [OpaquePointer] = []
 
+    /// What the output bus watches to start afresh after a silence.
+    let silences = SilenceCount()
+
     init() {
         state = .allocate(capacity: 1)
-        state.initialize(to: RenderState())
+        state.initialize(to: RenderState(silences: silences.value))
     }
 
     deinit {
@@ -184,8 +193,6 @@ private final class RenderResources: @unchecked Sendable {
             ModelledPianoUnit.logger.error("pe_create failed")
             return nil
         }
-        // Ahead of the engine's safety limiter, which a gain applied by the host would not be.
-        pe_set_output_level(engine, ModelledPianoUnit.outputLevelDB)
         if let preset = preset ?? ModelledPianoUnit.defaultPreset, !preset.isEmpty {
             var bytes = Array(preset.utf8)
             let status = bytes.withUnsafeMutableBufferPointer { buffer in
@@ -215,28 +222,21 @@ private final class RenderResources: @unchecked Sendable {
 
 /// The modelled piano as an in-process music-device audio unit, played by the sequencer.
 final class ModelledPianoUnit: AUAudioUnit {
-    /// The engine's own rate: its boundary resampler is bypassed there, and the audio engine
-    /// converts to the mixer's rate.
+    /// The engine's own rate: its boundary resampler is bypassed there. The app's mixer and
+    /// output bus run at it too, so the output node converts at most once, at the very end.
     static let sampleRate = Double(PE_ENGINE_SAMPLE_RATE)
     static let maximumFrames: AUAudioFrameCount = 4096
     /// Release velocity of a note-off without one (the sequencer sends 0); 64 is what the engine
     /// asks for when nothing was measured.
     static let defaultReleaseVelocity: UInt32 = 64
 
-    /// The engine is calibrated for the loudest thing a pianist can do; transcriptions sit far
-    /// below that, so they play this much louder. The level stops where the engine's safety
-    /// limiter would start to act on loud playing: that limiter is a per-sample tanh with 1 dB of
-    /// headroom above -1 dBFS (`soft_clip`, no lookahead, no release), so what it holds back it
-    /// distorts, and dense loud playing rattles. On piano-emulator 3210a4e's salamander-c5 the
-    /// reference piece with every velocity +40 peaks at -1.65 dBFS here (the limiter acts from
-    /// +9.65 dB). Rush E, the densest and loudest transcription measured, peaks at -7.66 dBFS at
-    /// 0 dB: here the limiter shapes 274 of its 17 M samples by up to 1.35 dB, where at +15 it
-    /// shaped 74,000 by up to 7.3 dB and its distortion outweighed the piano above 5 kHz in 167
-    /// 10 ms windows. The cost is loudness: the reference piece measures -28.8 LUFS here against
-    /// -23.6 on the sampler the app used before (-23.4 at +15), seven other transcriptions play
-    /// 4.1-4.7 LU below the sampler, and Rush E -15.9 against -12.8 (the sampler clipped 3,160
-    /// of its samples past full scale).
-    static let outputLevelDB: Float = 9
+    // The engine plays at its calibrated level, 0 dB (its default: `pe_set_output_level` is not
+    // called). There its safety limiter, a memoryless tanh soft clipper from -1 dBFS (`soft_clip`
+    // in piano-emulator), is idle on everything transcribed so far: Rush E, the densest and
+    // loudest transcription measured, peaks at -7.66 dBFS. Raised ahead of it (+9 to +15 dB, as
+    // the app did before), dense fortissimo reached the clipper and rattled; the makeup gain and
+    // a transparent limiter are on the app's output bus instead (`PeakLimiter.Settings.app`).
+
     /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
     /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
     /// only if the file is missing.
@@ -329,6 +329,9 @@ final class ModelledPianoUnit: AUAudioUnit {
 
     var hasEngine: Bool { resources.hasEngine }
 
+    /// Raised each time the render block applies an all-off (`allOff`): the output bus watches it.
+    var silences: SilenceCount { resources.silences }
+
     /// Releases the pedal and silences every string, before the next buffer's MIDI: what pause,
     /// seek and a new piece need. `PE_EVENT_ALL_OFF` is MIDI's all sound off (CC 120) with the
     /// pedals up as well; `sustain` is the pedal of the position played from, restored right
@@ -352,8 +355,8 @@ final class ModelledPianoUnit: AUAudioUnit {
         }
     }
 
-    /// Sets the built engine's master output level, in dB ahead of its limiter, in place of
-    /// `outputLevelDB` (a later build starts at `outputLevelDB` again). For measurements.
+    /// Sets the built engine's master output level, in dB ahead of its safety limiter, in place
+    /// of its calibrated 0 dB (a later build starts at 0 dB again). For measurements.
     func setOutputLevel(_ db: Float) {
         if let engine = state.pointee.engine.load(ordering: .acquiring) {
             _ = pe_set_output_level(engine, db)
@@ -433,6 +436,8 @@ final class ModelledPianoUnit: AUAudioUnit {
         let request = state.pointee.request.exchange(0, ordering: .acquiring)
         if request & RenderState.allOffBit != 0 {
             pe_event(engine, pe_event_t(kind: PE_EVENT_ALL_OFF.rawValue, key: 0, vel: 0, value: 0))
+            // The output bus, which pulled this buffer, drops the gain it held for what was cut.
+            state.pointee.silences.pointee.add(1, ordering: .releasing)
             // A hard silence empties the engine's block: its next one starts here. Events carried
             // over from the last buffer came before the all-off.
             state.pointee.blockPhase = 0
