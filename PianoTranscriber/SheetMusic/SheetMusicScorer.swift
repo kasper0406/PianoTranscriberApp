@@ -254,17 +254,25 @@ enum SheetMusicPipeline {
     /// Model 1 emissions.
     static func score(_ beats: FoundBeats, title: String, composer: String = "", calibration: ScorerCalibration,
                       runner: ScoreModelRunner, locks: [ReconcilerLock] = [], keyOverrides: [KeyOverride] = [],
+                      sectionMetre: SectionMetre? = nil,
                       trace: SheetMusicTrace? = nil, progress: (SheetMusicProgress) -> Void = { _ in }) throws -> ScoreResult {
         let work = (notes: beats.notes, pedals: beats.pedals, trimOffsetSec: beats.trimOffsetSec)
         let emissions = beats.emissions
-        let workLocks = locks.isEmpty ? [] : SilenceTrimming.shiftLocks(
-            locks, deltaSec: -work.trimOffsetSec, activeHorizonSec: Double(beats.frames) * ScorerVocab.frameHopSec)
+        let horizon = Double(beats.frames) * ScorerVocab.frameHopSec
+        var workLocks = locks.isEmpty ? [] : SilenceTrimming.shiftLocks(locks, deltaSec: -work.trimOffsetSec, activeHorizonSec: horizon)
 
         // Reconciler, beats before the first one for opening attacks it left out, then the BeatMetre
         // transformer refines bar phase, grouping and written metre.
         try Task.checkCancellation()
         progress(.placingBars)
-        var grid = try Reconciler.reconcile(emissions, calibration: calibration, locks: workLocks)
+        var grid: BeatGrid
+        if let sectionMetre, !workLocks.isEmpty {
+            grid = try reconcileKeepingPinnedMetresInTheirSections(
+                sectionMetre, locks: &workLocks, emissions: emissions, calibration: calibration, notes: work.notes,
+                trimOffsetSec: work.trimOffsetSec, horizon: horizon)
+        } else {
+            grid = try Reconciler.reconcile(emissions, calibration: calibration, locks: workLocks)
+        }
         trace?.reconciledGrid = grid
         grid = Reconciler.prependOpeningBeats(grid, notes: work.notes, locks: workLocks)
         trace?.prependedGrid = grid
@@ -350,6 +358,73 @@ enum SheetMusicPipeline {
             metreQPBSegments: effective.metreSegments.map { ($0.startBar, $0.endBar, $0.quartersPerBeat) },
             scaleProbs: m2.pass1.scaleProbs), keyBars: pinnedBars)
         return SilenceTrimming.restoreTimestamps(result, trimOffsetSec: work.trimOffsetSec)
+    }
+
+    /// App-only additions to the user's locks that keep each pinned metre to its section (see
+    /// `ScoreCorrections.sectionMetre`). Used only with corrections, so an uncorrected score is
+    /// exactly the Python scorer's.
+    struct SectionMetre {
+        /// Downbeat locks at the edges of sections whose pins place bars.
+        var edges: [ReconcilerLock]
+        /// Grouping locks for the automatic sections a pinned grouping spilled into, from a grid
+        /// and a way to get the grid without pinned metres (recording time).
+        var spill: (_ grid: BeatGrid, _ unpinned: () -> BeatGrid?) -> [ReconcilerLock]
+    }
+
+    /// The reconciler's grid for `locks` (trimmed frame) with the section edges and the spill locks
+    /// of `sectionMetre` added; `locks` gains the ones used.
+    ///
+    /// The reconciler may start its path at the first bar-line lock and leave out every beat before
+    /// it, when the metre pinned there fits the playing badly. Edges or spill locks that do that are
+    /// left out (the user's own bar starts are kept).
+    private static func reconcileKeepingPinnedMetresInTheirSections(
+        _ sectionMetre: SectionMetre, locks: inout [ReconcilerLock], emissions: BeatEmissions,
+        calibration: ScorerCalibration, notes: [ScorerNote], trimOffsetSec: Double, horizon: Double
+    ) throws -> BeatGrid {
+        let firstOnset = notes.map(\.onset).min() ?? 0
+        /// The grid starts at a bar-line lock well after the first note: the beats before it are gone.
+        func losesOpening(_ g: BeatGrid, _ locks: [ReconcilerLock]) -> Bool {
+            guard let first = g.beatsSec.first else { return false }
+            return first > firstOnset + 1 && locks.contains { $0.kind == .downbeat && abs($0.timeSec - first) < 0.05 }
+        }
+        func shifted(_ l: [ReconcilerLock]) -> [ReconcilerLock] {
+            SilenceTrimming.shiftLocks(l, deltaSec: -trimOffsetSec, activeHorizonSec: horizon)
+        }
+        var grid: BeatGrid?
+        let edges = shifted(sectionMetre.edges)
+        if !edges.isEmpty {
+            do {
+                let withEdges = try Reconciler.reconcile(emissions, calibration: calibration, locks: locks + edges)
+                if !losesOpening(withEdges, locks + edges) {
+                    grid = withEdges
+                    locks += edges
+                }
+            } catch ReconcilerError.infeasibleLocks {}
+            try Task.checkCancellation()
+        }
+        var reconciled = try grid ?? Reconciler.reconcile(emissions, calibration: calibration, locks: locks)
+        // The grid without pinned metres, for an automatic section a pinned metre fills entirely.
+        let unpinnedLocks = locks.filter {
+            switch $0.kind {
+            case .grouping, .writtenTS: false
+            case .downbeat, .beat, .tempoScale: true
+            }
+        }
+        let unpinned = { () -> BeatGrid? in
+            (try? Reconciler.reconcile(emissions, calibration: calibration, locks: unpinnedLocks))?.shiftingTime(by: trimOffsetSec)
+        }
+        let spill = shifted(sectionMetre.spill(reconciled.shiftingTime(by: trimOffsetSec), unpinned))
+        if !spill.isEmpty {
+            try Task.checkCancellation()
+            do {
+                let kept = try Reconciler.reconcile(emissions, calibration: calibration, locks: locks + spill)
+                if !losesOpening(kept, locks + spill) {
+                    reconciled = kept
+                    locks += spill
+                }
+            } catch ReconcilerError.infeasibleLocks {}
+        }
+        return reconciled
     }
 
     /// `result` with the keys the user pinned (`keyBars`) over all of their printed measures: the
@@ -728,7 +803,8 @@ actor SheetMusicEngine {
                 beats = (transcription.id, noteOffsets, found)
             }
             let result = try SheetMusicPipeline.score(found, title: title, calibration: calibration, runner: models,
-                                                      locks: locks, keyOverrides: keyOverrides, progress: progress)
+                                                      locks: locks, keyOverrides: keyOverrides,
+                                                      sectionMetre: corrections.sectionMetre, progress: progress)
             return (found, result)
         }
 
