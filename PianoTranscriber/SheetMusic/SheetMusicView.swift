@@ -28,7 +28,7 @@ struct SheetMusicView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// `noteOffsets` is what the transcription's note offsets mean (see
-    /// `SheetMusicPipeline.noteOffsets(transcriptionModel:)`). `storedCorrections` is what the library
+    /// `SheetMusicPipeline.noteOffsets(for:)`). `storedCorrections` is what the library
     /// holds for the transcription; `saveCorrections` is called with the corrections after each change
     /// that was scored successfully (if it throws, the change is undone).
     init(transcription: Transcription, noteOffsets: NoteOffsets, title: String, storedCorrections: Data? = nil,
@@ -733,6 +733,9 @@ extension DebugLaunchOptions {
                 ["onset_sec": $0.onset, "offset_sec": $0.offset, "midi_note": $0.key, "midi_velocity": $0.velocity] as [String: Any]
             },
             "pedals": transcription.pedals.map { ["onset_sec": $0.onset, "offset_sec": $0.offset] },
+            // `make_reference.py`'s input modes.
+            "input_mode": SheetMusicPipeline.noteOffsets(for: transcription.noteEnd) == .keyRelease
+                ? "finger_release" : "sustain_extended",
         ]
         if let data = try? JSONSerialization.data(withJSONObject: events, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: URL(filePath: path + ".events.json"), options: .atomic)

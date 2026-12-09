@@ -77,7 +77,7 @@ struct PlayerView: View {
         .navigationDestination(isPresented: $showsSheetMusic) {
             if let transcription {
                 SheetMusicView(transcription: transcription,
-                               noteOffsets: SheetMusicPipeline.noteOffsets(transcriptionModel: record.modelIdentifier),
+                               noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd),
                                title: record.title, storedCorrections: record.scoreCorrections) { corrections in
                     try library.saveScoreCorrections(corrections, for: record)
                 }

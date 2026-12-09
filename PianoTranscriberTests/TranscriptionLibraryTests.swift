@@ -120,6 +120,10 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(reopened.notes, expected.notes)
         XCTAssertEqual(reopened.pedals, expected.pedals)
         XCTAssertEqual(reopened.noteEnd, .keyRelease)
+        // The scorer reads its key releases as such, and gets its pedal.
+        let scorerInput = SheetMusicPipeline.input(from: reopened)
+        XCTAssertEqual(scorerInput.offsets, .keyRelease)
+        XCTAssertEqual(scorerInput.pedals.map(\.onset), expected.pedals.map(\.onset))
     }
 
     /// A record saved before v0.5.0: format 1, written by the previous app as a binary property
@@ -152,6 +156,10 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(reopened.notes, legacyNotes)
         XCTAssertEqual(reopened.pedals.count, pedals.count)
         XCTAssertEqual(RollModel(transcription: reopened, duration: 20).noteEnd, .soundEnd)
+        // The scorer keeps reading its sounding lengths as sustain-extended, with its pedal.
+        let scorerInput = SheetMusicPipeline.input(from: reopened)
+        XCTAssertEqual(scorerInput.offsets, .sustainExtended)
+        XCTAssertEqual(scorerInput.pedals.map(\.onset), reopened.pedals.map(\.onset))
         XCTAssertEqual(try MidiExport(title: "Old", eventsData: legacyData).midiData(),
                        StandardMidiFile.data(notes: legacyNotes, pedals: pedals))
 

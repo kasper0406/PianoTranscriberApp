@@ -119,19 +119,22 @@ final class SheetMusicTrace {
 }
 
 enum SheetMusicPipeline {
-    /// The offset semantics of the notes a transcription model writes: the one place a model maps to
-    /// `NoteOffsets`. Every model the app has transcribed with (`v0.4.0`, and the development models
-    /// `phase24-80k`, `phase22-100k`, ...) writes sustain-extended offsets. When the app transcribes
-    /// with audio-to-midi v0.5.0 `--finger-release`, that model's identifier maps to `.keyRelease` here.
-    static func noteOffsets(transcriptionModel identifier: String) -> NoteOffsets {
-        .sustainExtended
+    /// The offset semantics of a transcription's notes: the one place `NoteEnd` maps to `NoteOffsets`.
+    /// Transcriptions by audio-to-midi v0.5.0 and later (stored events format 2) end their notes at the
+    /// key release, with the sustain pedal in their pedal presses; those by earlier models (format 1:
+    /// `v0.4.0` and the development models `phase24-80k`, `phase22-100k`, ...) are sounding lengths
+    /// with the pedal folded in, and keep scoring as sustain-extended.
+    static func noteOffsets(for noteEnd: NoteEnd) -> NoteOffsets {
+        switch noteEnd {
+        case .keyRelease: .keyRelease
+        case .soundEnd: .sustainExtended
+        }
     }
 
-    /// The scorer input of a library transcription made by the model `modelIdentifier`
-    /// (`TranscriptionRecord.modelIdentifier`). Note ids are `n0`, `n1`, ... in the transcription's order;
-    /// the app's pedal events are on/off, so their `value` is 1.
-    static func input(from transcription: Transcription, modelIdentifier: String) -> ScorerInput {
-        input(from: transcription, offsets: noteOffsets(transcriptionModel: modelIdentifier))
+    /// The scorer input of a transcription, with the offset semantics its `noteEnd` says. Note ids are
+    /// `n0`, `n1`, ... in the transcription's order; the app's pedal events are on/off, so their `value` is 1.
+    static func input(from transcription: Transcription) -> ScorerInput {
+        input(from: transcription, offsets: noteOffsets(for: transcription.noteEnd))
     }
 
     static func input(from transcription: Transcription, offsets: NoteOffsets) -> ScorerInput {
@@ -692,7 +695,7 @@ actor SheetMusicEngine {
     }
 
     /// Scores `transcription`, whose note offsets mean `noteOffsets`
-    /// (`SheetMusicPipeline.noteOffsets(transcriptionModel:)`), with `corrections` applied and writes the document.
+    /// (`SheetMusicPipeline.noteOffsets(for:)`), with `corrections` applied and writes the document.
     func sheet(for transcription: Transcription, noteOffsets: NoteOffsets, title: String,
                corrections: ScoreCorrections = ScoreCorrections(),
                progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> ScoredSheet {

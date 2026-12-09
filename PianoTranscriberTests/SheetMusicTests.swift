@@ -991,23 +991,59 @@ final class SheetMusicTests: XCTestCase {
 
     // MARK: - Input contract
 
-    /// Library transcriptions (every model the app has shipped) have sustain-extended offsets; the
-    /// scorer input numbers the notes in order and gives the on/off pedal a depth of 1.
-    func testLibraryTranscriptionsAreSustainExtended() {
-        for model in [TranscriptionEngine.modelIdentifier, "v0.4.0", "phase24-80k", "phase22-100k", ""] {
-            XCTAssertEqual(SheetMusicPipeline.noteOffsets(transcriptionModel: model), .sustainExtended, model)
+    /// The scorer reads a transcription's offsets as its `noteEnd` says: key releases (model v0.5.0 on,
+    /// stored format 2) as `.keyRelease`, sounding lengths (earlier models, format 1) as `.sustainExtended`.
+    /// The scorer input numbers the notes in order and gives the on/off pedal a depth of 1, either way.
+    func testScorerOffsetsFollowTheTranscriptionsNoteEnd() throws {
+        XCTAssertEqual(SheetMusicPipeline.noteOffsets(for: .keyRelease), .keyRelease)
+        XCTAssertEqual(SheetMusicPipeline.noteOffsets(for: .soundEnd), .sustainExtended)
+        let notes = [TranscribedNote(onset: 1, offset: 2, key: 64, velocity: 80), TranscribedNote(onset: 0.5, offset: 0.5, key: 60, velocity: 70)]
+        let pedals = [SustainPedalEvent(onset: 0.2, offset: 1.5)]
+        for (noteEnd, offsets) in [(NoteEnd.keyRelease, NoteOffsets.keyRelease), (.soundEnd, .sustainExtended)] {
+            // As the library reopens it: the stored format version says what the offsets mean.
+            let stored = try TranscriptionEvents.decode(try TranscriptionEvents(notes: notes, pedals: pedals, noteEnd: noteEnd).encoded())
+            let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: stored.notes, pedals: stored.pedals,
+                                              noteEnd: stored.noteEnd)
+            let input = SheetMusicPipeline.input(from: transcription)
+            XCTAssertEqual(input.offsets, offsets, "\(noteEnd)")
+            XCTAssertEqual(input.notes, [ScorerNote(id: "n0", onset: 0.5, offset: 0.5, pitch: 60, velocity: 70),
+                                         ScorerNote(id: "n1", onset: 1, offset: 2, pitch: 64, velocity: 80)])
+            XCTAssertEqual(input.pedals, [ScorerPedal(onset: 0.2, offset: 1.5, value: 1)])
         }
-        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: [
-            TranscribedNote(onset: 1, offset: 2, key: 64, velocity: 80), TranscribedNote(onset: 0.5, offset: 0.5, key: 60, velocity: 70),
-        ], pedals: [SustainPedalEvent(onset: 0.2, offset: 1.5)])
-        let input = SheetMusicPipeline.input(from: transcription, modelIdentifier: "v0.4.0")
-        XCTAssertEqual(input.offsets, .sustainExtended)
-        XCTAssertEqual(input.notes, [ScorerNote(id: "n0", onset: 0.5, offset: 0.5, pitch: 60, velocity: 70),
-                                     ScorerNote(id: "n1", onset: 1, offset: 2, pitch: 64, velocity: 80)])
-        XCTAssertEqual(input.pedals, [ScorerPedal(onset: 0.2, offset: 1.5, value: 1)])
-        XCTAssertEqual(SheetMusicPipeline.input(from: transcription, offsets: .keyRelease).offsets, .keyRelease)
+        // A fresh transcription is key-release (what `TranscriptionEngine` returns since v0.5.0).
+        XCTAssertEqual(SheetMusicPipeline.input(from: Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: notes)).offsets,
+                       .keyRelease)
+        XCTAssertEqual(SheetMusicPipeline.input(from: Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: notes), offsets: .sustainExtended).offsets,
+                       .sustainExtended)
         XCTAssertEqual(NoteOffsets.keyRelease.semantics, 0.0)
         XCTAssertEqual(NoteOffsets.sustainExtended.semantics, 1.0)
+    }
+
+    /// A key-release fixture (with its pedal presses) and a sustain-extended one, as app transcriptions with
+    /// the matching `noteEnd`, give the reference's scorer input: the same notes, pedals and offset
+    /// semantics, so the replay parity tests cover what the app scores. Notes are compared as sets, since
+    /// the app renumbers them in its own order.
+    func testTranscriptionsGiveTheReferenceScorerInput() throws {
+        for (name, noteEnd) in [("fixture_fr", NoteEnd.keyRelease), ("waltz_3_4_fr", .keyRelease),
+                                ("fixture", .soundEnd), ("waltz_3_4", .soundEnd)] {
+            let fx = try SheetMusicFixture.load(name)
+            let reference = fx.scorerInput
+            let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: reference.notes.map {
+                TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity)
+            }, pedals: reference.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) }, noteEnd: noteEnd)
+            let input = SheetMusicPipeline.input(from: transcription)
+            XCTAssertEqual(input.offsets, reference.offsets, name)
+            func key(_ n: ScorerNote) -> [Double] { [n.onset, Double(n.pitch), n.offset, Double(n.velocity)] }
+            XCTAssertEqual(input.notes.map(key).sorted { $0.lexicographicallyPrecedes($1) },
+                           reference.notes.map(key).sorted { $0.lexicographicallyPrecedes($1) }, name)
+            // The app's pedal is on/off (depth 1); the reference's depths are not compared.
+            XCTAssertTrue(input.pedals.allSatisfy { $0.value == 1 }, name)
+            XCTAssertEqual(input.pedals.map { [$0.onset, $0.offset] },
+                           reference.pedals.map { [$0.onset, $0.offset] }.sorted { $0[0] < $1[0] }, name)
+            if noteEnd == .keyRelease {
+                XCTAssertFalse(input.pedals.isEmpty, "\(name): a key-release piece carries its pedal")
+            }
+        }
     }
 
     /// A key release at or before its onset sounds for 20 ms, as upstream reads key-release MIDI;
