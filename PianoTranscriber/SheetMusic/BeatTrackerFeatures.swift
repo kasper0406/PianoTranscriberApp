@@ -2,11 +2,11 @@
 //  BeatTrackerFeatures.swift
 //  PianoTranscriber
 //
-//  Model 1 (beat tracker) input encoding, ported from midi-to-score v0.3.0 `scorer/m2/features.py`
-//  (`encode_piece_frames`, `_compute_stream_ioi_and_bt`, `extract_global_context_frames`,
-//  `slice_model1_window`, `slice_model1_global_window`). Arithmetic follows numpy's dtypes
-//  (float32 vs float64) and summation order so the features are bit-identical to the reference.
-//  (`features.py` is unchanged since v0.1.0.)
+//  Model 1 (beat tracker) input encoding, ported from midi-to-score v0.4.1 `scorer/m2/features.py`
+//  (`encode_piece_frames` with v0.4.0's 12 onset-cluster periodicity channels, `_compute_stream_ioi_and_bt`,
+//  `_compute_cluster_index_periodicity`, `extract_global_context_frames`, `slice_model1_window`,
+//  `slice_model1_global_window`). Arithmetic follows numpy's dtypes (float32 vs float64) and summation
+//  order so the features are bit-identical to the reference.
 //
 
 import Foundation
@@ -26,7 +26,7 @@ enum BeatTrackerFeatures {
     @inline(__always) private static func npMax(_ a: Float, _ b: Float) -> Float { a >= b ? a : b }
 
     /// `encode_piece_frames(notes, pedals, offset_semantics=...)`: the 50 Hz piano-roll, rhythm,
-    /// periodicity and self-similarity features `[T, 272]`. `notes` and `pedals` must be the trimmed,
+    /// periodicity and self-similarity features `[T, 284]`. `notes` and `pedals` must be the trimmed,
     /// reference-ordered lists from `SilenceTrimming.prepare`.
     static func encodePieceFrames(notes: [ScorerNote], pedals: [ScorerPedal], offsetSemantics: Double) -> FloatMatrix {
         let fps = ScorerVocab.frameRateHz
@@ -271,6 +271,66 @@ enum BeatTrackerFeatures {
         return r
     }
 
+    /// `_compute_cluster_index_periodicity` into channels 272...283: per-lag (1...12 onset clusters)
+    /// similarity of locally centred and normalised `[velocity, bass pitch step, relative log next-IOI]`
+    /// cluster descriptors, smoothed over ±6 clusters and interpolated onto the frames that lie within
+    /// 1 s of a cluster (and 0.5 s of the first and last).
+    private static func clusterIndexPeriodicity(gT: [Double], gMaxVel: [Float], gLoPit: [Double], nextIOI: [Double],
+                                                medGIOI: [Double], x: UnsafeMutableBufferPointer<Float>, nf: Int) {
+        let d = inputDim, base = ScorerVocab.m1BaseInputDim, numLags = ScorerVocab.m1ClusterPeriodicityLags
+        let nG = gT.count
+        guard nG >= 4, nf > 0 else { return }
+        // [n_g, 3] descriptor, column-wise.
+        var sig = [[Double]](repeating: [Double](repeating: 0, count: nG), count: 3)
+        for g in 0..<nG {
+            sig[0][g] = Double(gMaxVel[g])
+            if g > 0 {
+                let rawDP = clip((gLoPit[g] - gLoPit[g - 1]) / 12.0, -2.0, 2.0)
+                sig[1][g] = rawDP * (gLoPit[g] < 55.0 ? 1.4 : 0.7)
+            }
+            sig[2][g] = clip(log2(pyMax(0.03, nextIOI[g]) / pyMax(0.03, medGIOI[g])), -2.0, 2.0)
+        }
+        // ±12-cluster centring and RMS normalisation.
+        let lo12 = (0..<nG).map { max(0, $0 - 12) }, hi12 = (0..<nG).map { min(nG, $0 + 13) }
+        let cnt12 = (0..<nG).map { pyMax(1.0, Double(hi12[$0] - lo12[$0])) }
+        var sigN = [[Double]](repeating: [], count: 3)
+        for c in 0..<3 {
+            let cs = cumsum(sig[c])
+            let centred = (0..<nG).map { sig[c][$0] - (cs[hi12[$0]] - cs[lo12[$0]]) / cnt12[$0] }
+            let cs2 = cumsum(centred.map { $0 * $0 })
+            sigN[c] = (0..<nG).map { g in
+                let rms = pyMax(1e-6, (cs2[hi12[g]] - cs2[lo12[g]]) / cnt12[g]).squareRoot()
+                return (rms > 1e-3 ? centred[g] / pyMax(1e-3, rms) : 0.0) / 3.0.squareRoot()
+            }
+        }
+        // Frames near the clusters (no smearing across leading/trailing silence or rests > 2 s).
+        let hop = ScorerVocab.frameHopSec
+        var active = [Bool](repeating: false, count: nf)
+        var ins = 0
+        for f in 0..<nf {
+            let t = Double(f) * hop
+            while ins < nG && gT[ins] < t { ins += 1 }   // np.searchsorted(g_t, t) (side="left")
+            let dLeft = ins > 0 ? abs(t - gT[ins - 1]) : 1e9
+            let dRight = ins < nG ? abs(gT[min(nG - 1, ins)] - t) : 1e9
+            active[f] = t >= gT[0] - 0.5 && t <= gT[nG - 1] + 0.5 && min(dLeft, dRight) <= 1.0
+        }
+        let lo6 = (0..<nG).map { max(0, $0 - 6) }, hi6 = (0..<nG).map { min(nG, $0 + 7) }
+        let cnt6 = (0..<nG).map { pyMax(1.0, Double(hi6[$0] - lo6[$0])) }
+        for lag in 1...numLags where lag < nG {
+            var simSum = [Double](repeating: 0, count: nG), simCnt = [Double](repeating: 0, count: nG)
+            let dot = (0..<(nG - lag)).map { j in sigN[0][j + lag] * sigN[0][j] + sigN[1][j + lag] * sigN[1][j] + sigN[2][j + lag] * sigN[2][j] }
+            for j in 0..<(nG - lag) { simSum[j + lag] += dot[j]; simCnt[j + lag] += 1 }
+            for j in 0..<(nG - lag) { simSum[j] += dot[j]; simCnt[j] += 1 }
+            let raw = (0..<nG).map { simCnt[$0] > 0 ? simSum[$0] / pyMax(1.0, simCnt[$0]) : 0.0 }
+            let cs = cumsum(raw)
+            let sm = (0..<nG).map { clip((cs[hi6[$0]] - cs[lo6[$0]]) / cnt6[$0], -1.0, 1.0) }
+            let slopes = (0..<(nG - 1)).map { (sm[$0 + 1] - sm[$0]) / (gT[$0 + 1] - gT[$0]) }
+            for f in 0..<nf where active[f] {
+                x[f * d + base + lag - 1] = Float(interp(Double(f) * hop, gT, sm, slopes))
+            }
+        }
+    }
+
     /// Channels 192...271 (the `raw_on.size > 0` block of `encode_piece_frames`).
     private static func preGridFeatures(rawOn: [Double], safeOff: [Double], rawPit: [Int], rawVel: [Float],
                                         x: UnsafeMutableBufferPointer<Float>, nf: Int) {
@@ -346,6 +406,13 @@ enum BeatTrackerFeatures {
                 for f in 0..<nf {
                     locIOISec[f] = Float(clip(interp(Double(f) * hop, gT, medG, slopes), 0.12, 1.5))
                 }
+
+                // Rubato-invariant onset-cluster-index periodicity (channels 272...283).
+                let gLoPit = starts.indices.map { g -> Double in
+                    let lo = starts[g], hi = g + 1 < nG ? starts[g + 1] : pitS.count
+                    return Double(pitS[lo..<max(lo + 1, hi)].min()!)
+                }
+                clusterIndexPeriodicity(gT: gT, gMaxVel: gMaxVel, gLoPit: gLoPit, nextIOI: nextIOI, medGIOI: medG, x: x, nf: nf)
             }
 
             // 2. Bass (pitch < 55) onset groups, their IOIs and root-class changes.

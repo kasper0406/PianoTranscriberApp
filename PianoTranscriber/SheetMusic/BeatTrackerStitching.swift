@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Hann-window stitching of Model 1 window outputs onto the piece timeline and calibration,
-//  ported from midi-to-score v0.3.0 `predict_piece_model1` (`scorer/m2/train_model1.py`; unchanged
+//  ported from midi-to-score v0.4.1 `predict_piece_model1` (`scorer/m2/train_model1.py`; unchanged
 //  since v0.1.0), and the scorer's runtime configuration (`runtime_config.json`).
 //
 
@@ -48,9 +48,9 @@ struct BeatEmissions: Sendable {
 /// `export_nnx.build_runtime_config`), bundled verbatim. Holds the Model 1 event calibration, the
 /// calibrated `ReconcilerConfig` and the BeatMetre refiner tunables. Every key the app reads is
 /// required (a bundled resource with a missing key is a packaging error, not something to default),
-/// and the file must be for midi-to-score v0.3.0 with network shapes matching `ScorerVocab`.
+/// and the file must be for midi-to-score v0.4.0 (the weights v0.4.1 ships) with network shapes matching `ScorerVocab`.
 struct ScorerCalibration: Sendable, Decodable {
-    /// `ReconcilerConfig` (`model1.reconciler_config`), all 20 fields.
+    /// `ReconcilerConfig` (`model1.reconciler_config`), all 25 fields.
     struct Reconciler: Sendable, Decodable, Equatable {
         var max_candidates_per_5min: Int
         var candidate_block_size: Int
@@ -72,10 +72,15 @@ struct ScorerCalibration: Sendable, Decodable {
         var max_ibi_delta_bins: Int
         var rubato_extra_cost: Double
         var subbeat_weight: Double
+        var duration_normalize: Bool
+        var missed_beat_weight: Double
+        var anchor_tempo: Bool
+        var anchor_max_drift_bins: Int
+        var anchor_barline_drift_bins: Int
     }
 
     static let schemaVersion = "1.0"
-    static let modelVersion = "v0.3.0"
+    static let modelVersion = "v0.4.0"
 
     /// `event_calib.event_temp`: Model 1 event logits are divided by it (when not 1).
     var event_temp: Double
@@ -131,6 +136,8 @@ struct ScorerCalibration: Sendable, Decodable {
             var x_shape: [Int]
             var mask_shape: [Int]
             var shared_encoder: Bool
+            var full_window_voice_pointer: Bool
+            var voice_logits_dim: Int
         }
         struct BeatMetre: Decodable {
             var x_shape: [Int]
@@ -188,6 +195,8 @@ struct ScorerCalibration: Sendable, Decodable {
         try expect(p2.x_shape, [1, v.m2WindowNotes, v.m2Pass2Dim], "model2_pass2.x_shape")
         try expect(p2.mask_shape, [1, v.m2WindowNotes], "model2_pass2.mask_shape")
         try expect(p2.shared_encoder, false, "model2_pass2.shared_encoder")
+        try expect(p2.full_window_voice_pointer, true, "model2_pass2.full_window_voice_pointer")
+        try expect(p2.voice_logits_dim, v.m2VoiceLogits, "model2_pass2.voice_logits_dim")
         let bm = models.beat_metre_transformer
         try expect(bm.x_shape, [1, v.bmMaxBeats, v.bmFeatureDim], "beat_metre_transformer.x_shape")
         try expect(bm.mask_shape, [1, v.bmMaxBeats], "beat_metre_transformer.mask_shape")

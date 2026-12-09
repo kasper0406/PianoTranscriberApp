@@ -68,6 +68,58 @@ func numpyHanning(_ m: Int) -> [Float] {
     }
 }
 
+/// `np.argsort(v)` with numpy's default `quicksort` kind on a non-x86 build (`aquicksort_`: median-of-3
+/// introsort, insertion sort below 16 elements), including its order among equal values. Limited to 32
+/// values, where numpy's heapsort fallback cannot trigger. NaN-free input.
+func numpyArgsortQuick(_ v: [Double]) -> [Int] {
+    let n = v.count
+    precondition(n <= 32, "numpyArgsortQuick: the heapsort fallback is not ported")
+    var t = Array(0..<n)
+    if n < 2 { return t }
+    var stack: [(Int, Int)] = []
+    var pl = 0, pr = n - 1
+    while true {
+        while pr - pl > 15 {
+            let pm = pl + ((pr - pl) >> 1)
+            if v[t[pm]] < v[t[pl]] { t.swapAt(pm, pl) }
+            if v[t[pr]] < v[t[pm]] { t.swapAt(pr, pm) }
+            if v[t[pm]] < v[t[pl]] { t.swapAt(pm, pl) }
+            let vp = v[t[pm]]
+            var pi = pl, pj = pr - 1
+            t.swapAt(pm, pj)
+            while true {
+                repeat { pi += 1 } while v[t[pi]] < vp
+                repeat { pj -= 1 } while vp < v[t[pj]]
+                if pi >= pj { break }
+                t.swapAt(pi, pj)
+            }
+            t.swapAt(pi, pr - 1)
+            if pi - pl < pr - pi {
+                stack.append((pi + 1, pr))
+                pr = pi - 1
+            } else {
+                stack.append((pl, pi - 1))
+                pl = pi + 1
+            }
+        }
+        if pl < pr {
+            for pi in (pl + 1)...pr {
+                let vi = t[pi]
+                let vpv = v[vi]
+                var pj = pi
+                while pj > pl && vpv < v[t[pj - 1]] {
+                    t[pj] = t[pj - 1]
+                    pj -= 1
+                }
+                t[pj] = vi
+            }
+        }
+        guard let top = stack.popLast() else { break }
+        (pl, pr) = top
+    }
+    return t
+}
+
 /// Row-major float32 matrix (numpy `float32` 2-D array).
 struct FloatMatrix: Sendable, Equatable {
     let rows: Int

@@ -2,9 +2,9 @@
 //  BeatMetre.swift
 //  PianoTranscriber
 //
-//  BeatMetreTransformer glue, ported from midi-to-score v0.3.0 `scorer/m2/beat_metre_nnx.py`
-//  (`extract_beat_sync_features`, `predict_beat_metre`, `_extract_beat_ts_change_peaks`,
-//  `refine_grid_with_beat_metre`). The network itself runs in Core ML; the caller passes a closure
+//  BeatMetreTransformer glue, ported from midi-to-score v0.4.1 `scorer/m2/beat_metre_nnx.py`
+//  (`extract_beat_sync_features` with the 96 v4 features, `_bidirectional_lag_cosine`,
+//  `predict_beat_metre`, `_extract_beat_ts_change_peaks`, `refine_grid_with_beat_metre`). The network itself runs in Core ML; the caller passes a closure
 //  that runs one 1024-beat window. Arithmetic follows numpy's dtypes and summation order so the
 //  results are bit-identical to the Python reference.
 //
@@ -25,6 +25,10 @@ struct BeatMetreM1Inputs: Sendable {
     var writtenTSLogits: [Float]
     /// `ts_change_probs` `[T_tok]`.
     var tsChangeProbs: [Float]
+    /// `subbeat_probs` `[T]` (v4 features 90...92).
+    var subbeatProbs: [Float]
+    /// `ibi_probs` `[T, 49]` row-major (v4 features 93...95).
+    var ibiProbs: [Float]
 }
 
 /// Tunables of `refine_grid_with_beat_metre` (`runtime_config.json` key `beat_metre_refiner`).
@@ -182,8 +186,11 @@ enum BeatMetre {
 
     // MARK: - Features
 
-    /// `extract_beat_sync_features(notes, pedals, beats_sec, m1_preds)`: `[N_beats, 48]` per-beat features.
-    /// `notes`/`pedals` are the trimmed, sanitized, sorted work notes; `m1` the stitched Model 1 emissions.
+    /// `extract_beat_sync_features(notes, pedals, beats_sec, m1_preds, feature_dim=96)`: `[N_beats, 96]`
+    /// per-beat features (the 48 base features and the v4 accompaniment / rhythm / chroma lag similarities,
+    /// functional bass arrivals, pre-beat gaps and pickups, IOI entropy, neighbour contrasts, novelty and
+    /// the Model 1 sub-beat and IBI support). `notes`/`pedals` are the trimmed, sanitized, sorted work
+    /// notes; `m1` the stitched Model 1 emissions. `start_beat_index` is 0 at inference.
     static func extractBeatSyncFeatures(notes: [ScorerNote], pedals: [ScorerPedal], beatsSec: [Double],
                                         m1: BeatMetreM1Inputs?) -> FloatMatrix {
         let nB = beatsSec.count
@@ -214,6 +221,14 @@ enum BeatMetre {
         let validNotes = notes.filter { $0.onset.isFinite }
         var chroma = [Double](repeating: 0, count: nB * 12)
         var bassRootPC = [Int](repeating: -1, count: nB)
+        var bassMinPitch = [Int](repeating: -1, count: nB)
+        var trebMaxPitch = [Int](repeating: -1, count: nB)
+        var accompVec = [Double](repeating: 0, count: nB * 8)
+        var rhythmVec = [Double](repeating: 0, count: nB * 8)
+        var ioiHist = [Double](repeating: 0, count: nB * 8)
+        var distinctOnCnt = [Double](repeating: 0, count: nB)
+        var preGapSec = [Double](repeating: 0, count: nB)
+        var offbeatFrac = [Double](repeating: 0, count: nB)
 
         if !validNotes.isEmpty {
             // Stable argsort by onset (mergesort).
@@ -221,11 +236,16 @@ enum BeatMetre {
                 validNotes[x].onset < validNotes[y].onset || (validNotes[x].onset == validNotes[y].onset && x < y)
             }
             let onS = order.map { validNotes[$0].onset }
-            let durS = order.map { i -> Double in
+            let offS = order.map { i -> Double in
                 let n = validNotes[i]
-                let off = n.offset.isFinite ? n.offset : n.onset + 0.1
-                return max(0.02, off - n.onset)
+                return n.offset.isFinite ? n.offset : n.onset + 0.1
             }
+            let durS = (0..<onS.count).map { max(0.02, offS[$0] - onS[$0]) }
+            // `np.maximum.accumulate(off_s)`
+            var maxOffPrefix = offS
+            for k in 1..<max(1, maxOffPrefix.count) where maxOffPrefix[k - 1] > maxOffPrefix[k] { maxOffPrefix[k] = maxOffPrefix[k - 1] }
+            // 8 quantised log2(IOI/IBI) bins (1/8, 1/6, 1/4, 1/3, 1/2, 2/3, 1, >= 2 beats).
+            let ioiBinEdges = [-2.8, -2.3, -1.8, -1.3, -0.8, -0.35, 0.35]
             let pitS = order.map { validNotes[$0].pitch }
             let velS = order.map { Double(min(127, max(1, validNotes[$0].velocity))) / 127.0 }
 
@@ -236,6 +256,13 @@ enum BeatMetre {
                 let ibiI = ibis[i], btI = b[i]
                 let lo = searchSortedLeft(onS, btI - 0.08 * ibiI)
                 let hi = searchSortedLeft(onS, btI + 0.92 * ibiI)
+                // Gap since the latest onset or note end strictly before this beat window.
+                let prevIdx = searchSortedLeft(onS, btI - 0.05 * ibiI) - 1
+                if prevIdx >= 0 {
+                    preGapSec[i] = pyMax(0.0, btI - pyMax(onS[prevIdx], maxOffPrefix[prevIdx]))
+                } else {
+                    preGapSec[i] = 2.0 * ibiI
+                }
                 if hi <= lo {
                     feats[i, 31] = 0.5
                     continue
@@ -255,10 +282,11 @@ enum BeatMetre {
 
                 let nearTol = pyMax(0.04, 0.15 * ibiI)
                 var nearMax: Double? = nil, nearBassMax: Double? = nil
-                var chordCount = 0
+                var chordCount = 0, nearCount = 0
                 for k in seg {
                     let dist = abs(onS[k] - btI)
                     if dist <= nearTol {
+                        nearCount += 1
                         nearMax = max(nearMax ?? velS[k], velS[k])
                         if pitS[k] < 55 { nearBassMax = max(nearBassMax ?? velS[k], velS[k]) }
                     }
@@ -323,15 +351,44 @@ enum BeatMetre {
                 feats[i, 21] = Float(clip((hBin[1] + hBin[2] + hBin[3]) - (hTer[1] + hTer[2]), -1, 1))
 
                 // Chroma weighted by velocity * sqrt(duration / ibi); lowest pitch and bass root.
-                var minP = Int.max, minBass = Int.max
+                var minP = Int.max, minBass = Int.max, maxTreb = -1
+                var bassSum = 0, midSum = 0
                 for k in seg {
                     let cw = velS[k] * clip((durS[k] / ibiI).squareRoot(), 0.3, 2.0)
                     chroma[i * 12 + pitS[k] % 12] += cw
                     minP = min(minP, pitS[k])
-                    if pitS[k] < 55 { minBass = min(minBass, pitS[k]) }
+                    if pitS[k] < 55 { minBass = min(minBass, pitS[k]); bassSum += pitS[k] }
+                    else if pitS[k] < 72 { midSum += pitS[k] }
+                    else { maxTreb = max(maxTreb, pitS[k]) }
                 }
                 feats[i, 31] = Float(clip((Double(minP) - 21.0) / 87.0, 0, 1))
-                if minBass != Int.max { bassRootPC[i] = minBass % 12 }
+                if minBass != Int.max {
+                    bassRootPC[i] = minBass % 12
+                    bassMinPitch[i] = minBass
+                }
+                trebMaxPitch[i] = maxTreb
+
+                // v4: accompaniment contour, rhythm histogram, quantised IOIs, off-beat fraction.
+                distinctOnCnt[i] = Double(nG)
+                offbeatFrac[i] = 1.0 - Double(nearCount) / Double(max(1, cnt))
+                // `np.mean` of integer pitches: an exact integer sum over the count.
+                let bMean = nBass > 0 ? (Double(bassSum) / Double(nBass) - 21.0) / 87.0 : 0.0
+                let bMinN = bassMinPitch[i] >= 0 ? (Double(bassMinPitch[i]) - 21.0) / 87.0 : 0.0
+                let mMean = nMid > 0 ? (Double(midSum) / Double(nMid) - 21.0) / 87.0 : 0.0
+                let acc: [Double] = [bMean, bMinN, mMean, Double(feats[i, 5]), Double(feats[i, 6]), Double(feats[i, 7]),
+                                     Double(feats[i, 10]), Double(feats[i, 9])]
+                for c in 0..<8 { accompVec[i * 8 + c] = acc[c] }
+                for c in 0..<4 { rhythmVec[i * 8 + c] = clip(hBin[c], 0, 1) }
+                for c in 0..<3 { rhythmVec[i * 8 + 4 + c] = clip(hTer[c], 0, 1) }
+                rhythmVec[i * 8 + 7] = log1p(Double(nG)) / 2.5
+                if !distinct.isEmpty {
+                    for ioi in distinct {
+                        let lr = log2(pyMax(0.03, ioi / ibiI))
+                        ioiHist[i * 8 + searchSortedLeft(ioiBinEdges, lr)] += 1
+                    }
+                } else {
+                    ioiHist[i * 8 + 6] += 1
+                }
             }
         }
 
@@ -379,12 +436,25 @@ enum BeatMetre {
             }
         }
 
-        // Bass root-class change flag (channel 30).
-        var lastRoot = -1
+        // Bass root-class change flag (channel 30) and the functional bass arrivals (66...69).
+        var lastRoot = -1, lastBassP = -1
         for i in 0..<nB where bassRootPC[i] >= 0 {
             if lastRoot < 0 || bassRootPC[i] != lastRoot { feats[i, 30] = 1 }
+            if lastRoot >= 0 {
+                let diffPC = ((lastRoot - bassRootPC[i]) % 12 + 12) % 12
+                if diffPC == 7 { feats[i, 66] = 1 } else if diffPC == 5 { feats[i, 67] = 1 }
+                if lastBassP >= 0 && bassMinPitch[i] >= 0 {
+                    if lastBassP - bassMinPitch[i] >= 5 { feats[i, 68] = 1 }
+                    feats[i, 69] = Float(clip(Double(bassMinPitch[i] - lastBassP) / 24.0, -1, 1))
+                }
+            }
             lastRoot = bassRootPC[i]
+            if bassMinPitch[i] >= 0 { lastBassP = bassMinPitch[i] }
         }
+
+        expandedFeatures(&feats, ibis: ibis, medIbi: medIbi, chroma: chroma, chromaU: chromaU, accompVec: accompVec,
+                         rhythmVec: rhythmVec, ioiHist: ioiHist, distinctOnCnt: distinctOnCnt, preGapSec: preGapSec,
+                         offbeatFrac: offbeatFrac, trebMaxPitch: trebMaxPitch)
 
         // Model 1 pooled summaries (channels 32...47, `_fill_m1_summary_features`).
         if let m1 {
@@ -430,8 +500,200 @@ enum BeatMetre {
                     }
                 }
             }
+            m1SubbeatAndIBIFeatures(&feats, beatsSec: b, ibis: ibis, m1: m1)
         }
         return feats
+    }
+
+    /// `_bidirectional_lag_cosine(vecs, lags)`: per row, the mean cosine similarity with the rows `lag`
+    /// before and after (row vectors of width `cols`, normalised; zero rows stay zero).
+    static func bidirectionalLagCosine(_ vecs: [Double], cols: Int, lags: [Int]) -> [[Float]] {
+        let n = cols > 0 ? vecs.count / cols : 0
+        var out = [[Float]](repeating: [Float](repeating: 0, count: n), count: lags.count)
+        guard n >= 2 else { return out }
+        var u = [Double](repeating: 0, count: vecs.count)
+        var sq = [Double](repeating: 0, count: cols)
+        for r in 0..<n {
+            for c in 0..<cols { sq[c] = vecs[r * cols + c] * vecs[r * cols + c] }
+            let norm = numpyPairwiseSum(sq).squareRoot()
+            if norm > 1e-4 { for c in 0..<cols { u[r * cols + c] = vecs[r * cols + c] / pyMax(1e-4, norm) } }
+        }
+        for (col, lag) in lags.enumerated() where lag < n {
+            var simSum = [Double](repeating: 0, count: n), simCnt = [Double](repeating: 0, count: n)
+            var dot = [Double](repeating: 0, count: n - lag)
+            for j in 0..<(n - lag) {
+                for c in 0..<cols { sq[c] = u[(j + lag) * cols + c] * u[j * cols + c] }
+                dot[j] = numpyPairwiseSum(sq)
+            }
+            for j in 0..<(n - lag) { simSum[j + lag] += dot[j]; simCnt[j + lag] += 1 }
+            for j in 0..<(n - lag) { simSum[j] += dot[j]; simCnt[j] += 1 }
+            out[col] = (0..<n).map { Float(simCnt[$0] > 0 ? simSum[$0] / pyMax(1.0, simCnt[$0]) : 0.0) }
+        }
+        return out
+    }
+
+    /// `np.percentile(v, q)` with the default linear method (numpy's `_lerp`).
+    static func percentile(_ v: [Double], _ q: Double) -> Double {
+        let sorted = v.sorted()
+        let n = sorted.count
+        let virtual = Double(n - 1) * (q / 100.0)
+        if virtual >= Double(n - 1) { return sorted[n - 1] }
+        if virtual < 0 { return sorted[0] }
+        let prev = virtual.rounded(.down)
+        let gamma = virtual - prev
+        let a = sorted[Int(prev)], b = sorted[Int(prev) + 1]
+        let diff = b - a
+        return gamma >= 0.5 ? b - diff * (1 - gamma) : a + diff * gamma
+    }
+
+    /// The v4 symbolic features 48...65 and 70...89 (`feature_dim >= 96`, `start_beat_index = 0`).
+    private static func expandedFeatures(_ feats: inout FloatMatrix, ibis: [Double], medIbi: Double, chroma: [Double],
+                                         chromaU: [Double], accompVec: [Double], rhythmVec: [Double], ioiHist: [Double],
+                                         distinctOnCnt: [Double], preGapSec: [Double], offbeatFrac: [Double],
+                                         trebMaxPitch: [Int]) {
+        let nB = feats.rows
+        let lags = [1, 2, 3, 4, 6, 8, 12, 16]
+        // 48...55: accompaniment contour (centred per piece; `np.mean(axis=0)` sums rows in order).
+        var colMean = [Double](repeating: 0, count: 8)
+        for r in 0..<nB { for c in 0..<8 { colMean[c] += accompVec[r * 8 + c] } }
+        for c in 0..<8 { colMean[c] /= Double(nB) }
+        let accC = (0..<(nB * 8)).map { accompVec[$0] - colMean[$0 % 8] }
+        for (k, col) in bidirectionalLagCosine(accC, cols: 8, lags: lags).enumerated() {
+            for i in 0..<nB { feats[i, 48 + k] = col[i] }
+        }
+        // 56...63: rhythm histogram; 64...65: chroma at lags 12 and 16.
+        for (k, col) in bidirectionalLagCosine(rhythmVec, cols: 8, lags: lags).enumerated() {
+            for i in 0..<nB { feats[i, 56 + k] = col[i] }
+        }
+        for (k, col) in bidirectionalLagCosine(chroma, cols: 12, lags: [12, 16]).enumerated() {
+            for i in 0..<nB { feats[i, 64 + k] = col[i] }
+        }
+
+        // 70...73: pre-beat rest, gap ratio, opening pickup candidates, opening decay.
+        for i in 0..<nB {
+            let gapRatio = preGapSec[i] / pyMax(0.08, ibis[i])
+            feats[i, 70] = gapRatio >= 0.45 ? 1 : 0
+            feats[i, 71] = Float(clip(gapRatio / 2.0, 0, 1))
+        }
+        for i in 0..<min(4, nB - 1) {
+            // float32 arithmetic and comparisons (the Python literals are weak scalars).
+            if feats[i, 9] < feats[i + 1, 9] - Float(0.08) || (feats[i, 5] < Float(0.05) && feats[i + 1, 5] > Float(0.20)) {
+                feats[i, 72] = 1
+            }
+        }
+        for i in 0..<nB { feats[i, 73] = Float(exp(-(Double(i) + 0.0) / 4.0)) }
+
+        // 74...81: quantised IOI entropy (local ±2 beats and whole piece) times the IBI percentiles.
+        let logIbiAbs = ibis.map { clip(log2($0 / 0.625) / 2.5, -1.2, 1.2) }
+        let p10 = percentile(logIbiAbs, 10), p50 = percentile(logIbiAbs, 50), p90 = percentile(logIbiAbs, 90)
+        let invLog8 = 1.0 / log(8.0)
+        func entropy(_ p: [Double]) -> Double {
+            numpyPairwiseSum(p.map { $0 > 1e-9 ? $0 * log(pyMax(1e-9, $0)) : 0.0 })
+        }
+        var cs = [Double](repeating: 0, count: (nB + 1) * 8)
+        for r in 0..<nB { for c in 0..<8 { cs[(r + 1) * 8 + c] = cs[r * 8 + c] + ioiHist[r * 8 + c] } }
+        var pieceH = [Double](repeating: 0, count: 8)
+        for r in 0..<nB { for c in 0..<8 { pieceH[c] += ioiHist[r * 8 + c] } }
+        let pieceTot = pyMax(1.0, numpyPairwiseSum(pieceH))
+        let pieceEnt = -entropy(pieceH.map { $0 / pieceTot }) * invLog8
+        let meanDOn = numpyPairwiseSum(distinctOnCnt) / Double(nB)
+        for i in 0..<nB {
+            let lo = max(0, i - 2), hi = min(nB, i + 3)
+            let winH = (0..<8).map { cs[hi * 8 + $0] - cs[lo * 8 + $0] }
+            let winTot = pyMax(1.0, numpyPairwiseSum(winH))
+            let locEnt = -entropy(winH.map { $0 / winTot }) * invLog8
+            feats[i, 74] = Float(clip(locEnt, 0, 1))
+            feats[i, 75] = Float(clip(pieceEnt, 0, 1))
+            feats[i, 76] = Float(p10)
+            feats[i, 77] = Float(p50)
+            feats[i, 78] = Float(p90)
+            feats[i, 79] = Float(clip(locEnt * p50, -1.5, 1.5))
+            feats[i, 80] = Float(clip(pieceEnt * p50, -1.5, 1.5))
+            feats[i, 81] = Float(clip(log2(medIbi / 0.625) * (meanDOn - 2.0) / 4.0, -1.5, 1.5))
+        }
+
+        // 82...85: neighbour contrasts of note count, bass velocity, chord size and agogic length.
+        if nB >= 2 {
+            for (dst, src) in [(82, 4), (83, 8), (84, 10), (85, 13)] {
+                let v = (0..<nB).map { Double(feats[$0, src]) }
+                for i in 0..<nB {
+                    let left = v[max(0, i - 1)], right = v[min(nB - 1, i + 1)]
+                    feats[i, dst] = Float(clip(v[i] - 0.5 * (left + right), -1.5, 1.5))
+                }
+            }
+        }
+        // 86...87: chroma novelty against the previous beat and across two-beat halves.
+        var sq = [Double](repeating: 0, count: 12)
+        if nB >= 2 {
+            for i in 1..<nB {
+                for c in 0..<12 { sq[c] = chromaU[i * 12 + c] * chromaU[(i - 1) * 12 + c] }
+                feats[i, 86] = Float(clip(1.0 - numpyPairwiseSum(sq), 0, 1))
+            }
+        }
+        if nB >= 4 {
+            for j in 0..<(nB - 3) {
+                let prev2 = (0..<12).map { chroma[j * 12 + $0] + chroma[(j + 1) * 12 + $0] }
+                let next2 = (0..<12).map { chroma[(j + 2) * 12 + $0] + chroma[(j + 3) * 12 + $0] }
+                let pn = numpyPairwiseSum(prev2.map { $0 * $0 }).squareRoot()
+                let nn = numpyPairwiseSum(next2.map { $0 * $0 }).squareRoot()
+                var c2 = 1.0
+                if pn > 1e-4 && nn > 1e-4 {
+                    for c in 0..<12 { sq[c] = prev2[c] * next2[c] }
+                    c2 = numpyPairwiseSum(sq) / (pn * nn)
+                }
+                feats[j + 2, 87] = Float(clip(1.0 - c2, 0, 1))
+            }
+        }
+        // 88: off-beat onset fraction; 89: melody (top treble pitch) step.
+        var lastTP = -1
+        for i in 0..<nB {
+            feats[i, 88] = Float(clip(offbeatFrac[i], 0, 1))
+            if trebMaxPitch[i] >= 0 {
+                if lastTP >= 0 { feats[i, 89] = Float(clip(Double(trebMaxPitch[i] - lastTP) / 12.0, -1, 1)) }
+                lastTP = trebMaxPitch[i]
+            }
+        }
+    }
+
+    /// `ibi_sec_to_bin`: the nearest of the 49 log-spaced IBI bins (float32 centres) to an IBI.
+    static func ibiSecToBin(_ ibiSec: Double) -> Int {
+        let first = Double(Float(0.625 * pow(2.0, -24.0 / 12.0))), last = Double(Float(0.625 * pow(2.0, 24.0 / 12.0)))
+        let val = pyMax(first, pyMin(last, ibiSec))
+        let idx = Int(roundHalfEven(24.0 + 12.0 * log2(val / 0.625)))
+        return max(0, min(ScorerVocab.numIBIBins - 1, idx))
+    }
+
+    /// The v4 Model 1 summaries 90...95: sub-beat probabilities at the half, thirds and on the beat,
+    /// and the incoming-IBI support at 1x, 0.5x and 2x the beat's incoming interval.
+    private static func m1SubbeatAndIBIFeatures(_ feats: inout FloatMatrix, beatsSec b: [Double], ibis: [Double],
+                                                m1: BeatMetreM1Inputs) {
+        let nB = b.count, fps = ScorerVocab.frameRateHz
+        @inline(__always) func clip01(_ v: Float) -> Float { min(max(v, 0), 1) }
+        let sb = m1.subbeatProbs
+        let nSB = sb.count
+        if nSB > 0 {
+            func frame(_ t: Double) -> Int { max(0, min(nSB - 1, Int(roundHalfEven(t * fps)))) }
+            for i in 0..<nB {
+                let bt = b[i], dS = ibis[i]
+                let fOn = frame(bt), fMid = frame(bt + 0.5 * dS), f13 = frame(bt + dS / 3.0), f23 = frame(bt + 2.0 * dS / 3.0)
+                feats[i, 90] = clip01(sb[fMid])
+                feats[i, 91] = Float(0.5) * (clip01(sb[f13]) + clip01(sb[f23]))
+                feats[i, 92] = clip01(sb[fOn])
+            }
+        }
+        let nBins = ScorerVocab.numIBIBins
+        let nIB = m1.ibiProbs.count / nBins
+        if nIB > 0 && nB >= 2 {
+            for i in 1..<nB {
+                let fC = max(0, min(nIB - 1, Int(roundHalfEven(b[i] * fps))))
+                let k1x = ibiSecToBin(pyMax(0.08, b[i] - b[i - 1]))
+                for (col, k) in [(93, k1x), (94, max(0, k1x - 12)), (95, min(nBins - 1, k1x + 12))] {
+                    var s: Float = -0.0
+                    for kk in max(0, k - 1)..<min(nBins, k + 2) { s += m1.ibiProbs[fC * nBins + kk] }
+                    feats[i, col] = clip01(s)
+                }
+            }
+        }
     }
 
     // MARK: - Prediction

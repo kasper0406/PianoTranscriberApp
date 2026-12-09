@@ -2,9 +2,10 @@
 //  SheetMusicScorer.swift
 //  PianoTranscriber
 //
-//  The on-device midi-to-score v0.3.0 pipeline: transcribed notes and pedals → silence trimming →
+//  The on-device midi-to-score v0.4.1 pipeline: transcribed notes and pedals → silence trimming →
 //  Model 1 beat tracker → reconciler → opening-beat prepend → BeatMetre refiner → Model 2 Pass 1 /
-//  Pass 2 (with the lead shift) → voices, key segments, ps13 spelling → `ScoreResult` / MusicXML.
+//  Pass 2 (with the lead shift) → coupled durations and voices, key segments, ps13 spelling,
+//  augmented-unison respelling → `ScoreResult` / MusicXML.
 //  Mirrors midi-to-score `score_piece_m2` as `score_midi.py` runs it (BeatMetre on, `topk_rerank = 1`,
 //  `written_scale_check` off), with the input's offset semantics (`ScorerInput.offsets`).
 //
@@ -16,9 +17,9 @@ import os
 
 /// Runs the four neural networks of the scorer for one window at a time (row-major, batch dimension dropped).
 protocol ScoreModelRunner: AnyObject, Sendable {
-    /// Inputs `[1536, 272]`, `[1536]`, `[192, 64]`, `[192]`.
+    /// Inputs `[1536, 284]`, `[1536]`, `[192, 64]`, `[192]`.
     func beatTracker(x: [Float], mask: [Float], globalX: [Float], globalMask: [Float]) throws -> BeatTrackerWindowOutputs
-    /// Inputs `[1024, 48]`, `[1024]`.
+    /// Inputs `[1024, 96]`, `[1024]`.
     func beatMetre(x: [Float], mask: [Float]) throws -> BeatMetreWindowOutputs
     /// Inputs `[512, 64]`, `[512]`.
     func noteRefinerPass1(x: [Float], mask: [Float]) throws -> NoteRefinerPass1Outputs
@@ -76,7 +77,7 @@ enum SheetMusicProgress: Equatable, Sendable {
 /// What a transcription's note offsets mean (upstream's `offset_semantics`).
 enum NoteOffsets: Sendable, Hashable {
     /// Key-up times; the sustain pedal is only in the pedal intervals (audio-to-midi v0.5.0
-    /// `--finger-release --emit-pedal-cc`, what midi-to-score v0.3.0 is trained for). `offset_semantics = 0.0`.
+    /// `--finger-release --emit-pedal-cc`, what midi-to-score v0.4.1 is trained for). `offset_semantics = 0.0`.
     case keyRelease
     /// Sounding lengths with the sustain pedal folded in (audio-to-midi v0.4.0, `score_midi.py
     /// --sustain-extended`). `offset_semantics = 1.0`.
@@ -278,7 +279,8 @@ enum SheetMusicPipeline {
         if !hasMetreOrPhaseLock {
             let m1 = BeatMetreM1Inputs(frameCount: emissions.frames, eventProbs: emissions.eventProbs,
                                        tokenCount: emissions.tokens, groupingLogits: emissions.groupingLogits,
-                                       writtenTSLogits: emissions.writtenTSLogits, tsChangeProbs: emissions.tsChangeProbs)
+                                       writtenTSLogits: emissions.writtenTSLogits, tsChangeProbs: emissions.tsChangeProbs,
+                                       subbeatProbs: emissions.subbeatProbs, ibiProbs: emissions.ibiProbs)
             let features = BeatMetre.extractBeatSyncFeatures(notes: work.notes, pedals: work.pedals, beatsSec: grid.beatsSec, m1: m1)
             trace?.beatMetreFeatures = features
             let bm = try BeatMetre.predict(features: features) { x, mask in
@@ -333,8 +335,8 @@ enum SheetMusicPipeline {
 
         try Task.checkCancellation()
         progress(.writingScore)
+        // Durations and voices are already decoded (coupled) by the note refiner.
         var qnotes = m2.qnotes
-        VoiceDecoding.assignVoicesStructured(&qnotes, vSpec: m2.pass2.voiceSpec, voiceLookbackLogp: m2.pass2.voiceLookbackLogp)
         let printed = pinnedBars.isEmpty ? nil : MusicXMLWriter.PrintedMeasures(
             grid: effective, pickupQuarters: pickupQuarters, lastQuarter: qnotes.map(\.onsetQuarter).max() ?? 0)
         let key = PitchSpeller.spellWithKeySegments(&qnotes, keyFifths: m2.keyFifths, keyMode: m2.keyMode,

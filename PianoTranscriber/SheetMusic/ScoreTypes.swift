@@ -2,7 +2,7 @@
 //  ScoreTypes.swift
 //  PianoTranscriber
 //
-//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.3.0
+//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.4.1
 //  (`scorer/types.py`, `scorer/m2/vocab.py`, `scorer/m2/beatgrid_v2.py`).
 //
 
@@ -77,7 +77,10 @@ enum ScorerVocab {
     /// 50 Hz frames per 25 Hz token.
     static let m1Stride = 2
     static let m1Tokens = 768
-    static let m1InputDim = 272
+    /// 272 base channels + 12 onset-cluster periodicity lags (`M1_INPUT_DIM_V7`, v0.4.0 checkpoints).
+    static let m1BaseInputDim = 272
+    static let m1ClusterPeriodicityLags = 12
+    static let m1InputDim = 284
     static let m1GlobalStride = 32
     static let m1GlobalTokens = 192
     static let m1GlobalDim = 64
@@ -88,7 +91,8 @@ enum ScorerVocab {
 
     // BeatMetre transformer
     static let bmMaxBeats = 1024
-    static let bmFeatureDim = 48
+    /// `BM_FEATURE_DIM_V4`: the 48 base features + 48 v4 expanded features.
+    static let bmFeatureDim = 96
 
     static let pulseGroupingBeatsPerBar = [2, 3, 4, 2, 3, 4, 1, 5, 8, 4]
     static let pulseGroupingIsCompound = [false, false, false, true, true, true, false, false, true, false]
@@ -135,8 +139,11 @@ enum ScorerVocab {
     // Model 2
     static let m2WindowNotes = 512
     static let m2StrideNotes = 384
-    static let m2VoiceLookback = 32
-    static let m2VoiceLogits = 34
+    /// Pass 2's full-window voice pointer: columns `0..<512` point at an earlier note of the window
+    /// (absolute index), `512` is new voice, `513` chord mate.
+    static let m2VoiceLogits = 514
+    /// Stitched look-back lags `1...511`.
+    static let m2VoiceLags = 511
     static let m2Pass1Dim = 64
     static let m2Pass2ExtraDim = 20
     static let m2Pass2Dim = 84
@@ -349,7 +356,7 @@ struct QuantizedNote: Sendable, Equatable {
     var subdivision: Int = 4
     /// 1 = treble (right hand), 2 = bass (left hand).
     var staff: Int
-    /// 1 or 2 within the staff.
+    /// Voice lane 1...3 within the staff.
     var voice: Int = 1
     var step: String = "C"
     var alter: Int = 0

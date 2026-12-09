@@ -1,13 +1,13 @@
 {
   "schema_version": "1.0",
-  "model_version": "v0.3.0",
+  "model_version": "v0.4.0",
   "model1": {
     "event_calib": {
       "event_temp": 1.0,
       "event_bias": [
         0.0,
-        1.2,
-        0.6
+        0.4,
+        0.2
       ]
     },
     "prior_logit_offsets": {},
@@ -16,7 +16,7 @@
       "candidate_block_size": 4,
       "beam_width": 32,
       "ibi_weight": 0.65,
-      "grouping_weight": 1.2,
+      "grouping_weight": 0.8,
       "huber_weight": 0.5,
       "huber_delta_bins": 1.5,
       "fermata_cost": 4.5,
@@ -31,7 +31,12 @@
       "global_phase_align": true,
       "max_ibi_delta_bins": 5,
       "rubato_extra_cost": 1.0,
-      "subbeat_weight": 0.35
+      "subbeat_weight": 0.35,
+      "duration_normalize": false,
+      "missed_beat_weight": 0.5,
+      "anchor_tempo": true,
+      "anchor_max_drift_bins": 1,
+      "anchor_barline_drift_bins": 2
     }
   },
   "beat_metre_refiner": {
@@ -51,7 +56,7 @@
       "x_shape": [
         1,
         1536,
-        272
+        284
       ],
       "mask_shape": [
         1,
@@ -69,7 +74,7 @@
       "frame_rate_hz": 50.0,
       "frame_hop_sec": 0.02,
       "stride": 2,
-      "checkpoint_step": 9000
+      "checkpoint_step": 16000
     },
     "model2_pass1": {
       "mlir_file": "model2_pass1.mlir",
@@ -97,20 +102,22 @@
         512
       ],
       "shared_encoder": false,
-      "checkpoint_step": 500
+      "full_window_voice_pointer": true,
+      "voice_logits_dim": 514,
+      "checkpoint_step": 1000
     },
     "beat_metre_transformer": {
       "mlir_file": "beat_metre_transformer.mlir",
       "x_shape": [
         1,
         1024,
-        48
+        96
       ],
       "mask_shape": [
         1,
         1024
       ],
-      "checkpoint_step": 2500
+      "checkpoint_step": 5000
     }
   }
 }
