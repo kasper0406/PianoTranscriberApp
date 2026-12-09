@@ -1493,6 +1493,89 @@ final class ScoreCorrectionsTests: XCTestCase {
         let again = try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Modulation", progress: { _ in })
         XCTAssertEqual(again.document, reference)
     }
+
+    // MARK: - Reset all
+
+    /// "Reset all to auto" removes every kind of correction in one change: the score is then
+    /// byte for byte the uncorrected one, that is what is saved, and one undo brings every
+    /// correction back.
+    @MainActor
+    func testResetAllGivesTheUncorrectedScoreAndOneUndoBringsEverythingBack() async throws {
+        let input = generatedPiece(beats: 96)
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let transcription = fixtureTranscription(input)
+        let reference = try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Reset", progress: { _ in }).document
+        var saved: [ScoreCorrections] = []
+        let model = SheetMusicModel(stored: nil, score: { c, progress in
+            try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Reset", corrections: c, progress: progress)
+        }, save: { saved.append($0) })
+        await model.load()
+        XCTAssertEqual(model.document, reference)
+        XCTAssertFalse(model.hasCorrections)
+        model.resetAll()
+        XCTAssertFalse(model.canUndo, "nothing to reset: no change, no undo step")
+
+        // A split, a pinned time signature, beat, key and clefs, and a bar start.
+        model.split(atBar: 6)
+        await model.waitForUpdate()
+        model.updatePins(section: 1) { $0.timeSignature = "3/4" }
+        await model.waitForUpdate()
+        model.updatePins(section: 0) {
+            $0.key = ScoreKey(fifths: 2, mode: "major")
+            $0.rightHandClef = .bass
+            $0.leftHandClef = .treble
+            $0.beatScale = 2
+        }
+        await model.waitForUpdate()
+        model.barStarts(atSeconds: 2.0)
+        await model.waitForUpdate()
+        XCTAssertNil(model.notice)
+        let corrected = model.corrections
+        XCTAssertEqual(corrected.sections.count, 2)
+        XCTAssertEqual(corrected.downbeats.count, 1)
+        XCTAssertNotNil(corrected.sections[0].pins.beatScale)
+        XCTAssertTrue(model.hasCorrections)
+        let correctedDocument = try XCTUnwrap(model.document)
+        XCTAssertNotEqual(correctedDocument, reference)
+        let steps = model.undoStack.count
+        model.selectedSection = 1
+
+        model.resetAll()
+        await model.waitForUpdate()
+        XCTAssertNil(model.notice)
+        XCTAssertEqual(model.corrections, ScoreCorrections())
+        XCTAssertFalse(model.hasCorrections)
+        XCTAssertEqual(model.document, reference, "the uncorrected score, byte for byte")
+        XCTAssertEqual(saved.last, ScoreCorrections(), "saved like any change (the library stores none)")
+        XCTAssertEqual(model.undoStack.count, steps + 1, "one change")
+        XCTAssertEqual(model.selectedSection, 0)
+
+        model.undo()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.corrections, corrected)
+        XCTAssertEqual(model.document, correctedDocument)
+        XCTAssertEqual(saved.last, corrected)
+    }
+
+    /// A reset that can't be saved is undone like any other change.
+    @MainActor
+    func testResetAllThatCannotBeSavedIsUndone() async throws {
+        struct StorageFull: Error {}
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(syntheticResult(), c) }, save: { c in
+            if c == ScoreCorrections() { throw StorageFull() }
+        })
+        await model.load()
+        model.updatePins(section: 0) { $0.rightHandClef = .bass }
+        await model.waitForUpdate()
+        let pinned = model.corrections
+        model.resetAll()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.notice, SheetMusicModel.unsavedMessage)
+        XCTAssertEqual(model.corrections, pinned)
+        XCTAssertEqual(model.sheet?.corrections, pinned)
+        XCTAssertEqual(model.undoStack.count, 1, "no undo step for the reset")
+        XCTAssertTrue(model.hasCorrections)
+    }
 }
 
 /// Lets a test hold a scoring call until it opens.

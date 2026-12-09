@@ -112,6 +112,8 @@ struct SectionInspector: View {
 
     /// The bar (0-based) "Split at bar" would split at, per section anchor.
     @State private var splitBar: Int?
+    /// Asking before "Reset all to auto" removes every change.
+    @State private var confirmsResetAll = false
 
     var body: some View {
         if let section = model.selected {
@@ -139,6 +141,25 @@ struct SectionInspector: View {
                     .disabled(!section.hasCorrections)
                 } footer: {
                     Text("Tap a bar line in the score to split a section there, or a note to start a bar on it. \"Reset to auto\" also removes the bar starts you set in this section.")
+                }
+                .disabled(!canEdit)
+                Section {
+                    Button("Reset all to auto", role: .destructive) {
+                        confirmsResetAll = true
+                    }
+                    .disabled(!model.hasCorrections)
+                    .accessibilityIdentifier("sheet-music-reset-all")
+                    .accessibilityHint("Removes every change you made in every section")
+                    .confirmationDialog("Reset all sections to auto?", isPresented: $confirmsResetAll, titleVisibility: .visible) {
+                        Button("Reset all to auto", role: .destructive) { model.resetAll() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("The score goes back to how it was first made. You can undo this.")
+                    }
+                } header: {
+                    Text("Whole piece")
+                } footer: {
+                    Text("Removes the splits, pins and bar starts in every section.")
                 }
                 .disabled(!canEdit)
             }
