@@ -1,0 +1,6137 @@
+{
+ "arrays": {
+  "m1_frames_x": {
+   "offset": 0,
+   "shape": [
+    1605,
+    272
+   ]
+  },
+  "emissions_event_logits": {
+   "offset": 436560,
+   "shape": [
+    1605,
+    3
+   ]
+  },
+  "emissions_event_probs": {
+   "offset": 441375,
+   "shape": [
+    1605,
+    3
+   ]
+  },
+  "emissions_ibi_probs": {
+   "offset": 446190,
+   "shape": [
+    1605,
+    49
+   ]
+  },
+  "emissions_phase_sc": {
+   "offset": 524835,
+   "shape": [
+    1605,
+    2
+   ]
+  },
+  "emissions_subframe": {
+   "offset": 528045,
+   "shape": [
+    1605
+   ]
+  },
+  "emissions_subbeat_probs": {
+   "offset": 529650,
+   "shape": [
+    1605
+   ]
+  },
+  "emissions_grouping_logits": {
+   "offset": 531255,
+   "shape": [
+    803,
+    10
+   ]
+  },
+  "emissions_written_ts_logits": {
+   "offset": 539285,
+   "shape": [
+    803,
+    18
+   ]
+  },
+  "emissions_ts_change_probs": {
+   "offset": 553739,
+   "shape": [
+    803
+   ]
+  },
+  "dp_beats_sec": {
+   "offset": 554542,
+   "shape": [
+    25
+   ]
+  },
+  "dp_beat_confs": {
+   "offset": 554567,
+   "shape": [
+    25
+   ]
+  },
+  "grid_reconciled_beats_sec": {
+   "offset": 554592,
+   "shape": [
+    25
+   ]
+  },
+  "grid_reconciled_beat_confidences": {
+   "offset": 554617,
+   "shape": [
+    25
+   ]
+  },
+  "grid_prepended_beats_sec": {
+   "offset": 554642,
+   "shape": [
+    25
+   ]
+  },
+  "grid_prepended_beat_confidences": {
+   "offset": 554667,
+   "shape": [
+    25
+   ]
+  },
+  "bm_features_x": {
+   "offset": 554692,
+   "shape": [
+    25,
+    48
+   ]
+  },
+  "bm_in_beats_sec": {
+   "offset": 555892,
+   "shape": [
+    25
+   ]
+  },
+  "bm_out_downbeat_logits": {
+   "offset": 555917,
+   "shape": [
+    25
+   ]
+  },
+  "bm_out_downbeat_probs": {
+   "offset": 555942,
+   "shape": [
+    25
+   ]
+  },
+  "bm_out_grouping_logits": {
+   "offset": 555967,
+   "shape": [
+    25,
+    10
+   ]
+  },
+  "bm_out_grouping_probs": {
+   "offset": 556217,
+   "shape": [
+    25,
+    10
+   ]
+  },
+  "bm_out_written_ts_logits": {
+   "offset": 556467,
+   "shape": [
+    25,
+    18
+   ]
+  },
+  "bm_out_written_ts_probs": {
+   "offset": 556917,
+   "shape": [
+    25,
+    18
+   ]
+  },
+  "bm_out_octave_logits": {
+   "offset": 557367,
+   "shape": [
+    25,
+    3
+   ]
+  },
+  "bm_out_octave_probs": {
+   "offset": 557442,
+   "shape": [
+    25,
+    3
+   ]
+  },
+  "bm_refine_ts_change_peaks": {
+   "offset": 557517,
+   "shape": [
+    25
+   ]
+  },
+  "grid_refined_beats_sec": {
+   "offset": 557542,
+   "shape": [
+    25
+   ]
+  },
+  "grid_refined_beat_confidences": {
+   "offset": 557567,
+   "shape": [
+    25
+   ]
+  },
+  "m2_grid_beat_pos": {
+   "offset": 557592,
+   "shape": [
+    139
+   ]
+  },
+  "m2_grid_beat_in_bar": {
+   "offset": 557731,
+   "shape": [
+    139
+   ]
+  },
+  "m2_grid_ibi": {
+   "offset": 557870,
+   "shape": [
+    139
+   ]
+  },
+  "m2_grid_grouping": {
+   "offset": 558009,
+   "shape": [
+    139
+   ]
+  },
+  "m2_grid_qpb": {
+   "offset": 558148,
+   "shape": [
+    139
+   ]
+  },
+  "m2_grid_conf": {
+   "offset": 558287,
+   "shape": [
+    139
+   ]
+  },
+  "m2_stitched_onset_logits": {
+   "offset": 558426,
+   "shape": [
+    139,
+    29
+   ]
+  },
+  "m2_onset_beats_raw": {
+   "offset": 562457,
+   "shape": [
+    139
+   ]
+  },
+  "m2_onset_is_grace": {
+   "offset": 562596,
+   "shape": [
+    139
+   ]
+  },
+  "m2_onset_classes": {
+   "offset": 562735,
+   "shape": [
+    139
+   ]
+  },
+  "m2_stitched_staff_logits": {
+   "offset": 562874,
+   "shape": [
+    139,
+    2
+   ]
+  },
+  "m2_staff_ids": {
+   "offset": 563152,
+   "shape": [
+    139
+   ]
+  },
+  "m2_pass2_extra_x": {
+   "offset": 563291,
+   "shape": [
+    139,
+    20
+   ]
+  },
+  "m2_duration_is_grace_in": {
+   "offset": 566071,
+   "shape": [
+    139
+   ]
+  },
+  "m2_stitched_duration_logits": {
+   "offset": 566210,
+   "shape": [
+    139,
+    25
+   ]
+  },
+  "m2_stitched_duration_log_q": {
+   "offset": 569685,
+   "shape": [
+    139
+   ]
+  },
+  "m2_duration_quarters": {
+   "offset": 569824,
+   "shape": [
+    139
+   ]
+  },
+  "m2_duration_is_grace": {
+   "offset": 569963,
+   "shape": [
+    139
+   ]
+  },
+  "m2_duration_classes": {
+   "offset": 570102,
+   "shape": [
+    139
+   ]
+  },
+  "m2_stitched_v_spec": {
+   "offset": 570241,
+   "shape": [
+    139,
+    2
+   ]
+  },
+  "m2_stitched_v_lookback": {
+   "offset": 570519,
+   "shape": [
+    139,
+    32
+   ]
+  },
+  "m2_lead_shift_onset_beats": {
+   "offset": 574967,
+   "shape": [
+    139
+   ]
+  },
+  "m2_effective_grid_beats_sec": {
+   "offset": 575106,
+   "shape": [
+    26
+   ]
+  },
+  "m2_effective_grid_beat_confidences": {
+   "offset": 575132,
+   "shape": [
+    26
+   ]
+  },
+  "grid_final_beats_sec": {
+   "offset": 575158,
+   "shape": [
+    26
+   ]
+  },
+  "grid_final_beat_confidences": {
+   "offset": 575184,
+   "shape": [
+    26
+   ]
+  }
+ },
+ "trim": {
+  "trim_offset_sec": 0.95,
+  "notes": [
+   {
+    "id": "n0",
+    "onset": 0.35,
+    "offset": 0.427604166667,
+    "pitch": 74,
+    "velocity": 60
+   },
+   {
+    "id": "n1",
+    "onset": 0.440625,
+    "offset": 1.696875,
+    "pitch": 52,
+    "velocity": 47
+   },
+   {
+    "id": "n2",
+    "onset": 0.44375,
+    "offset": 2.880208333333,
+    "pitch": 76,
+    "velocity": 80
+   },
+   {
+    "id": "n3",
+    "onset": 0.444270833333,
+    "offset": 1.689583333333,
+    "pitch": 55,
+    "velocity": 50
+   },
+   {
+    "id": "n4",
+    "onset": 0.45,
+    "offset": 1.673958333333,
+    "pitch": 48,
+    "velocity": 57
+   },
+   {
+    "id": "n5",
+    "onset": 1.059375,
+    "offset": 2.296354166667,
+    "pitch": 74,
+    "velocity": 68
+   },
+   {
+    "id": "n6",
+    "onset": 1.673958333333,
+    "offset": 2.880208333333,
+    "pitch": 48,
+    "velocity": 53
+   },
+   {
+    "id": "n7",
+    "onset": 1.676041666667,
+    "offset": 2.880208333333,
+    "pitch": 72,
+    "velocity": 69
+   },
+   {
+    "id": "n8",
+    "onset": 1.689583333333,
+    "offset": 2.880208333333,
+    "pitch": 55,
+    "velocity": 48
+   },
+   {
+    "id": "n9",
+    "onset": 1.696875,
+    "offset": 2.880208333333,
+    "pitch": 52,
+    "velocity": 53
+   },
+   {
+    "id": "n10",
+    "onset": 2.296354166667,
+    "offset": 2.880208333333,
+    "pitch": 74,
+    "velocity": 68
+   },
+   {
+    "id": "n11",
+    "onset": 2.9125,
+    "offset": 3.5515625,
+    "pitch": 76,
+    "velocity": 78
+   },
+   {
+    "id": "n12",
+    "onset": 2.9140625,
+    "offset": 4.15625,
+    "pitch": 45,
+    "velocity": 62
+   },
+   {
+    "id": "n13",
+    "onset": 2.919270833333,
+    "offset": 4.175520833333,
+    "pitch": 52,
+    "velocity": 44
+   },
+   {
+    "id": "n14",
+    "onset": 2.9234375,
+    "offset": 4.1734375,
+    "pitch": 48,
+    "velocity": 46
+   },
+   {
+    "id": "n15",
+    "onset": 2.938541666667,
+    "offset": 4.166666666667,
+    "pitch": 57,
+    "velocity": 48
+   },
+   {
+    "id": "n16",
+    "onset": 3.5515625,
+    "offset": 5.373958333333,
+    "pitch": 76,
+    "velocity": 68
+   },
+   {
+    "id": "n17",
+    "onset": 4.15625,
+    "offset": 5.373958333333,
+    "pitch": 45,
+    "velocity": 67
+   },
+   {
+    "id": "n18",
+    "onset": 4.158333333333,
+    "offset": 5.373958333333,
+    "pitch": 77,
+    "velocity": 69
+   },
+   {
+    "id": "n19",
+    "onset": 4.166666666667,
+    "offset": 5.373958333333,
+    "pitch": 57,
+    "velocity": 50
+   },
+   {
+    "id": "n20",
+    "onset": 4.1734375,
+    "offset": 5.373958333333,
+    "pitch": 48,
+    "velocity": 49
+   },
+   {
+    "id": "n21",
+    "onset": 4.175520833333,
+    "offset": 5.373958333333,
+    "pitch": 52,
+    "velocity": 50
+   },
+   {
+    "id": "n22",
+    "onset": 4.793229166667,
+    "offset": 5.373958333333,
+    "pitch": 79,
+    "velocity": 69
+   },
+   {
+    "id": "n23",
+    "onset": 5.403645833333,
+    "offset": 6.685416666667,
+    "pitch": 48,
+    "velocity": 47
+   },
+   {
+    "id": "n24",
+    "onset": 5.408854166667,
+    "offset": 6.703645833333,
+    "pitch": 57,
+    "velocity": 45
+   },
+   {
+    "id": "n25",
+    "onset": 5.416145833333,
+    "offset": 6.6875,
+    "pitch": 41,
+    "velocity": 67
+   },
+   {
+    "id": "n26",
+    "onset": 5.431770833333,
+    "offset": 7.934375,
+    "pitch": 77,
+    "velocity": 82
+   },
+   {
+    "id": "n27",
+    "onset": 5.4359375,
+    "offset": 6.708333333333,
+    "pitch": 53,
+    "velocity": 49
+   },
+   {
+    "id": "n28",
+    "onset": 6.053125,
+    "offset": 7.934375,
+    "pitch": 76,
+    "velocity": 66
+   },
+   {
+    "id": "n29",
+    "onset": 6.685416666667,
+    "offset": 7.934375,
+    "pitch": 48,
+    "velocity": 44
+   },
+   {
+    "id": "n30",
+    "onset": 6.6875,
+    "offset": 7.934375,
+    "pitch": 41,
+    "velocity": 59
+   },
+   {
+    "id": "n31",
+    "onset": 6.698958333333,
+    "offset": 7.934375,
+    "pitch": 74,
+    "velocity": 66
+   },
+   {
+    "id": "n32",
+    "onset": 6.703645833333,
+    "offset": 7.934375,
+    "pitch": 57,
+    "velocity": 46
+   },
+   {
+    "id": "n33",
+    "onset": 6.708333333333,
+    "offset": 7.934375,
+    "pitch": 53,
+    "velocity": 49
+   },
+   {
+    "id": "n34",
+    "onset": 7.329166666667,
+    "offset": 7.934375,
+    "pitch": 72,
+    "velocity": 72
+   },
+   {
+    "id": "n35",
+    "onset": 7.959375,
+    "offset": 10.521354166667,
+    "pitch": 76,
+    "velocity": 84
+   },
+   {
+    "id": "n36",
+    "onset": 7.963020833333,
+    "offset": 9.261458333333,
+    "pitch": 55,
+    "velocity": 51
+   },
+   {
+    "id": "n37",
+    "onset": 7.965625,
+    "offset": 9.261458333333,
+    "pitch": 47,
+    "velocity": 50
+   },
+   {
+    "id": "n38",
+    "onset": 7.988541666667,
+    "offset": 9.2609375,
+    "pitch": 43,
+    "velocity": 59
+   },
+   {
+    "id": "n39",
+    "onset": 7.990104166667,
+    "offset": 9.2390625,
+    "pitch": 50,
+    "velocity": 49
+   },
+   {
+    "id": "n40",
+    "onset": 8.618229166667,
+    "offset": 9.925520833333,
+    "pitch": 74,
+    "velocity": 72
+   },
+   {
+    "id": "n41",
+    "onset": 9.2390625,
+    "offset": 10.521354166667,
+    "pitch": 50,
+    "velocity": 52
+   },
+   {
+    "id": "n42",
+    "onset": 9.240625,
+    "offset": 10.521354166667,
+    "pitch": 72,
+    "velocity": 64
+   },
+   {
+    "id": "n43",
+    "onset": 9.2609375,
+    "offset": 10.521354166667,
+    "pitch": 43,
+    "velocity": 62
+   },
+   {
+    "id": "n44",
+    "onset": 9.261458333333,
+    "offset": 10.521354166667,
+    "pitch": 47,
+    "velocity": 54
+   },
+   {
+    "id": "n45",
+    "onset": 9.261458333333,
+    "offset": 10.521354166667,
+    "pitch": 55,
+    "velocity": 48
+   },
+   {
+    "id": "n46",
+    "onset": 9.925520833333,
+    "offset": 10.541666666667,
+    "pitch": 74,
+    "velocity": 71
+   },
+   {
+    "id": "n47",
+    "onset": 10.553125,
+    "offset": 11.833333333333,
+    "pitch": 55,
+    "velocity": 51
+   },
+   {
+    "id": "n48",
+    "onset": 10.5546875,
+    "offset": 11.211979166667,
+    "pitch": 76,
+    "velocity": 84
+   },
+   {
+    "id": "n49",
+    "onset": 10.563020833333,
+    "offset": 11.864583333333,
+    "pitch": 52,
+    "velocity": 44
+   },
+   {
+    "id": "n50",
+    "onset": 10.577604166667,
+    "offset": 11.8734375,
+    "pitch": 48,
+    "velocity": 51
+   },
+   {
+    "id": "n51",
+    "onset": 11.211979166667,
+    "offset": 13.127083333333,
+    "pitch": 76,
+    "velocity": 65
+   },
+   {
+    "id": "n52",
+    "onset": 11.833333333333,
+    "offset": 13.127083333333,
+    "pitch": 55,
+    "velocity": 53
+   },
+   {
+    "id": "n53",
+    "onset": 11.8609375,
+    "offset": 13.127083333333,
+    "pitch": 77,
+    "velocity": 61
+   },
+   {
+    "id": "n54",
+    "onset": 11.864583333333,
+    "offset": 13.127083333333,
+    "pitch": 52,
+    "velocity": 56
+   },
+   {
+    "id": "n55",
+    "onset": 11.8734375,
+    "offset": 13.127083333333,
+    "pitch": 48,
+    "velocity": 63
+   },
+   {
+    "id": "n56",
+    "onset": 12.5,
+    "offset": 13.127083333333,
+    "pitch": 79,
+    "velocity": 72
+   },
+   {
+    "id": "n57",
+    "onset": 13.144791666667,
+    "offset": 14.4859375,
+    "pitch": 48,
+    "velocity": 52
+   },
+   {
+    "id": "n58",
+    "onset": 13.155729166667,
+    "offset": 14.480208333333,
+    "pitch": 52,
+    "velocity": 52
+   },
+   {
+    "id": "n59",
+    "onset": 13.15625,
+    "offset": 15.714583333333,
+    "pitch": 77,
+    "velocity": 81
+   },
+   {
+    "id": "n60",
+    "onset": 13.1765625,
+    "offset": 14.458854166667,
+    "pitch": 45,
+    "velocity": 65
+   },
+   {
+    "id": "n61",
+    "onset": 13.18125,
+    "offset": 14.459375,
+    "pitch": 57,
+    "velocity": 46
+   },
+   {
+    "id": "n62",
+    "onset": 13.825520833333,
+    "offset": 15.714583333333,
+    "pitch": 76,
+    "velocity": 70
+   },
+   {
+    "id": "n63",
+    "onset": 14.458854166667,
+    "offset": 15.714583333333,
+    "pitch": 45,
+    "velocity": 64
+   },
+   {
+    "id": "n64",
+    "onset": 14.459375,
+    "offset": 15.714583333333,
+    "pitch": 57,
+    "velocity": 45
+   },
+   {
+    "id": "n65",
+    "onset": 14.479166666667,
+    "offset": 15.714583333333,
+    "pitch": 74,
+    "velocity": 67
+   },
+   {
+    "id": "n66",
+    "onset": 14.480208333333,
+    "offset": 15.714583333333,
+    "pitch": 52,
+    "velocity": 52
+   },
+   {
+    "id": "n67",
+    "onset": 14.4859375,
+    "offset": 15.714583333333,
+    "pitch": 48,
+    "velocity": 55
+   },
+   {
+    "id": "n68",
+    "onset": 15.111979166667,
+    "offset": 15.736979166667,
+    "pitch": 72,
+    "velocity": 72
+   },
+   {
+    "id": "n69",
+    "onset": 15.741666666667,
+    "offset": 17.018229166667,
+    "pitch": 57,
+    "velocity": 44
+   },
+   {
+    "id": "n70",
+    "onset": 15.755729166667,
+    "offset": 18.2875,
+    "pitch": 76,
+    "velocity": 81
+   },
+   {
+    "id": "n71",
+    "onset": 15.756770833333,
+    "offset": 17.047395833333,
+    "pitch": 41,
+    "velocity": 68
+   },
+   {
+    "id": "n72",
+    "onset": 15.765104166667,
+    "offset": 17.032291666667,
+    "pitch": 53,
+    "velocity": 46
+   },
+   {
+    "id": "n73",
+    "onset": 15.774479166667,
+    "offset": 17.066666666667,
+    "pitch": 48,
+    "velocity": 50
+   },
+   {
+    "id": "n74",
+    "onset": 16.400520833333,
+    "offset": 17.671875,
+    "pitch": 74,
+    "velocity": 70
+   },
+   {
+    "id": "n75",
+    "onset": 17.0171875,
+    "offset": 18.2875,
+    "pitch": 72,
+    "velocity": 62
+   },
+   {
+    "id": "n76",
+    "onset": 17.018229166667,
+    "offset": 18.2875,
+    "pitch": 57,
+    "velocity": 45
+   },
+   {
+    "id": "n77",
+    "onset": 17.032291666667,
+    "offset": 18.2875,
+    "pitch": 53,
+    "velocity": 53
+   },
+   {
+    "id": "n78",
+    "onset": 17.047395833333,
+    "offset": 18.2875,
+    "pitch": 41,
+    "velocity": 62
+   },
+   {
+    "id": "n79",
+    "onset": 17.066666666667,
+    "offset": 18.2875,
+    "pitch": 48,
+    "velocity": 44
+   },
+   {
+    "id": "n80",
+    "onset": 17.671875,
+    "offset": 18.2875,
+    "pitch": 74,
+    "velocity": 66
+   },
+   {
+    "id": "n81",
+    "onset": 18.318229166667,
+    "offset": 19.602083333333,
+    "pitch": 55,
+    "velocity": 53
+   },
+   {
+    "id": "n82",
+    "onset": 18.322395833333,
+    "offset": 19.631770833333,
+    "pitch": 50,
+    "velocity": 45
+   },
+   {
+    "id": "n83",
+    "onset": 18.3234375,
+    "offset": 19.625,
+    "pitch": 47,
+    "velocity": 52
+   },
+   {
+    "id": "n84",
+    "onset": 18.324479166667,
+    "offset": 18.966145833333,
+    "pitch": 76,
+    "velocity": 72
+   },
+   {
+    "id": "n85",
+    "onset": 18.328125,
+    "offset": 19.631770833333,
+    "pitch": 43,
+    "velocity": 63
+   },
+   {
+    "id": "n86",
+    "onset": 18.966145833333,
+    "offset": 20.852083333333,
+    "pitch": 76,
+    "velocity": 62
+   },
+   {
+    "id": "n87",
+    "onset": 19.602083333333,
+    "offset": 20.852083333333,
+    "pitch": 55,
+    "velocity": 55
+   },
+   {
+    "id": "n88",
+    "onset": 19.625,
+    "offset": 20.852083333333,
+    "pitch": 47,
+    "velocity": 53
+   },
+   {
+    "id": "n89",
+    "onset": 19.628125,
+    "offset": 20.852083333333,
+    "pitch": 77,
+    "velocity": 67
+   },
+   {
+    "id": "n90",
+    "onset": 19.631770833333,
+    "offset": 20.852083333333,
+    "pitch": 43,
+    "velocity": 58
+   },
+   {
+    "id": "n91",
+    "onset": 19.631770833333,
+    "offset": 20.852083333333,
+    "pitch": 50,
+    "velocity": 46
+   },
+   {
+    "id": "n92",
+    "onset": 20.236458333333,
+    "offset": 20.852083333333,
+    "pitch": 79,
+    "velocity": 61
+   },
+   {
+    "id": "n93",
+    "onset": 20.890104166667,
+    "offset": 22.175520833333,
+    "pitch": 52,
+    "velocity": 48
+   },
+   {
+    "id": "n94",
+    "onset": 20.9015625,
+    "offset": 22.186979166667,
+    "pitch": 55,
+    "velocity": 56
+   },
+   {
+    "id": "n95",
+    "onset": 20.905729166667,
+    "offset": 22.184895833333,
+    "pitch": 48,
+    "velocity": 58
+   },
+   {
+    "id": "n96",
+    "onset": 20.910416666667,
+    "offset": 23.421875,
+    "pitch": 77,
+    "velocity": 75
+   },
+   {
+    "id": "n97",
+    "onset": 21.542708333333,
+    "offset": 23.421875,
+    "pitch": 76,
+    "velocity": 69
+   },
+   {
+    "id": "n98",
+    "onset": 22.171354166667,
+    "offset": 23.421875,
+    "pitch": 74,
+    "velocity": 65
+   },
+   {
+    "id": "n99",
+    "onset": 22.175520833333,
+    "offset": 23.421875,
+    "pitch": 52,
+    "velocity": 56
+   },
+   {
+    "id": "n100",
+    "onset": 22.184895833333,
+    "offset": 23.421875,
+    "pitch": 48,
+    "velocity": 60
+   },
+   {
+    "id": "n101",
+    "onset": 22.186979166667,
+    "offset": 23.421875,
+    "pitch": 55,
+    "velocity": 46
+   },
+   {
+    "id": "n102",
+    "onset": 22.822395833333,
+    "offset": 23.4328125,
+    "pitch": 72,
+    "velocity": 63
+   },
+   {
+    "id": "n103",
+    "onset": 23.4515625,
+    "offset": 24.767708333333,
+    "pitch": 45,
+    "velocity": 58
+   },
+   {
+    "id": "n104",
+    "onset": 23.453645833333,
+    "offset": 24.765104166667,
+    "pitch": 48,
+    "velocity": 55
+   },
+   {
+    "id": "n105",
+    "onset": 23.4671875,
+    "offset": 26.009375,
+    "pitch": 76,
+    "velocity": 77
+   },
+   {
+    "id": "n106",
+    "onset": 23.4890625,
+    "offset": 24.765104166667,
+    "pitch": 52,
+    "velocity": 44
+   },
+   {
+    "id": "n107",
+    "onset": 23.490104166667,
+    "offset": 24.728645833333,
+    "pitch": 57,
+    "velocity": 54
+   },
+   {
+    "id": "n108",
+    "onset": 24.102604166667,
+    "offset": 25.394791666667,
+    "pitch": 74,
+    "velocity": 60
+   },
+   {
+    "id": "n109",
+    "onset": 24.728645833333,
+    "offset": 26.009375,
+    "pitch": 57,
+    "velocity": 51
+   },
+   {
+    "id": "n110",
+    "onset": 24.740625,
+    "offset": 26.009375,
+    "pitch": 72,
+    "velocity": 71
+   },
+   {
+    "id": "n111",
+    "onset": 24.765104166667,
+    "offset": 26.009375,
+    "pitch": 48,
+    "velocity": 48
+   },
+   {
+    "id": "n112",
+    "onset": 24.765104166667,
+    "offset": 26.009375,
+    "pitch": 52,
+    "velocity": 45
+   },
+   {
+    "id": "n113",
+    "onset": 24.767708333333,
+    "offset": 26.009375,
+    "pitch": 45,
+    "velocity": 59
+   },
+   {
+    "id": "n114",
+    "onset": 25.394791666667,
+    "offset": 26.009375,
+    "pitch": 74,
+    "velocity": 64
+   },
+   {
+    "id": "n115",
+    "onset": 26.016666666667,
+    "offset": 27.344270833333,
+    "pitch": 53,
+    "velocity": 50
+   },
+   {
+    "id": "n116",
+    "onset": 26.033333333333,
+    "offset": 26.681770833333,
+    "pitch": 76,
+    "velocity": 76
+   },
+   {
+    "id": "n117",
+    "onset": 26.048958333333,
+    "offset": 27.341666666667,
+    "pitch": 41,
+    "velocity": 61
+   },
+   {
+    "id": "n118",
+    "onset": 26.0609375,
+    "offset": 27.338541666667,
+    "pitch": 48,
+    "velocity": 45
+   },
+   {
+    "id": "n119",
+    "onset": 26.0640625,
+    "offset": 27.346875,
+    "pitch": 57,
+    "velocity": 53
+   },
+   {
+    "id": "n120",
+    "onset": 26.681770833333,
+    "offset": 28.615104166667,
+    "pitch": 76,
+    "velocity": 60
+   },
+   {
+    "id": "n121",
+    "onset": 27.338541666667,
+    "offset": 28.615104166667,
+    "pitch": 48,
+    "velocity": 56
+   },
+   {
+    "id": "n122",
+    "onset": 27.341666666667,
+    "offset": 28.615104166667,
+    "pitch": 41,
+    "velocity": 57
+   },
+   {
+    "id": "n123",
+    "onset": 27.341666666667,
+    "offset": 28.615104166667,
+    "pitch": 77,
+    "velocity": 62
+   },
+   {
+    "id": "n124",
+    "onset": 27.344270833333,
+    "offset": 28.615104166667,
+    "pitch": 53,
+    "velocity": 53
+   },
+   {
+    "id": "n125",
+    "onset": 27.346875,
+    "offset": 28.615104166667,
+    "pitch": 57,
+    "velocity": 45
+   },
+   {
+    "id": "n126",
+    "onset": 27.970833333333,
+    "offset": 28.615104166667,
+    "pitch": 79,
+    "velocity": 63
+   },
+   {
+    "id": "n127",
+    "onset": 28.650520833333,
+    "offset": 30.121875,
+    "pitch": 50,
+    "velocity": 48
+   },
+   {
+    "id": "n128",
+    "onset": 28.650520833333,
+    "offset": 31.598958333333,
+    "pitch": 77,
+    "velocity": 74
+   },
+   {
+    "id": "n129",
+    "onset": 28.654166666667,
+    "offset": 30.086979166667,
+    "pitch": 43,
+    "velocity": 57
+   },
+   {
+    "id": "n130",
+    "onset": 28.655208333333,
+    "offset": 30.091145833333,
+    "pitch": 47,
+    "velocity": 47
+   },
+   {
+    "id": "n131",
+    "onset": 28.65625,
+    "offset": 30.097395833333,
+    "pitch": 55,
+    "velocity": 44
+   },
+   {
+    "id": "n132",
+    "onset": 29.379166666667,
+    "offset": 31.598958333333,
+    "pitch": 76,
+    "velocity": 68
+   },
+   {
+    "id": "n133",
+    "onset": 30.086979166667,
+    "offset": 31.598958333333,
+    "pitch": 43,
+    "velocity": 64
+   },
+   {
+    "id": "n134",
+    "onset": 30.088541666667,
+    "offset": 31.598958333333,
+    "pitch": 74,
+    "velocity": 64
+   },
+   {
+    "id": "n135",
+    "onset": 30.091145833333,
+    "offset": 31.598958333333,
+    "pitch": 47,
+    "velocity": 48
+   },
+   {
+    "id": "n136",
+    "onset": 30.097395833333,
+    "offset": 31.598958333333,
+    "pitch": 55,
+    "velocity": 48
+   },
+   {
+    "id": "n137",
+    "onset": 30.121875,
+    "offset": 31.598958333333,
+    "pitch": 50,
+    "velocity": 45
+   },
+   {
+    "id": "n138",
+    "onset": 30.874479166667,
+    "offset": 31.598958333333,
+    "pitch": 72,
+    "velocity": 67
+   }
+  ],
+  "pedals": [
+   {
+    "onset": 0.480208333333,
+    "offset": 2.880208333333,
+    "value": 1.0
+   },
+   {
+    "onset": 2.950520833333,
+    "offset": 5.373958333333,
+    "value": 1.0
+   },
+   {
+    "onset": 5.44375,
+    "offset": 7.934375,
+    "value": 1.0
+   },
+   {
+    "onset": 8.004166666667,
+    "offset": 10.521354166667,
+    "value": 1.0
+   },
+   {
+    "onset": 10.591145833333,
+    "offset": 13.127083333333,
+    "value": 1.0
+   },
+   {
+    "onset": 13.196875,
+    "offset": 15.714583333333,
+    "value": 1.0
+   },
+   {
+    "onset": 15.784375,
+    "offset": 18.2875,
+    "value": 1.0
+   },
+   {
+    "onset": 18.3578125,
+    "offset": 20.852083333333,
+    "value": 1.0
+   },
+   {
+    "onset": 20.921875,
+    "offset": 23.421875,
+    "value": 1.0
+   },
+   {
+    "onset": 23.4921875,
+    "offset": 26.009375,
+    "value": 1.0
+   },
+   {
+    "onset": 26.079166666667,
+    "offset": 28.615104166667,
+    "value": 1.0
+   },
+   {
+    "onset": 28.685416666667,
+    "offset": 31.598958333333,
+    "value": 1.0
+   }
+  ],
+  "kwargs": {
+   "lead_margin_sec": 0.35,
+   "tail_margin_sec": 0.5
+  }
+ },
+ "m1_frames": {
+  "x": "m1_frames_x",
+  "kwargs": {
+   "offset_semantics": 1.0,
+   "has_pedal_channel": true,
+   "total_duration_sec": null
+  }
+ },
+ "emissions": {
+  "event_logits": "emissions_event_logits",
+  "event_probs": "emissions_event_probs",
+  "ibi_probs": "emissions_ibi_probs",
+  "phase_sc": "emissions_phase_sc",
+  "subframe": "emissions_subframe",
+  "subbeat_probs": "emissions_subbeat_probs",
+  "grouping_logits": "emissions_grouping_logits",
+  "written_ts_logits": "emissions_written_ts_logits",
+  "ts_change_probs": "emissions_ts_change_probs"
+ },
+ "reconciler_dp": {
+  "inputs": {
+   "event_probs": "emissions_event_probs",
+   "ibi_probs": "emissions_ibi_probs",
+   "subframe": "emissions_subframe",
+   "grp_logits": "emissions_grouping_logits",
+   "chg_probs": "emissions_ts_change_probs",
+   "phase_sc": "emissions_phase_sc",
+   "subbeat_probs": "emissions_subbeat_probs",
+   "ibi_prior": null
+  },
+  "locked_db_frames": [],
+  "locked_db_times": [],
+  "locked_beat_frames": [],
+  "locked_beat_times": [],
+  "grouping_locks": [],
+  "tempo_scale_locks": [],
+  "config": {
+   "max_candidates_per_5min": 2500,
+   "candidate_block_size": 4,
+   "beam_width": 32,
+   "ibi_weight": 0.65,
+   "grouping_weight": 1.2,
+   "huber_weight": 0.5,
+   "huber_delta_bins": 1.5,
+   "fermata_cost": 4.5,
+   "metre_change_cost": 60.0,
+   "event_logodds_scale": 1.0,
+   "downbeat_bonus": 0.0,
+   "phase_weight": 0.8,
+   "phase_resync_cost": 9.0,
+   "tempo_band_min_bin": 0,
+   "tempo_band_max_bin": 48,
+   "global_phase_align": true,
+   "max_ibi_delta_bins": 5,
+   "rubato_extra_cost": 1.0,
+   "subbeat_weight": 0.35
+  },
+  "beats_sec": "dp_beats_sec",
+  "beat_confs": "dp_beat_confs",
+  "downbeat_indices": [
+   0,
+   2,
+   4,
+   6,
+   8,
+   10,
+   12,
+   14,
+   16,
+   18,
+   20,
+   22,
+   24
+  ],
+  "bar_groupings": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "dp_score": 113.3551405241997,
+  "num_candidates": 300
+ },
+ "grid_reconciled": {
+  "beats_sec": "grid_reconciled_beats_sec",
+  "beat_confidences": "grid_reconciled_beat_confidences",
+  "downbeat_indices": [
+   0,
+   2,
+   4,
+   6,
+   8,
+   10,
+   12,
+   14,
+   16,
+   18,
+   20,
+   22,
+   24
+  ],
+  "metre_segments": [
+   {
+    "start_bar": 0,
+    "end_bar": 13,
+    "pulse_grouping_id": 0,
+    "written_ts_id": 4,
+    "quarters_per_beat": 2.0,
+    "runner_up_ts_id": 2,
+    "ts_margin": 1.7923116039116846,
+    "time_signature": "2/2"
+   }
+  ],
+  "pickup_beats": 0,
+  "tempo_bpm_median": 46.78938310811261,
+  "debug": {
+   "dp_score": 113.3551405241997,
+   "dp_score_per_beat": 4.534205620967988,
+   "num_candidates": 300.0,
+   "num_beats": 25.0,
+   "num_bars": 13.0,
+   "num_segments": 1.0
+  }
+ },
+ "grid_prepended": {
+  "beats_sec": "grid_prepended_beats_sec",
+  "beat_confidences": "grid_prepended_beat_confidences",
+  "downbeat_indices": [
+   0,
+   2,
+   4,
+   6,
+   8,
+   10,
+   12,
+   14,
+   16,
+   18,
+   20,
+   22,
+   24
+  ],
+  "metre_segments": [
+   {
+    "start_bar": 0,
+    "end_bar": 13,
+    "pulse_grouping_id": 0,
+    "written_ts_id": 4,
+    "quarters_per_beat": 2.0,
+    "runner_up_ts_id": 2,
+    "ts_margin": 1.7923116039116846,
+    "time_signature": "2/2"
+   }
+  ],
+  "pickup_beats": 0,
+  "tempo_bpm_median": 46.78938310811261,
+  "debug": {
+   "dp_score": 113.3551405241997,
+   "dp_score_per_beat": 4.534205620967988,
+   "num_candidates": 300.0,
+   "num_beats": 25.0,
+   "num_bars": 13.0,
+   "num_segments": 1.0
+  },
+  "prepended_beats": 0,
+  "kwargs": {
+   "trigger_tol_beats": 0.25,
+   "min_trigger_sec": 0.15,
+   "stop_tol_beats": 0.08,
+   "max_prepend": 8
+  }
+ },
+ "bm_features": {
+  "x": "bm_features_x"
+ },
+ "bm_predict": {
+  "beats_sec": "bm_in_beats_sec",
+  "window_starts": [
+   0
+  ],
+  "downbeat_logits": "bm_out_downbeat_logits",
+  "downbeat_probs": "bm_out_downbeat_probs",
+  "grouping_logits": "bm_out_grouping_logits",
+  "grouping_probs": "bm_out_grouping_probs",
+  "written_ts_logits": "bm_out_written_ts_logits",
+  "written_ts_probs": "bm_out_written_ts_probs",
+  "octave_logits": "bm_out_octave_logits",
+  "octave_probs": "bm_out_octave_probs"
+ },
+ "bm_refine_in": {
+  "grid": "grid_prepended",
+  "bm_preds": "bm_predict",
+  "m1_preds": "emissions",
+  "called_with": [
+   "m1_preds"
+  ],
+  "kwargs": {
+   "metre_change_cost": 120.0,
+   "boundary_bonus": 10.0,
+   "min_dwell_bars": 6,
+   "strong_boundary_thresh": 0.25,
+   "written_ts_change_cost": 65.0,
+   "written_ts_min_dwell_bars": 6,
+   "grouping_weight": 1.0,
+   "downbeat_weight": 1.2,
+   "bm_wts_weight": 0.75
+  },
+  "ts_change_peaks": "bm_refine_ts_change_peaks"
+ },
+ "grid_refined": {
+  "beats_sec": "grid_refined_beats_sec",
+  "beat_confidences": "grid_refined_beat_confidences",
+  "downbeat_indices": [
+   0,
+   4,
+   8,
+   12,
+   16,
+   20,
+   24
+  ],
+  "metre_segments": [
+   {
+    "start_bar": 0,
+    "end_bar": 7,
+    "pulse_grouping_id": 2,
+    "written_ts_id": 0,
+    "quarters_per_beat": 1.0,
+    "runner_up_ts_id": 15,
+    "ts_margin": 4.753999776421171,
+    "time_signature": "4/4"
+   }
+  ],
+  "pickup_beats": 0,
+  "tempo_bpm_median": 46.78938310811261,
+  "debug": {
+   "dp_score": 113.3551405241997,
+   "dp_score_per_beat": 4.534205620967988,
+   "num_candidates": 300.0,
+   "num_beats": 25.0,
+   "num_bars": 13.0,
+   "num_segments": 1.0,
+   "bm_octave_p_half": 0.015529352761805058,
+   "bm_octave_p_1x": 0.978082902431488,
+   "bm_octave_p_double": 0.006387741211801768,
+   "bm_recommended_octave_scale": 1.0,
+   "bm_const_score": -40.11935775597353,
+   "bm_incoming_score": -72.88365523671806,
+   "bm_dp_score": -40.11935775597353,
+   "bm_num_segments": 1.0
+  }
+ },
+ "m2_window_starts": [
+  0
+ ],
+ "m2_grid_inputs": {
+  "beat_pos": "m2_grid_beat_pos",
+  "beat_in_bar": "m2_grid_beat_in_bar",
+  "ibi": "m2_grid_ibi",
+  "grouping": "m2_grid_grouping",
+  "qpb": "m2_grid_qpb",
+  "conf": "m2_grid_conf",
+  "kwargs": {
+   "offset_semantics": 1.0
+  }
+ },
+ "m2_onset_decode": {
+  "b_pos": "m2_grid_beat_pos",
+  "onset_logits": "m2_stitched_onset_logits",
+  "kwargs": {
+   "chord_window_sec": 0.035,
+   "max_step_sec": 0.025,
+   "grace_detach_prob": 0.65,
+   "mode_switch_pen": 0.35,
+   "allow_negative_lead": true
+  },
+  "onset_beats": "m2_onset_beats_raw",
+  "is_grace": "m2_onset_is_grace",
+  "onset_classes": "m2_onset_classes",
+  "beat_modes": {
+   "-1": "binary",
+   "0": "binary",
+   "1": "binary",
+   "2": "binary",
+   "3": "binary",
+   "4": "binary",
+   "5": "binary",
+   "6": "binary",
+   "7": "binary",
+   "8": "binary",
+   "9": "binary",
+   "10": "binary",
+   "11": "binary",
+   "12": "binary",
+   "13": "binary",
+   "14": "binary",
+   "15": "binary",
+   "16": "binary",
+   "17": "binary",
+   "18": "binary",
+   "19": "binary",
+   "20": "binary",
+   "21": "binary",
+   "22": "binary",
+   "23": "binary"
+  }
+ },
+ "m2_staves": {
+  "onset_beats": "m2_lead_shift_onset_beats",
+  "staff_logits": "m2_stitched_staff_logits",
+  "staff_ids": "m2_staff_ids"
+ },
+ "m2_key": {
+  "fifths": 0,
+  "mode": "major"
+ },
+ "m2_pass2_extra": {
+  "x": "m2_pass2_extra_x",
+  "grid": "m2_effective_grid",
+  "kwargs": {
+   "key_fifths": 0,
+   "key_mode": "major",
+   "window_size": null
+  }
+ },
+ "m2_durations": {
+  "grid": "m2_effective_grid",
+  "onset_beats": "m2_lead_shift_onset_beats",
+  "staff_ids": "m2_staff_ids",
+  "is_grace_in": "m2_duration_is_grace_in",
+  "pedals": [
+   {
+    "onset": 0.480208333333,
+    "offset": 2.880208333333,
+    "value": 1.0
+   },
+   {
+    "onset": 2.950520833333,
+    "offset": 5.373958333333,
+    "value": 1.0
+   },
+   {
+    "onset": 5.44375,
+    "offset": 7.934375,
+    "value": 1.0
+   },
+   {
+    "onset": 8.004166666667,
+    "offset": 10.521354166667,
+    "value": 1.0
+   },
+   {
+    "onset": 10.591145833333,
+    "offset": 13.127083333333,
+    "value": 1.0
+   },
+   {
+    "onset": 13.196875,
+    "offset": 15.714583333333,
+    "value": 1.0
+   },
+   {
+    "onset": 15.784375,
+    "offset": 18.2875,
+    "value": 1.0
+   },
+   {
+    "onset": 18.3578125,
+    "offset": 20.852083333333,
+    "value": 1.0
+   },
+   {
+    "onset": 20.921875,
+    "offset": 23.421875,
+    "value": 1.0
+   },
+   {
+    "onset": 23.4921875,
+    "offset": 26.009375,
+    "value": 1.0
+   },
+   {
+    "onset": 26.079166666667,
+    "offset": 28.615104166667,
+    "value": 1.0
+   },
+   {
+    "onset": 28.685416666667,
+    "offset": 31.598958333333,
+    "value": 1.0
+   }
+  ],
+  "kwargs": {
+   "offset_semantics": 1.0,
+   "reg_weight": 0.6,
+   "reg_sigma": 0.35,
+   "next_onset_bonus": 0.32,
+   "bar_fill_bonus": 0.22
+  },
+  "duration_logits": "m2_stitched_duration_logits",
+  "duration_log_q": "m2_stitched_duration_log_q",
+  "duration_quarters": "m2_duration_quarters",
+  "is_grace": "m2_duration_is_grace",
+  "classes": "m2_duration_classes"
+ },
+ "m2_voices_in": {
+  "qnotes": [
+   {
+    "id": "n0",
+    "pitch": 74,
+    "onset_sec": 0.35,
+    "offset_sec": 0.427604166667,
+    "velocity": 60,
+    "onset_beat": 0.875,
+    "duration_beat": 0.125,
+    "onset_quarter": 0.875,
+    "duration_quarter": 0.125,
+    "measure": 0,
+    "beat_in_measure": 0.875,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n1",
+    "pitch": 52,
+    "onset_sec": 0.440625,
+    "offset_sec": 1.696875,
+    "velocity": 47,
+    "onset_beat": 1.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 1.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n2",
+    "pitch": 76,
+    "onset_sec": 0.44375,
+    "offset_sec": 2.880208333333,
+    "velocity": 80,
+    "onset_beat": 1.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 1.0,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n3",
+    "pitch": 55,
+    "onset_sec": 0.444270833333,
+    "offset_sec": 1.689583333333,
+    "velocity": 50,
+    "onset_beat": 1.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 1.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n4",
+    "pitch": 48,
+    "onset_sec": 0.45,
+    "offset_sec": 1.673958333333,
+    "velocity": 57,
+    "onset_beat": 1.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 1.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n5",
+    "pitch": 74,
+    "onset_sec": 1.059375,
+    "offset_sec": 2.296354166667,
+    "velocity": 68,
+    "onset_beat": 1.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 1.5,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 0.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n6",
+    "pitch": 48,
+    "onset_sec": 1.673958333333,
+    "offset_sec": 2.880208333333,
+    "velocity": 53,
+    "onset_beat": 2.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 2.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n7",
+    "pitch": 72,
+    "onset_sec": 1.676041666667,
+    "offset_sec": 2.880208333333,
+    "velocity": 69,
+    "onset_beat": 2.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 2.0,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n8",
+    "pitch": 55,
+    "onset_sec": 1.689583333333,
+    "offset_sec": 2.880208333333,
+    "velocity": 48,
+    "onset_beat": 2.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 2.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n9",
+    "pitch": 52,
+    "onset_sec": 1.696875,
+    "offset_sec": 2.880208333333,
+    "velocity": 53,
+    "onset_beat": 2.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 2.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n10",
+    "pitch": 74,
+    "onset_sec": 2.296354166667,
+    "offset_sec": 2.880208333333,
+    "velocity": 68,
+    "onset_beat": 2.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 2.5,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 1.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n11",
+    "pitch": 76,
+    "onset_sec": 2.9125,
+    "offset_sec": 3.5515625,
+    "velocity": 78,
+    "onset_beat": 3.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 3.0,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n12",
+    "pitch": 45,
+    "onset_sec": 2.9140625,
+    "offset_sec": 4.15625,
+    "velocity": 62,
+    "onset_beat": 3.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 3.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n13",
+    "pitch": 52,
+    "onset_sec": 2.919270833333,
+    "offset_sec": 4.175520833333,
+    "velocity": 44,
+    "onset_beat": 3.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 3.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n14",
+    "pitch": 48,
+    "onset_sec": 2.9234375,
+    "offset_sec": 4.1734375,
+    "velocity": 46,
+    "onset_beat": 3.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 3.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n15",
+    "pitch": 57,
+    "onset_sec": 2.938541666667,
+    "offset_sec": 4.166666666667,
+    "velocity": 48,
+    "onset_beat": 3.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 3.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n16",
+    "pitch": 76,
+    "onset_sec": 3.5515625,
+    "offset_sec": 5.373958333333,
+    "velocity": 68,
+    "onset_beat": 3.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 3.5,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 2.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n17",
+    "pitch": 45,
+    "onset_sec": 4.15625,
+    "offset_sec": 5.373958333333,
+    "velocity": 67,
+    "onset_beat": 4.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 4.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n18",
+    "pitch": 77,
+    "onset_sec": 4.158333333333,
+    "offset_sec": 5.373958333333,
+    "velocity": 69,
+    "onset_beat": 4.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 4.0,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n19",
+    "pitch": 57,
+    "onset_sec": 4.166666666667,
+    "offset_sec": 5.373958333333,
+    "velocity": 50,
+    "onset_beat": 4.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 4.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n20",
+    "pitch": 48,
+    "onset_sec": 4.1734375,
+    "offset_sec": 5.373958333333,
+    "velocity": 49,
+    "onset_beat": 4.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 4.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n21",
+    "pitch": 52,
+    "onset_sec": 4.175520833333,
+    "offset_sec": 5.373958333333,
+    "velocity": 50,
+    "onset_beat": 4.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 4.0,
+    "duration_quarter": 1.0,
+    "measure": 1,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n22",
+    "pitch": 79,
+    "onset_sec": 4.793229166667,
+    "offset_sec": 5.373958333333,
+    "velocity": 69,
+    "onset_beat": 4.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 4.5,
+    "duration_quarter": 0.5,
+    "measure": 1,
+    "beat_in_measure": 3.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n23",
+    "pitch": 48,
+    "onset_sec": 5.403645833333,
+    "offset_sec": 6.685416666667,
+    "velocity": 47,
+    "onset_beat": 5.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 5.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n24",
+    "pitch": 57,
+    "onset_sec": 5.408854166667,
+    "offset_sec": 6.703645833333,
+    "velocity": 45,
+    "onset_beat": 5.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 5.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n25",
+    "pitch": 41,
+    "onset_sec": 5.416145833333,
+    "offset_sec": 6.6875,
+    "velocity": 67,
+    "onset_beat": 5.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 5.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n26",
+    "pitch": 77,
+    "onset_sec": 5.431770833333,
+    "offset_sec": 7.934375,
+    "velocity": 82,
+    "onset_beat": 5.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 5.0,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n27",
+    "pitch": 53,
+    "onset_sec": 5.4359375,
+    "offset_sec": 6.708333333333,
+    "velocity": 49,
+    "onset_beat": 5.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 5.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n28",
+    "pitch": 76,
+    "onset_sec": 6.053125,
+    "offset_sec": 7.934375,
+    "velocity": 66,
+    "onset_beat": 5.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 5.5,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 0.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n29",
+    "pitch": 48,
+    "onset_sec": 6.685416666667,
+    "offset_sec": 7.934375,
+    "velocity": 44,
+    "onset_beat": 6.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 6.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n30",
+    "pitch": 41,
+    "onset_sec": 6.6875,
+    "offset_sec": 7.934375,
+    "velocity": 59,
+    "onset_beat": 6.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 6.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n31",
+    "pitch": 74,
+    "onset_sec": 6.698958333333,
+    "offset_sec": 7.934375,
+    "velocity": 66,
+    "onset_beat": 6.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 6.0,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n32",
+    "pitch": 57,
+    "onset_sec": 6.703645833333,
+    "offset_sec": 7.934375,
+    "velocity": 46,
+    "onset_beat": 6.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 6.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n33",
+    "pitch": 53,
+    "onset_sec": 6.708333333333,
+    "offset_sec": 7.934375,
+    "velocity": 49,
+    "onset_beat": 6.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 6.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n34",
+    "pitch": 72,
+    "onset_sec": 7.329166666667,
+    "offset_sec": 7.934375,
+    "velocity": 72,
+    "onset_beat": 6.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 6.5,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 1.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n35",
+    "pitch": 76,
+    "onset_sec": 7.959375,
+    "offset_sec": 10.521354166667,
+    "velocity": 84,
+    "onset_beat": 7.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 7.0,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n36",
+    "pitch": 55,
+    "onset_sec": 7.963020833333,
+    "offset_sec": 9.261458333333,
+    "velocity": 51,
+    "onset_beat": 7.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 7.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n37",
+    "pitch": 47,
+    "onset_sec": 7.965625,
+    "offset_sec": 9.261458333333,
+    "velocity": 50,
+    "onset_beat": 7.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 7.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n38",
+    "pitch": 43,
+    "onset_sec": 7.988541666667,
+    "offset_sec": 9.2609375,
+    "velocity": 59,
+    "onset_beat": 7.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 7.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n39",
+    "pitch": 50,
+    "onset_sec": 7.990104166667,
+    "offset_sec": 9.2390625,
+    "velocity": 49,
+    "onset_beat": 7.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 7.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n40",
+    "pitch": 74,
+    "onset_sec": 8.618229166667,
+    "offset_sec": 9.925520833333,
+    "velocity": 72,
+    "onset_beat": 7.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 7.5,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 2.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n41",
+    "pitch": 50,
+    "onset_sec": 9.2390625,
+    "offset_sec": 10.521354166667,
+    "velocity": 52,
+    "onset_beat": 8.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 8.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n42",
+    "pitch": 72,
+    "onset_sec": 9.240625,
+    "offset_sec": 10.521354166667,
+    "velocity": 64,
+    "onset_beat": 8.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 8.0,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n43",
+    "pitch": 43,
+    "onset_sec": 9.2609375,
+    "offset_sec": 10.521354166667,
+    "velocity": 62,
+    "onset_beat": 8.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 8.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n44",
+    "pitch": 47,
+    "onset_sec": 9.261458333333,
+    "offset_sec": 10.521354166667,
+    "velocity": 54,
+    "onset_beat": 8.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 8.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n45",
+    "pitch": 55,
+    "onset_sec": 9.261458333333,
+    "offset_sec": 10.521354166667,
+    "velocity": 48,
+    "onset_beat": 8.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 8.0,
+    "duration_quarter": 1.0,
+    "measure": 2,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n46",
+    "pitch": 74,
+    "onset_sec": 9.925520833333,
+    "offset_sec": 10.541666666667,
+    "velocity": 71,
+    "onset_beat": 8.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 8.5,
+    "duration_quarter": 0.5,
+    "measure": 2,
+    "beat_in_measure": 3.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n47",
+    "pitch": 55,
+    "onset_sec": 10.553125,
+    "offset_sec": 11.833333333333,
+    "velocity": 51,
+    "onset_beat": 9.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 9.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n48",
+    "pitch": 76,
+    "onset_sec": 10.5546875,
+    "offset_sec": 11.211979166667,
+    "velocity": 84,
+    "onset_beat": 9.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 9.0,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n49",
+    "pitch": 52,
+    "onset_sec": 10.563020833333,
+    "offset_sec": 11.864583333333,
+    "velocity": 44,
+    "onset_beat": 9.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 9.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n50",
+    "pitch": 48,
+    "onset_sec": 10.577604166667,
+    "offset_sec": 11.8734375,
+    "velocity": 51,
+    "onset_beat": 9.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 9.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n51",
+    "pitch": 76,
+    "onset_sec": 11.211979166667,
+    "offset_sec": 13.127083333333,
+    "velocity": 65,
+    "onset_beat": 9.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 9.5,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 0.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n52",
+    "pitch": 55,
+    "onset_sec": 11.833333333333,
+    "offset_sec": 13.127083333333,
+    "velocity": 53,
+    "onset_beat": 10.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 10.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n53",
+    "pitch": 77,
+    "onset_sec": 11.8609375,
+    "offset_sec": 13.127083333333,
+    "velocity": 61,
+    "onset_beat": 10.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 10.0,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n54",
+    "pitch": 52,
+    "onset_sec": 11.864583333333,
+    "offset_sec": 13.127083333333,
+    "velocity": 56,
+    "onset_beat": 10.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 10.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n55",
+    "pitch": 48,
+    "onset_sec": 11.8734375,
+    "offset_sec": 13.127083333333,
+    "velocity": 63,
+    "onset_beat": 10.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 10.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n56",
+    "pitch": 79,
+    "onset_sec": 12.5,
+    "offset_sec": 13.127083333333,
+    "velocity": 72,
+    "onset_beat": 10.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 10.5,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 1.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n57",
+    "pitch": 48,
+    "onset_sec": 13.144791666667,
+    "offset_sec": 14.4859375,
+    "velocity": 52,
+    "onset_beat": 11.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 11.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n58",
+    "pitch": 52,
+    "onset_sec": 13.155729166667,
+    "offset_sec": 14.480208333333,
+    "velocity": 52,
+    "onset_beat": 11.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 11.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n59",
+    "pitch": 77,
+    "onset_sec": 13.15625,
+    "offset_sec": 15.714583333333,
+    "velocity": 81,
+    "onset_beat": 11.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 11.0,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n60",
+    "pitch": 45,
+    "onset_sec": 13.1765625,
+    "offset_sec": 14.458854166667,
+    "velocity": 65,
+    "onset_beat": 11.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 11.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n61",
+    "pitch": 57,
+    "onset_sec": 13.18125,
+    "offset_sec": 14.459375,
+    "velocity": 46,
+    "onset_beat": 11.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 11.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n62",
+    "pitch": 76,
+    "onset_sec": 13.825520833333,
+    "offset_sec": 15.714583333333,
+    "velocity": 70,
+    "onset_beat": 11.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 11.5,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 2.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n63",
+    "pitch": 45,
+    "onset_sec": 14.458854166667,
+    "offset_sec": 15.714583333333,
+    "velocity": 64,
+    "onset_beat": 12.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 12.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n64",
+    "pitch": 57,
+    "onset_sec": 14.459375,
+    "offset_sec": 15.714583333333,
+    "velocity": 45,
+    "onset_beat": 12.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 12.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n65",
+    "pitch": 74,
+    "onset_sec": 14.479166666667,
+    "offset_sec": 15.714583333333,
+    "velocity": 67,
+    "onset_beat": 12.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 12.0,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n66",
+    "pitch": 52,
+    "onset_sec": 14.480208333333,
+    "offset_sec": 15.714583333333,
+    "velocity": 52,
+    "onset_beat": 12.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 12.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n67",
+    "pitch": 48,
+    "onset_sec": 14.4859375,
+    "offset_sec": 15.714583333333,
+    "velocity": 55,
+    "onset_beat": 12.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 12.0,
+    "duration_quarter": 1.0,
+    "measure": 3,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n68",
+    "pitch": 72,
+    "onset_sec": 15.111979166667,
+    "offset_sec": 15.736979166667,
+    "velocity": 72,
+    "onset_beat": 12.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 12.5,
+    "duration_quarter": 0.5,
+    "measure": 3,
+    "beat_in_measure": 3.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n69",
+    "pitch": 57,
+    "onset_sec": 15.741666666667,
+    "offset_sec": 17.018229166667,
+    "velocity": 44,
+    "onset_beat": 13.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 13.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n70",
+    "pitch": 76,
+    "onset_sec": 15.755729166667,
+    "offset_sec": 18.2875,
+    "velocity": 81,
+    "onset_beat": 13.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 13.0,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n71",
+    "pitch": 41,
+    "onset_sec": 15.756770833333,
+    "offset_sec": 17.047395833333,
+    "velocity": 68,
+    "onset_beat": 13.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 13.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n72",
+    "pitch": 53,
+    "onset_sec": 15.765104166667,
+    "offset_sec": 17.032291666667,
+    "velocity": 46,
+    "onset_beat": 13.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 13.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n73",
+    "pitch": 48,
+    "onset_sec": 15.774479166667,
+    "offset_sec": 17.066666666667,
+    "velocity": 50,
+    "onset_beat": 13.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 13.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n74",
+    "pitch": 74,
+    "onset_sec": 16.400520833333,
+    "offset_sec": 17.671875,
+    "velocity": 70,
+    "onset_beat": 13.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 13.5,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 0.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n75",
+    "pitch": 72,
+    "onset_sec": 17.0171875,
+    "offset_sec": 18.2875,
+    "velocity": 62,
+    "onset_beat": 14.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 14.0,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n76",
+    "pitch": 57,
+    "onset_sec": 17.018229166667,
+    "offset_sec": 18.2875,
+    "velocity": 45,
+    "onset_beat": 14.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 14.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n77",
+    "pitch": 53,
+    "onset_sec": 17.032291666667,
+    "offset_sec": 18.2875,
+    "velocity": 53,
+    "onset_beat": 14.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 14.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n78",
+    "pitch": 41,
+    "onset_sec": 17.047395833333,
+    "offset_sec": 18.2875,
+    "velocity": 62,
+    "onset_beat": 14.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 14.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n79",
+    "pitch": 48,
+    "onset_sec": 17.066666666667,
+    "offset_sec": 18.2875,
+    "velocity": 44,
+    "onset_beat": 14.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 14.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n80",
+    "pitch": 74,
+    "onset_sec": 17.671875,
+    "offset_sec": 18.2875,
+    "velocity": 66,
+    "onset_beat": 14.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 14.5,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 1.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n81",
+    "pitch": 55,
+    "onset_sec": 18.318229166667,
+    "offset_sec": 19.602083333333,
+    "velocity": 53,
+    "onset_beat": 15.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 15.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n82",
+    "pitch": 50,
+    "onset_sec": 18.322395833333,
+    "offset_sec": 19.631770833333,
+    "velocity": 45,
+    "onset_beat": 15.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 15.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n83",
+    "pitch": 47,
+    "onset_sec": 18.3234375,
+    "offset_sec": 19.625,
+    "velocity": 52,
+    "onset_beat": 15.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 15.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n84",
+    "pitch": 76,
+    "onset_sec": 18.324479166667,
+    "offset_sec": 18.966145833333,
+    "velocity": 72,
+    "onset_beat": 15.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 15.0,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n85",
+    "pitch": 43,
+    "onset_sec": 18.328125,
+    "offset_sec": 19.631770833333,
+    "velocity": 63,
+    "onset_beat": 15.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 15.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n86",
+    "pitch": 76,
+    "onset_sec": 18.966145833333,
+    "offset_sec": 20.852083333333,
+    "velocity": 62,
+    "onset_beat": 15.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 15.5,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 2.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n87",
+    "pitch": 55,
+    "onset_sec": 19.602083333333,
+    "offset_sec": 20.852083333333,
+    "velocity": 55,
+    "onset_beat": 16.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 16.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n88",
+    "pitch": 47,
+    "onset_sec": 19.625,
+    "offset_sec": 20.852083333333,
+    "velocity": 53,
+    "onset_beat": 16.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 16.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n89",
+    "pitch": 77,
+    "onset_sec": 19.628125,
+    "offset_sec": 20.852083333333,
+    "velocity": 67,
+    "onset_beat": 16.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 16.0,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n90",
+    "pitch": 43,
+    "onset_sec": 19.631770833333,
+    "offset_sec": 20.852083333333,
+    "velocity": 58,
+    "onset_beat": 16.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 16.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n91",
+    "pitch": 50,
+    "onset_sec": 19.631770833333,
+    "offset_sec": 20.852083333333,
+    "velocity": 46,
+    "onset_beat": 16.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 16.0,
+    "duration_quarter": 1.0,
+    "measure": 4,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n92",
+    "pitch": 79,
+    "onset_sec": 20.236458333333,
+    "offset_sec": 20.852083333333,
+    "velocity": 61,
+    "onset_beat": 16.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 16.5,
+    "duration_quarter": 0.5,
+    "measure": 4,
+    "beat_in_measure": 3.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n93",
+    "pitch": 52,
+    "onset_sec": 20.890104166667,
+    "offset_sec": 22.175520833333,
+    "velocity": 48,
+    "onset_beat": 17.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 17.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n94",
+    "pitch": 55,
+    "onset_sec": 20.9015625,
+    "offset_sec": 22.186979166667,
+    "velocity": 56,
+    "onset_beat": 17.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 17.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n95",
+    "pitch": 48,
+    "onset_sec": 20.905729166667,
+    "offset_sec": 22.184895833333,
+    "velocity": 58,
+    "onset_beat": 17.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 17.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n96",
+    "pitch": 77,
+    "onset_sec": 20.910416666667,
+    "offset_sec": 23.421875,
+    "velocity": 75,
+    "onset_beat": 17.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 17.0,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n97",
+    "pitch": 76,
+    "onset_sec": 21.542708333333,
+    "offset_sec": 23.421875,
+    "velocity": 69,
+    "onset_beat": 17.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 17.5,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 0.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n98",
+    "pitch": 74,
+    "onset_sec": 22.171354166667,
+    "offset_sec": 23.421875,
+    "velocity": 65,
+    "onset_beat": 18.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 18.0,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n99",
+    "pitch": 52,
+    "onset_sec": 22.175520833333,
+    "offset_sec": 23.421875,
+    "velocity": 56,
+    "onset_beat": 18.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 18.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n100",
+    "pitch": 48,
+    "onset_sec": 22.184895833333,
+    "offset_sec": 23.421875,
+    "velocity": 60,
+    "onset_beat": 18.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 18.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n101",
+    "pitch": 55,
+    "onset_sec": 22.186979166667,
+    "offset_sec": 23.421875,
+    "velocity": 46,
+    "onset_beat": 18.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 18.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n102",
+    "pitch": 72,
+    "onset_sec": 22.822395833333,
+    "offset_sec": 23.4328125,
+    "velocity": 63,
+    "onset_beat": 18.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 18.5,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 1.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n103",
+    "pitch": 45,
+    "onset_sec": 23.4515625,
+    "offset_sec": 24.767708333333,
+    "velocity": 58,
+    "onset_beat": 19.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 19.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n104",
+    "pitch": 48,
+    "onset_sec": 23.453645833333,
+    "offset_sec": 24.765104166667,
+    "velocity": 55,
+    "onset_beat": 19.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 19.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n105",
+    "pitch": 76,
+    "onset_sec": 23.4671875,
+    "offset_sec": 26.009375,
+    "velocity": 77,
+    "onset_beat": 19.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 19.0,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n106",
+    "pitch": 52,
+    "onset_sec": 23.4890625,
+    "offset_sec": 24.765104166667,
+    "velocity": 44,
+    "onset_beat": 19.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 19.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n107",
+    "pitch": 57,
+    "onset_sec": 23.490104166667,
+    "offset_sec": 24.728645833333,
+    "velocity": 54,
+    "onset_beat": 19.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 19.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n108",
+    "pitch": 74,
+    "onset_sec": 24.102604166667,
+    "offset_sec": 25.394791666667,
+    "velocity": 60,
+    "onset_beat": 19.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 19.5,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 2.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n109",
+    "pitch": 57,
+    "onset_sec": 24.728645833333,
+    "offset_sec": 26.009375,
+    "velocity": 51,
+    "onset_beat": 20.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 20.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n110",
+    "pitch": 72,
+    "onset_sec": 24.740625,
+    "offset_sec": 26.009375,
+    "velocity": 71,
+    "onset_beat": 20.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 20.0,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n111",
+    "pitch": 48,
+    "onset_sec": 24.765104166667,
+    "offset_sec": 26.009375,
+    "velocity": 48,
+    "onset_beat": 20.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 20.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n112",
+    "pitch": 52,
+    "onset_sec": 24.765104166667,
+    "offset_sec": 26.009375,
+    "velocity": 45,
+    "onset_beat": 20.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 20.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n113",
+    "pitch": 45,
+    "onset_sec": 24.767708333333,
+    "offset_sec": 26.009375,
+    "velocity": 59,
+    "onset_beat": 20.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 20.0,
+    "duration_quarter": 1.0,
+    "measure": 5,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n114",
+    "pitch": 74,
+    "onset_sec": 25.394791666667,
+    "offset_sec": 26.009375,
+    "velocity": 64,
+    "onset_beat": 20.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 20.5,
+    "duration_quarter": 0.5,
+    "measure": 5,
+    "beat_in_measure": 3.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n115",
+    "pitch": 53,
+    "onset_sec": 26.016666666667,
+    "offset_sec": 27.344270833333,
+    "velocity": 50,
+    "onset_beat": 21.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 21.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n116",
+    "pitch": 76,
+    "onset_sec": 26.033333333333,
+    "offset_sec": 26.681770833333,
+    "velocity": 76,
+    "onset_beat": 21.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 21.0,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n117",
+    "pitch": 41,
+    "onset_sec": 26.048958333333,
+    "offset_sec": 27.341666666667,
+    "velocity": 61,
+    "onset_beat": 21.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 21.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n118",
+    "pitch": 48,
+    "onset_sec": 26.0609375,
+    "offset_sec": 27.338541666667,
+    "velocity": 45,
+    "onset_beat": 21.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 21.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n119",
+    "pitch": 57,
+    "onset_sec": 26.0640625,
+    "offset_sec": 27.346875,
+    "velocity": 53,
+    "onset_beat": 21.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 21.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 0.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n120",
+    "pitch": 76,
+    "onset_sec": 26.681770833333,
+    "offset_sec": 28.615104166667,
+    "velocity": 60,
+    "onset_beat": 21.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 21.5,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 0.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n121",
+    "pitch": 48,
+    "onset_sec": 27.338541666667,
+    "offset_sec": 28.615104166667,
+    "velocity": 56,
+    "onset_beat": 22.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 22.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n122",
+    "pitch": 41,
+    "onset_sec": 27.341666666667,
+    "offset_sec": 28.615104166667,
+    "velocity": 57,
+    "onset_beat": 22.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 22.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n123",
+    "pitch": 77,
+    "onset_sec": 27.341666666667,
+    "offset_sec": 28.615104166667,
+    "velocity": 62,
+    "onset_beat": 22.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 22.0,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n124",
+    "pitch": 53,
+    "onset_sec": 27.344270833333,
+    "offset_sec": 28.615104166667,
+    "velocity": 53,
+    "onset_beat": 22.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 22.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n125",
+    "pitch": 57,
+    "onset_sec": 27.346875,
+    "offset_sec": 28.615104166667,
+    "velocity": 45,
+    "onset_beat": 22.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 22.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 1.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n126",
+    "pitch": 79,
+    "onset_sec": 27.970833333333,
+    "offset_sec": 28.615104166667,
+    "velocity": 63,
+    "onset_beat": 22.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 22.5,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 1.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n127",
+    "pitch": 50,
+    "onset_sec": 28.650520833333,
+    "offset_sec": 30.121875,
+    "velocity": 48,
+    "onset_beat": 23.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 23.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n128",
+    "pitch": 77,
+    "onset_sec": 28.650520833333,
+    "offset_sec": 31.598958333333,
+    "velocity": 74,
+    "onset_beat": 23.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 23.0,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n129",
+    "pitch": 43,
+    "onset_sec": 28.654166666667,
+    "offset_sec": 30.086979166667,
+    "velocity": 57,
+    "onset_beat": 23.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 23.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n130",
+    "pitch": 47,
+    "onset_sec": 28.655208333333,
+    "offset_sec": 30.091145833333,
+    "velocity": 47,
+    "onset_beat": 23.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 23.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n131",
+    "pitch": 55,
+    "onset_sec": 28.65625,
+    "offset_sec": 30.097395833333,
+    "velocity": 44,
+    "onset_beat": 23.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 23.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 2.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n132",
+    "pitch": 76,
+    "onset_sec": 29.379166666667,
+    "offset_sec": 31.598958333333,
+    "velocity": 68,
+    "onset_beat": 23.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 23.5,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 2.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n133",
+    "pitch": 43,
+    "onset_sec": 30.086979166667,
+    "offset_sec": 31.598958333333,
+    "velocity": 64,
+    "onset_beat": 24.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 24.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n134",
+    "pitch": 74,
+    "onset_sec": 30.088541666667,
+    "offset_sec": 31.598958333333,
+    "velocity": 64,
+    "onset_beat": 24.0,
+    "duration_beat": 0.5,
+    "onset_quarter": 24.0,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n135",
+    "pitch": 47,
+    "onset_sec": 30.091145833333,
+    "offset_sec": 31.598958333333,
+    "velocity": 48,
+    "onset_beat": 24.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 24.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n136",
+    "pitch": 55,
+    "onset_sec": 30.097395833333,
+    "offset_sec": 31.598958333333,
+    "velocity": 48,
+    "onset_beat": 24.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 24.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n137",
+    "pitch": 50,
+    "onset_sec": 30.121875,
+    "offset_sec": 31.598958333333,
+    "velocity": 45,
+    "onset_beat": 24.0,
+    "duration_beat": 1.0,
+    "onset_quarter": 24.0,
+    "duration_quarter": 1.0,
+    "measure": 6,
+    "beat_in_measure": 3.0,
+    "subdivision": 4,
+    "staff": 2,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   },
+   {
+    "id": "n138",
+    "pitch": 72,
+    "onset_sec": 30.874479166667,
+    "offset_sec": 31.598958333333,
+    "velocity": 67,
+    "onset_beat": 24.5,
+    "duration_beat": 0.5,
+    "onset_quarter": 24.5,
+    "duration_quarter": 0.5,
+    "measure": 6,
+    "beat_in_measure": 3.5,
+    "subdivision": 4,
+    "staff": 1,
+    "voice": 1,
+    "step": "C",
+    "alter": 0,
+    "octave": 4,
+    "under_pedal": true,
+    "is_grace": false
+   }
+  ],
+  "acc_v_spec": "m2_stitched_v_spec",
+  "voice_lookback_logp": "m2_stitched_v_lookback",
+  "kwargs": {
+   "beam_width": 6
+  }
+ },
+ "m2_voices": [
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1
+ ],
+ "key_segments": {
+  "initial_key": [
+   0,
+   "major"
+  ],
+  "kwargs": {
+   "num_bars": null,
+   "min_segment_bars": 8,
+   "switch_penalty": 3.2,
+   "rel_mode_penalty": 0.25,
+   "global_prior_weight": 0.03,
+   "silence_break_sec": 4.5
+  },
+  "segments": [
+   [
+    0,
+    6,
+    0,
+    "major"
+   ]
+  ],
+  "calls": [
+   {
+    "depth": 0,
+    "num_notes": 139,
+    "measures": [
+     0,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     4,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6
+    ],
+    "initial_key": [
+     0,
+     "major"
+    ],
+    "kwargs": {
+     "num_bars": null,
+     "min_segment_bars": 8,
+     "switch_penalty": 3.2,
+     "rel_mode_penalty": 0.25,
+     "global_prior_weight": 0.03,
+     "silence_break_sec": 4.5
+    },
+    "segments": [
+     [
+      0,
+      6,
+      0,
+      "major"
+     ]
+    ]
+   }
+  ]
+ },
+ "m2_spelling_ps13": {
+  "pitches": [
+   74,
+   52,
+   76,
+   55,
+   48,
+   74,
+   48,
+   72,
+   55,
+   52,
+   74,
+   76,
+   45,
+   52,
+   48,
+   57,
+   76,
+   45,
+   77,
+   57,
+   48,
+   52,
+   79,
+   48,
+   57,
+   41,
+   77,
+   53,
+   76,
+   48,
+   41,
+   74,
+   57,
+   53,
+   72,
+   76,
+   55,
+   47,
+   43,
+   50,
+   74,
+   50,
+   72,
+   43,
+   47,
+   55,
+   74,
+   55,
+   76,
+   52,
+   48,
+   76,
+   55,
+   77,
+   52,
+   48,
+   79,
+   48,
+   52,
+   77,
+   45,
+   57,
+   76,
+   45,
+   57,
+   74,
+   52,
+   48,
+   72,
+   57,
+   76,
+   41,
+   53,
+   48,
+   74,
+   72,
+   57,
+   53,
+   41,
+   48,
+   74,
+   55,
+   50,
+   47,
+   76,
+   43,
+   76,
+   55,
+   47,
+   77,
+   43,
+   50,
+   79,
+   52,
+   55,
+   48,
+   77,
+   76,
+   74,
+   52,
+   48,
+   55,
+   72,
+   45,
+   48,
+   76,
+   52,
+   57,
+   74,
+   57,
+   72,
+   48,
+   52,
+   45,
+   74,
+   53,
+   76,
+   41,
+   48,
+   57,
+   76,
+   48,
+   41,
+   77,
+   53,
+   57,
+   79,
+   50,
+   77,
+   43,
+   47,
+   55,
+   76,
+   43,
+   74,
+   47,
+   55,
+   50,
+   72
+  ],
+  "note_key_fifths": null,
+  "kwargs": {
+   "key_fifths": 0,
+   "k_pre": 10,
+   "k_post": 40,
+   "key_prior_weight": 2.0
+  },
+  "spellings": [
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    2
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    2
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "G",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    2
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "F",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    2
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "B",
+    0,
+    2
+   ],
+   [
+    "G",
+    0,
+    2
+   ],
+   [
+    "D",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "D",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    2
+   ],
+   [
+    "B",
+    0,
+    2
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "G",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    2
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    2
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "F",
+    0,
+    2
+   ],
+   [
+    "F",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    2
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    3
+   ],
+   [
+    "B",
+    0,
+    2
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    2
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "B",
+    0,
+    2
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    2
+   ],
+   [
+    "D",
+    0,
+    3
+   ],
+   [
+    "G",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    2
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    3
+   ],
+   [
+    "A",
+    0,
+    2
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "F",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "F",
+    0,
+    2
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "C",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    2
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "F",
+    0,
+    3
+   ],
+   [
+    "A",
+    0,
+    3
+   ],
+   [
+    "G",
+    0,
+    5
+   ],
+   [
+    "D",
+    0,
+    3
+   ],
+   [
+    "F",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    2
+   ],
+   [
+    "B",
+    0,
+    2
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "E",
+    0,
+    5
+   ],
+   [
+    "G",
+    0,
+    2
+   ],
+   [
+    "D",
+    0,
+    5
+   ],
+   [
+    "B",
+    0,
+    2
+   ],
+   [
+    "G",
+    0,
+    3
+   ],
+   [
+    "D",
+    0,
+    3
+   ],
+   [
+    "C",
+    0,
+    5
+   ]
+  ]
+ },
+ "pedal_lines": {
+  "pedals": [
+   {
+    "onset": 0.480208333333,
+    "offset": 2.880208333333,
+    "value": 1.0
+   },
+   {
+    "onset": 2.950520833333,
+    "offset": 5.373958333333,
+    "value": 1.0
+   },
+   {
+    "onset": 5.44375,
+    "offset": 7.934375,
+    "value": 1.0
+   },
+   {
+    "onset": 8.004166666667,
+    "offset": 10.521354166667,
+    "value": 1.0
+   },
+   {
+    "onset": 10.591145833333,
+    "offset": 13.127083333333,
+    "value": 1.0
+   },
+   {
+    "onset": 13.196875,
+    "offset": 15.714583333333,
+    "value": 1.0
+   },
+   {
+    "onset": 15.784375,
+    "offset": 18.2875,
+    "value": 1.0
+   },
+   {
+    "onset": 18.3578125,
+    "offset": 20.852083333333,
+    "value": 1.0
+   },
+   {
+    "onset": 20.921875,
+    "offset": 23.421875,
+    "value": 1.0
+   },
+   {
+    "onset": 23.4921875,
+    "offset": 26.009375,
+    "value": 1.0
+   },
+   {
+    "onset": 26.079166666667,
+    "offset": 28.615104166667,
+    "value": 1.0
+   },
+   {
+    "onset": 28.685416666667,
+    "offset": 31.598958333333,
+    "value": 1.0
+   }
+  ],
+  "grid": "m2_effective_grid",
+  "kwargs": {
+   "min_duration_sec": 0.08,
+   "merge_gap_sec": 0.12
+  },
+  "lines": [
+   {
+    "onset_beat": 1.0,
+    "offset_beat": 25.0,
+    "onset_quarter": 1.0,
+    "offset_quarter": 25.0
+   }
+  ]
+ },
+ "tempo_segments": [
+  [
+   0,
+   7,
+   46.78938310811261
+  ]
+ ],
+ "m2_lead_shift": {
+  "lead_shift": 1,
+  "raw_onset_beats": "m2_onset_beats_raw",
+  "onset_beats": "m2_lead_shift_onset_beats",
+  "beat_modes": {
+   "0": "binary",
+   "1": "binary",
+   "2": "binary",
+   "3": "binary",
+   "4": "binary",
+   "5": "binary",
+   "6": "binary",
+   "7": "binary",
+   "8": "binary",
+   "9": "binary",
+   "10": "binary",
+   "11": "binary",
+   "12": "binary",
+   "13": "binary",
+   "14": "binary",
+   "15": "binary",
+   "16": "binary",
+   "17": "binary",
+   "18": "binary",
+   "19": "binary",
+   "20": "binary",
+   "21": "binary",
+   "22": "binary",
+   "23": "binary",
+   "24": "binary"
+  }
+ },
+ "m2_effective_grid": {
+  "beats_sec": "m2_effective_grid_beats_sec",
+  "beat_confidences": "m2_effective_grid_beat_confidences",
+  "downbeat_indices": [
+   1,
+   5,
+   9,
+   13,
+   17,
+   21,
+   25
+  ],
+  "metre_segments": [
+   {
+    "start_bar": 0,
+    "end_bar": 7,
+    "pulse_grouping_id": 2,
+    "written_ts_id": 0,
+    "quarters_per_beat": 1.0,
+    "runner_up_ts_id": 15,
+    "ts_margin": 4.753999776421171,
+    "time_signature": "4/4"
+   }
+  ],
+  "pickup_beats": 1,
+  "tempo_bpm_median": 46.78938310811261,
+  "debug": {
+   "dp_score": 113.3551405241997,
+   "dp_score_per_beat": 4.534205620967988,
+   "num_candidates": 300.0,
+   "num_beats": 25.0,
+   "num_bars": 13.0,
+   "num_segments": 1.0,
+   "bm_octave_p_half": 0.015529352761805058,
+   "bm_octave_p_1x": 0.978082902431488,
+   "bm_octave_p_double": 0.006387741211801768,
+   "bm_recommended_octave_scale": 1.0,
+   "bm_const_score": -40.11935775597353,
+   "bm_incoming_score": -72.88365523671806,
+   "bm_dp_score": -40.11935775597353,
+   "bm_num_segments": 1.0,
+   "hypothesis_kind": "primary"
+  }
+ },
+ "grid_final": {
+  "beats_sec": "grid_final_beats_sec",
+  "beat_confidences": "grid_final_beat_confidences",
+  "downbeat_indices": [
+   1,
+   5,
+   9,
+   13,
+   17,
+   21,
+   25
+  ],
+  "metre_segments": [
+   {
+    "start_bar": 0,
+    "end_bar": 7,
+    "pulse_grouping_id": 2,
+    "written_ts_id": 0,
+    "quarters_per_beat": 1.0,
+    "runner_up_ts_id": 15,
+    "ts_margin": 4.753999776421171,
+    "time_signature": "4/4"
+   }
+  ],
+  "pickup_beats": 1,
+  "tempo_bpm_median": 46.78938310811261,
+  "debug": {
+   "dp_score": 113.3551405241997,
+   "dp_score_per_beat": 4.534205620967988,
+   "num_candidates": 300.0,
+   "num_beats": 25.0,
+   "num_bars": 13.0,
+   "num_segments": 1.0,
+   "bm_octave_p_half": 0.015529352761805058,
+   "bm_octave_p_1x": 0.978082902431488,
+   "bm_octave_p_double": 0.006387741211801768,
+   "bm_recommended_octave_scale": 1.0,
+   "bm_const_score": -40.11935775597353,
+   "bm_incoming_score": -72.88365523671806,
+   "bm_dp_score": -40.11935775597353,
+   "bm_num_segments": 1.0,
+   "hypothesis_kind": "primary"
+  }
+ },
+ "clef_segments": {
+  "1": [
+   [
+    0,
+    6,
+    "treble"
+   ]
+  ],
+  "2": [
+   [
+    0,
+    6,
+    "bass"
+   ]
+  ]
+ }
+}

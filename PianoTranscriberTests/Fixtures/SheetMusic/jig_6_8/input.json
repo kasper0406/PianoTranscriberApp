@@ -1,6 +1,8 @@
 {
  "source": "MIDI jig_6_8.mid (sustain-extended)",
  "title": "jig_6_8",
+ "input_mode": "sustain_extended",
+ "offset_semantics": 1.0,
  "notes": [
   {
    "id": "n0",

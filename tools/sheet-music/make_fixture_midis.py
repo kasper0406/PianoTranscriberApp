@@ -11,6 +11,17 @@ lightly humanised performance in a different metre, with sustain pedal as CC64:
                  4/4, 16 bars of C major at ~96 BPM, then 16 bars of E-flat major at ~138 BPM
                  whose last 8 bars put the left hand above middle C: exercises mid-piece key,
                  tempo and clef changes                                            (~70 s)
+  pickup_4_4.mid 4/4, ~96 BPM, a two-eighth anacrusis 0.6 s before the first downbeat: the
+                 reconciler starts on the downbeat and upstream prepends an opening beat
+                 (`prepend_opening_beats_for_notes`)                                (~31 s)
+  lead_in_4_4.mid
+                 4/4, ~96 BPM, one short note 0.1 s before the first downbeat: too close for the
+                 prepend, so Model 2 decodes it before beat 0 and `predict_piece_model2` shifts
+                 the grid by a lead beat                                            (~31 s)
+  sections_4_4.mid
+                 4/4, ~92 BPM, 8 bars of C major, 6 s of silence, 8 bars of A-flat major; the
+                 right hand holds half-note melody notes over moving eighths: exercises the
+                 silence-gap recursion of the key segmentation and two-voice staves  (~48 s)
 
 Usage: python make_fixture_midis.py OUTPUT_DIR
 """
@@ -176,6 +187,65 @@ def modulation(path: Path) -> None:
     perf.write(path)
 
 
+def _opening_piece(perf: Performance, bars: int) -> np.ndarray:
+    """12 bars of 4/4 at ~96 BPM (melody in quarters over half-note bass + chords), starting at 1.4 s."""
+    beats = tempo_curve(bars * 4, 60 / 96, perf.rng, 0.008) + 1.0
+    prog = [(48, [60, 64, 67]), (45, [60, 64, 69]), (41, [60, 65, 69]), (43, [59, 62, 67])]
+    melody = [76, 74, 72, 74, 76, 76, 77, 79, 77, 76, 74, 72]
+    for b in range(bars):
+        bass, chord = prog[b % 4]
+        for q in range(4):
+            bi = 4 * b + q
+            t0, t1 = beats[bi], beats[bi + 1]
+            perf.note(t0, t1 - t0, melody[(4 * b + q) % len(melody)], 78 if q == 0 else 66)
+            if q in (0, 2):
+                perf.note(t0, (beats[bi + 2] - t0) * 0.95, bass, 62)
+                for p in chord:
+                    perf.note(t0, (beats[bi + 2] - t0) * 0.6, p - 12, 50)
+        perf.pedal(beats[4 * b], beats[4 * b + 4])
+    return beats
+
+
+def pickup(path: Path) -> None:
+    perf = Performance(seed=15)
+    beats = _opening_piece(perf, 12)
+    ibi = beats[1] - beats[0]
+    perf.note(beats[0] - ibi, ibi / 2, 72, 64, jitter=0.0)  # two-eighth anacrusis
+    perf.note(beats[0] - ibi / 2, ibi / 2, 74, 68, jitter=0.0)
+    perf.write(path)
+
+
+def lead_in(path: Path) -> None:
+    perf = Performance(seed=18)
+    beats = _opening_piece(perf, 12)
+    perf.note(beats[0] - 0.1, 0.09, 74, 66, jitter=0.0)  # short lead-in note
+    perf.write(path)
+
+
+def sections(path: Path) -> None:
+    perf = Performance(seed=21)
+    keys = [
+        [(48, [64, 67, 72]), (45, [64, 69, 72]), (41, [65, 69, 72]), (43, [62, 67, 71])],  # C major
+        [(44, [63, 68, 72]), (41, [63, 68, 72]), (49, [65, 68, 73]), (51, [63, 67, 70])],  # A-flat major
+    ]
+    t_start = 1.0
+    for prog in keys:
+        beats = tempo_curve(8 * 4, 60 / 92, perf.rng, 0.006) - 0.4 + t_start
+        for b in range(8):
+            bass, (lo, mid, top) = prog[b % 4]
+            for half in range(2):
+                bi = 4 * b + 2 * half
+                t0, t2 = beats[bi], beats[bi + 2]
+                perf.note(t0, (t2 - t0) * 0.97, top + 12, 80)  # held half-note melody
+                e = (t2 - t0) / 4
+                for k, p in enumerate([lo, mid, lo + 12 if lo + 12 < top + 12 else mid, mid]):
+                    perf.note(t0 + k * e, e * 0.9, p, 56)  # moving eighths underneath
+                perf.note(t0, (t2 - t0) * 0.95, bass - 12 if bass > 47 else bass, 64)
+            perf.pedal(beats[4 * b], beats[4 * b + 4])
+        t_start = beats[-1] + 6.0  # 6 s of silence before the second section
+    perf.write(path)
+
+
 def main() -> None:
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -183,6 +253,9 @@ def main() -> None:
     jig(out / "jig_6_8.mid")
     etude(out / "etude_4_4.mid")
     modulation(out / "modulation_4_4.mid")
+    pickup(out / "pickup_4_4.mid")
+    lead_in(out / "lead_in_4_4.mid")
+    sections(out / "sections_4_4.mid")
     for p in sorted(out.glob("*.mid")):
         print(p)
 

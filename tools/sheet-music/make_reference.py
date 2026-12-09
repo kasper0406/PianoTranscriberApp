@@ -1,45 +1,63 @@
 #!/usr/bin/env python3
 """Produce Python reference outputs of the midi-to-score pipeline for the app's sheet-music tests.
 
-Runs the `score_midi.py --sustain-extended` path of a midi-to-score v0.1.0 checkout on each input:
-`score_piece_m2` with `offset_semantics=1.0`, the BeatMetre refiner, `topk_rerank=1` and silence
-trimming on (the `score_midi.py` defaults), then `build_musicxml_tree` with automatic clefs.
+Runs `score_piece_m2` of a midi-to-score v0.3.0 checkout the way `score_midi.py` does (BeatMetre
+refiner, `topk_rerank=1`, silence trimming on, `written_scale_check` off), then
+`build_musicxml_tree(..., auto_clefs=True, detect_repeats=False)`. Each input is scored in one of
+two input modes, named in the fixture's `input.json`:
+
+  sustain_extended  `offset_semantics=1.0`; note offsets already extended to the sounding length
+                    (app library transcriptions from audio-to-midi v0.4.0, `score_midi.py
+                    --sustain-extended`). MIDI files are parsed with `use_sustain_extended=True`.
+  finger_release    `offset_semantics=0.0`; raw key-up offsets plus CC64 pedal intervals (what
+                    audio-to-midi v0.5.0 `--finger-release --emit-pedal-cc` writes, which v0.3.0 is
+                    trained for). MIDI files are parsed with `use_sustain_extended=False`.
+
 Writes, per fixture, a directory with:
 
-  input.json          the notes (with ids) and pedals fed to the scorer
+  input.json          the notes (with ids) and pedals fed to the scorer, and the input mode
   expected.json       final beat grid, metre segments, key/tempo/clef segments, per-note
                       quantisation / staff / voice / spelling, pedal lines, metadata
   expected.musicxml   the MusicXML 3.1 the Python exporter writes
   recordings.json +   every network window's inputs and raw outputs (JAX, FP32) as raw-DEFLATE
   recordings.f32z     compressed little-endian float32: Model 1, BeatMetre, Model 2 Pass 1 / Pass 2
-  stages.json +       the inputs and outputs of every glue stage between the networks (silence
-  stages.f64z         trimming, stitched emissions, reconciler DP and grid, BeatMetre features and
-                      refinement, Model 2 grid inputs, stitched logits and each structured decoder,
-                      key / tempo / clef segments) so each Swift stage can be checked on its own;
-                      numeric arrays as raw-DEFLATE little-endian float64
+  stages.json +       the inputs and outputs of every glue stage between the networks so each Swift
+  stages.f64z         stage can be checked on its own (silence trimming, frames, stitched emissions,
+                      the Rust reconciler DP and grid, the opening-beat prepend, BeatMetre features,
+                      predictions and refinement with its keyword arguments, Model 2 grid inputs,
+                      onset decoding, the lead shift and effective grid, staves, Pass-2 features,
+                      durations, voices, key segments with their silence-gap sections, ps13
+                      spelling, pedal lines, tempo / clef segments, the returned grid); numeric
+                      arrays as raw-DEFLATE little-endian float64
 
 The Swift tests replay the recorded raw model outputs through the ported glue and compare it
 with `expected.*` and `stages.*`, and run the bundled Core ML models on the recorded inputs.
 
 Inputs are either the app's decoder reference (`reference_events.json`: notes with
 `onset_sec`/`offset_sec`/`midi_note`/`midi_velocity` and pedal intervals; already
-sustain-extended sounding lengths) or MIDI files (parsed with `parse_performance_midi(...,
-use_sustain_extended=True)`, i.e. note offsets extended to the pedal release).
+sustain-extended sounding lengths) or MIDI files.
 
 Usage:
   python make_reference.py --midi-to-score PATH --checkpoints DIR --out DIR \
-      [--app-events NAME=reference_events.json ...] [--midi NAME=file.mid ...] [--config-out FILE]
+      [--app-events NAME=reference_events.json ...] [--midi NAME=file.mid ...] \
+      [--midi-fr NAME=file.mid ...] [--config-out FILE]
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
+import math
 import sys
 import zlib
 from pathlib import Path
 
 import numpy as np
+
+SUSTAIN_EXTENDED = "sustain_extended"
+FINGER_RELEASE = "finger_release"
+OFFSET_SEMANTICS = {SUSTAIN_EXTENDED: 1.0, FINGER_RELEASE: 0.0}
 
 
 def _parse_named(items):
@@ -53,6 +71,26 @@ def _parse_named(items):
 def _deflate(raw: bytes) -> bytes:
     comp = zlib.compressobj(9, zlib.DEFLATED, -15)
     return comp.compress(raw) + comp.flush()
+
+
+def _jsonable(v):
+    """Scalars as JSON values; non-finite floats as the strings "nan", "inf", "-inf"."""
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    if isinstance(v, (float, np.floating)):
+        f = float(v)
+        if math.isfinite(f):
+            return f
+        return "nan" if math.isnan(f) else ("inf" if f > 0 else "-inf")
+    if v is None or isinstance(v, str):
+        return v
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    return str(v)
 
 
 class Blob:
@@ -88,12 +126,7 @@ class Recorder:
         self.f64 = Blob("<f8")  # glue stage inputs and outputs
         self.windows: dict[str, list[dict]] = {"m1": [], "bm": [], "m2_pass1": [], "m2_pass2": []}
         self.stages: dict = {}
-        self.counters: dict[str, int] = {}
-
-    def next_id(self, kind: str) -> int:
-        i = self.counters.get(kind, 0)
-        self.counters[kind] = i + 1
-        return i
+        self.scratch: dict = {}  # values passed between wrappers of one run
 
     def stage(self, name: str, value) -> None:
         assert name not in self.stages, name
@@ -104,16 +137,16 @@ class Recorder:
 
     def write(self, out_dir: Path) -> None:
         idx32 = self.f32.write(out_dir / "recordings.f32z")
-        (out_dir / "recordings.json").write_text(json.dumps({"arrays": idx32, **self.windows}, indent=1))
+        (out_dir / "recordings.json").write_text(json.dumps({"arrays": idx32, **self.windows}, indent=1, allow_nan=False))
         idx64 = self.f64.write(out_dir / "stages.f64z")
-        (out_dir / "stages.json").write_text(json.dumps({"arrays": idx64, **self.stages}, indent=1))
+        (out_dir / "stages.json").write_text(json.dumps({"arrays": idx64, **self.stages}, indent=1, allow_nan=False))
 
 
 def _segments_json(segs):
     return [
         {"start_bar": s.start_bar, "end_bar": s.end_bar, "pulse_grouping_id": s.pulse_grouping_id,
          "written_ts_id": s.written_ts_id, "quarters_per_beat": s.quarters_per_beat,
-         "runner_up_ts_id": s.runner_up_ts_id, "ts_margin": s.ts_margin,
+         "runner_up_ts_id": s.runner_up_ts_id, "ts_margin": _jsonable(s.ts_margin),
          "time_signature": s.time_signature.label}
         for s in segs
     ]
@@ -127,7 +160,7 @@ def _grid_json(r: Recorder, prefix: str, g) -> dict:
         "metre_segments": _segments_json(g.metre_segments),
         "pickup_beats": int(g.pickup_beats),
         "tempo_bpm_median": float(g.tempo_bpm_median),
-        "debug": {k: (float(v) if isinstance(v, (int, float, np.floating, np.integer)) else str(v))
+        "debug": {k: _jsonable(v) if isinstance(v, (int, float, np.floating, np.integer)) else str(v)
                   for k, v in g.debug.items()},
     }
 
@@ -141,6 +174,11 @@ def _pedals_json(pedals):
     return [{"onset": p.onset_sec, "offset": p.offset_sec, "value": p.value} for p in pedals]
 
 
+def _pedal_lines_json(lines):
+    return [{"onset_beat": p.onset_beat, "offset_beat": p.offset_beat, "onset_quarter": p.onset_quarter,
+             "offset_quarter": p.offset_quarter} for p in lines]
+
+
 def _qnotes_json(qnotes):
     return [
         {"id": q.note_id, "pitch": q.pitch, "onset_sec": q.onset_sec, "offset_sec": q.offset_sec,
@@ -152,39 +190,73 @@ def _qnotes_json(qnotes):
     ]
 
 
+def _bind(fn, args, kwargs) -> dict:
+    """All arguments of a call, defaults applied, by parameter name."""
+    ba = inspect.signature(fn).bind(*args, **kwargs)
+    ba.apply_defaults()
+    return dict(ba.arguments)
+
+
+def _scalar_kwargs(bound: dict, skip=()) -> dict:
+    return {k: _jsonable(v) for k, v in bound.items()
+            if k not in skip and (v is None or isinstance(v, (bool, int, float, str, np.integer, np.floating)))}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--midi-to-score", type=Path, required=True)
     ap.add_argument("--checkpoints", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--app-events", action="append")
-    ap.add_argument("--midi", action="append")
-    ap.add_argument("--config-out", type=Path)
+    ap.add_argument("--app-events", action="append", help="NAME=reference_events.json (sustain_extended)")
+    ap.add_argument("--midi", action="append", help="NAME=file.mid scored sustain_extended")
+    ap.add_argument("--midi-fr", action="append", help="NAME=file.mid scored finger_release")
+    ap.add_argument("--config-out", type=Path, help="write the resolved Model 1 calibration + ReconcilerConfig")
     args = ap.parse_args()
 
     sys.path.insert(0, str(args.midi_to_score.resolve()))
     import jax.numpy as jnp  # noqa: F401  (initialises JAX before the scorer modules)
     import scorer.musicxml as musicxml
+    import scorer.pitch as pitch
     from scorer.asap_loader import parse_performance_midi
     from scorer.m2 import beat_metre_nnx, eval_m2, reconciler, train_model1, train_model2
     from scorer.m2.beat_metre_nnx import load_beat_metre_checkpoint
+    from scorer.m2.reconciler import ReconcilerConfig
     from scorer.m2.train_model1 import load_model1_checkpoint
     from scorer.m2.train_model2 import load_model2_checkpoint
     from scorer.musicxml import build_musicxml_tree, validate_musicxml
     from scorer.types import NoteEvent, PedalInterval
     import xml.etree.ElementTree as ET
 
+    # The Python reconciler silently falls back to its NumPy DP unless the installed Rust extension
+    # has the v0.3.0 (C ABI v4) signature; the references must come from the Rust DP.
+    if reconciler._reconcile_dp_rust is None:
+        raise SystemExit("scorer_reconciler (v0.3.0, max_ibi_delta_bins / subbeat_probs) is not installed")
+    rust_params = inspect.signature(reconciler._reconcile_dp_rust).parameters
+    for p in ("subbeat_probs", "max_ibi_delta_bins", "rubato_extra_cost", "subbeat_weight"):
+        assert p in rust_params, f"scorer_reconciler lacks {p}"
+
     model1, m1_extra = load_model1_checkpoint(args.checkpoints / "model1_beat_tracker.pkl")
     model2, _ = load_model2_checkpoint(args.checkpoints / "model2_note_refiner.pkl")
     bm_model, _ = load_beat_metre_checkpoint(args.checkpoints / "beat_metre_transformer.pkl")
+    # Core ML Pass 2 takes the Pass-1 input features, not a shared Pass-1 hidden state.
+    assert not bool(getattr(model2.config, "shared_encoder", False)), "shared-encoder Model 2 is not supported"
     cal = m1_extra.get("calibration", {})
+
+    # The ReconcilerConfig score_piece_m2 builds from the checkpoint calibration (fields the
+    # calibration lacks keep their dataclass defaults).
+    rc_dict = cal.get("reconciler_config")
+    valid_fields = set(ReconcilerConfig.__dataclass_fields__)
+    rec_cfg = (ReconcilerConfig(**{k: v for k, v in rc_dict.items() if k in valid_fields})
+               if isinstance(rc_dict, dict) else ReconcilerConfig())
 
     if args.config_out:
         cfg = {
-            "source": "midi-to-score v0.1.0 checkpoints/model1_beat_tracker.pkl extra.calibration",
+            "source": "midi-to-score v0.3.0 checkpoints/model1_beat_tracker.pkl extra.calibration, "
+                      "resolved to the full ReconcilerConfig score_piece_m2 uses",
             "event_temp": float(cal.get("event_temp", 1.0)),
             "event_bias": [float(v) for v in (cal.get("event_bias") or [0.0, 0.0, 0.0])],
-            "reconciler": cal.get("reconciler_config", {}),
+            "reconciler": {k: getattr(rec_cfg, k) for k in ReconcilerConfig.__dataclass_fields__},
+            "calibration_reconciler_keys": sorted((rc_dict or {}).keys()),
         }
         args.config_out.write_text(json.dumps(cfg, indent=2) + "\n")
         print("wrote", args.config_out)
@@ -283,8 +355,29 @@ def main() -> None:
         assert len(starts) <= batch_size, "recorder assumes one Model 2 batch"
         holder["p1_real_rows"] = len(starts)
         holder["p2_real_rows"] = len(starts)
-        R().stage("m2_window_starts", starts)
-        return orig_ppm2(model2_, notes, pedals, grid, batch_size=batch_size, **kw)
+        r = R()
+        r.stage("m2_window_starts", starts)
+        out = orig_ppm2(model2_, notes, pedals, grid, batch_size=batch_size, **kw)
+        res, diag = out if isinstance(out, tuple) else (out, {})
+        eff = diag.get("effective_grid", grid)
+        # Lead shift: predict_piece_model2 prepends `lead_shift` beats when a non-grace onset decodes
+        # before beat 0 (only with allow_negative_lead) and shifts onsets and beat modes by it.
+        lead_shift = len(eff.beats_sec) - len(grid.beats_sec)
+        raw_modes = r.scratch["raw_beat_modes"]
+        shifted_modes = {int(k) + lead_shift: v for k, v in raw_modes.items()}
+        sc = r.scratch
+        r.stage("m2_lead_shift", {
+            "lead_shift": int(lead_shift),
+            "raw_onset_beats": sc["raw_onset_beats_ref"],
+            "onset_beats": r.arr("m2_lead_shift_onset_beats", sc["shifted_onset_beats"]),
+            "beat_modes": {str(k): v for k, v in sorted(shifted_modes.items())},
+        })
+        # The subdivision of every note follows the shifted beat modes.
+        for q in res.notes:
+            mode = shifted_modes.get(int(math.floor(q.onset_beat)), "binary")
+            assert q.subdivision == (3 if mode == "ternary" else 4)
+        r.stage("m2_effective_grid", _grid_json(r, "m2_effective_grid", eff))
+        return out
 
     train_model2.predict_piece_model2 = ppm2
 
@@ -317,34 +410,63 @@ def main() -> None:
     def trim(orig):
         def f(notes, pedals, **kw):
             wn, wp, off = orig(notes, pedals, **kw)
-            R().stage("trim", {"trim_offset_sec": off, "notes": _notes_json(wn), "pedals": _pedals_json(wp)})
+            R().stage("trim", {"trim_offset_sec": off, "notes": _notes_json(wn), "pedals": _pedals_json(wp),
+                               "kwargs": _scalar_kwargs(_bind(orig, (notes, pedals), kw), skip=("notes", "pedals"))})
             return wn, wp, off
         return f
 
     def encode_frames(orig):
         def f(notes, pedals, **kw):
             x = orig(notes, pedals, **kw)
-            R().stage("m1_frames", {"x": R().arr("m1_frames_x", x)})
+            R().stage("m1_frames", {"x": R().arr("m1_frames_x", x),
+                                    "kwargs": _scalar_kwargs(_bind(orig, (notes, pedals), kw),
+                                                             skip=("notes", "pedals"))})
             return x
         return f
 
     def ppm1(orig):
         def f(*a, **kw):
             em = orig(*a, **kw)
-            R().stage("emissions", {k: R().arr(f"emissions_{k}", v) for k, v in em.items()})
+            r = R()
+            r.stage("emissions", {k: r.arr(f"emissions_{k}", v) for k, v in em.items()})
+            r.scratch["emissions"] = em
             return em
         return f
+
+    dp_inputs = ("event_probs", "ibi_probs", "subframe", "grp_logits", "chg_probs")
+    dp_emission_keys = ("event_probs", "ibi_probs", "subframe", "grouping_logits", "ts_change_probs")
 
     def dp_rust(orig):
         def f(*a, **kw):
             beats, dbs, grps, confs, score, num_c = orig(*a, **kw)
             r = R()
+            bound = _bind(orig, a, kw)
+            em = r.scratch["emissions"]
+            inputs = {}
+            # The DP's array inputs are the stitched emissions (stage `emissions`) as passed.
+            for p, ek in zip(dp_inputs, dp_emission_keys):
+                assert np.array_equal(np.asarray(bound[p]), np.asarray(em[ek])), p
+                inputs[p] = f"emissions_{ek}"
+            for p, ek in (("phase_sc", "phase_sc"), ("subbeat_probs", "subbeat_probs")):
+                if bound[p] is None:
+                    inputs[p] = None
+                else:
+                    assert np.array_equal(np.asarray(bound[p]), np.asarray(em[ek])), p
+                    inputs[p] = f"emissions_{ek}"
+            inputs["ibi_prior"] = None if bound["ibi_prior"] is None else r.arr("dp_ibi_prior", bound["ibi_prior"])
             r.stage("reconciler_dp", {
+                "inputs": inputs,
+                "locked_db_frames": [int(v) for v in bound["locked_db_frames"]],
+                "locked_db_times": [float(v) for v in bound["locked_db_times"]],
+                "locked_beat_frames": [int(v) for v in bound["locked_beat_frames"]],
+                "locked_beat_times": [float(v) for v in bound["locked_beat_times"]],
+                "grouping_locks": _jsonable(list(bound["grouping_locks"])),
+                "tempo_scale_locks": _jsonable(list(bound["tempo_scale_locks"])),
+                "config": _scalar_kwargs(bound, skip=set(dp_inputs) | {"phase_sc", "subbeat_probs", "ibi_prior"}),
                 "beats_sec": r.arr("dp_beats_sec", np.asarray(beats, dtype=np.float64)),
                 "beat_confs": r.arr("dp_beat_confs", np.asarray(confs, dtype=np.float64)),
                 "downbeat_indices": [int(i) for i in dbs], "bar_groupings": [int(g) for g in grps],
                 "dp_score": float(score), "num_candidates": int(num_c),
-                "config": {k: v for k, v in kw.items()},
             })
             return beats, dbs, grps, confs, score, num_c
         return f
@@ -356,6 +478,17 @@ def main() -> None:
             return g
         return f
 
+    def prepend(orig):
+        def f(grid, notes, **kw):
+            g = orig(grid, notes, **kw)
+            r = R()
+            st = _grid_json(r, "grid_prepended", g)
+            st["prepended_beats"] = len(g.beats_sec) - len(grid.beats_sec)
+            st["kwargs"] = _scalar_kwargs(_bind(orig, (grid, notes), kw), skip=("grid", "notes", "locks"))
+            r.stage("grid_prepended", st)
+            return g
+        return f
+
     def bm_feats(orig):
         def f(notes, pedals, beats_sec, m1_preds=None):
             x = orig(notes, pedals, beats_sec, m1_preds=m1_preds)
@@ -363,10 +496,29 @@ def main() -> None:
             return x
         return f
 
+    def ts_peaks(orig):
+        def f(beats_sec, m1_preds):
+            out = orig(beats_sec, m1_preds)
+            R().scratch["ts_change_peaks"] = np.asarray(out, dtype=np.float64)
+            return out
+        return f
+
     def refine(orig):
         def f(grid, bm_preds, **kw):
             g = orig(grid, bm_preds, **kw)
-            R().stage("grid_refined", _grid_json(R(), "grid_refined", g))
+            r = R()
+            bound = _bind(orig, (grid, bm_preds), kw)
+            em = r.scratch["emissions"]
+            m1 = kw.get("m1_preds")
+            r.stage("bm_refine_in", {
+                "grid": "grid_prepended",
+                "bm_preds": "bm_predict",
+                "m1_preds": None if m1 is None else ("emissions" if m1 is em else "other"),
+                "called_with": sorted(kw.keys()),
+                "kwargs": _scalar_kwargs(bound, skip=("grid", "bm_preds", "m1_preds")),
+                "ts_change_peaks": r.arr("bm_refine_ts_change_peaks", r.scratch.pop("ts_change_peaks")),
+            })
+            r.stage("grid_refined", _grid_json(r, "grid_refined", g))
             return g
         return f
 
@@ -374,7 +526,10 @@ def main() -> None:
         def f(notes, pedals, grid, **kw):
             out = orig(notes, pedals, grid, **kw)
             names = ("beat_pos", "beat_in_bar", "ibi", "grouping", "qpb", "conf")
-            R().stage("m2_grid_inputs", {n: R().arr(f"m2_grid_{n}", v) for n, v in zip(names, out)})
+            st = {n: R().arr(f"m2_grid_{n}", v) for n, v in zip(names, out)}
+            st["kwargs"] = _scalar_kwargs(_bind(orig, (notes, pedals, grid), kw), skip=("notes", "pedals", "grid"))
+            R().stage("m2_grid_inputs", st)
+            R().scratch["b_pos"] = out[0]
             return out
         return f
 
@@ -382,12 +537,18 @@ def main() -> None:
         def f(notes, b_pos, onset_logits, grid, **kw):
             ob, grace, classes, modes = orig(notes, b_pos, onset_logits, grid, **kw)
             r = R()
-            r.stage("m2_onsets", {
+            assert np.array_equal(np.asarray(b_pos), np.asarray(r.scratch["b_pos"]))
+            r.stage("m2_onset_decode", {
+                "b_pos": "m2_grid_beat_pos",
                 "onset_logits": r.arr("m2_stitched_onset_logits", onset_logits),
-                "onset_beats": r.arr("m2_onset_beats", ob), "is_grace": r.arr("m2_onset_is_grace", grace),
+                "kwargs": _scalar_kwargs(_bind(orig, (notes, b_pos, onset_logits, grid), kw),
+                                         skip=("notes", "b_pos", "onset_logits", "grid")),
+                "onset_beats": r.arr("m2_onset_beats_raw", ob), "is_grace": r.arr("m2_onset_is_grace", grace),
                 "onset_classes": r.arr("m2_onset_classes", classes),
                 "beat_modes": {str(k): v for k, v in sorted(modes.items())},
             })
+            r.scratch["raw_onset_beats_ref"] = "m2_onset_beats_raw"
+            r.scratch["raw_beat_modes"] = dict(modes)
             return ob, grace, classes, modes
         return f
 
@@ -395,7 +556,9 @@ def main() -> None:
         def f(notes, onset_beats, staff_logits):
             s = orig(notes, onset_beats, staff_logits)
             r = R()
-            r.stage("m2_staves", {"staff_logits": r.arr("m2_stitched_staff_logits", staff_logits),
+            r.scratch["shifted_onset_beats"] = np.array(onset_beats, dtype=np.float64)
+            r.stage("m2_staves", {"onset_beats": "m2_lead_shift_onset_beats",
+                                  "staff_logits": r.arr("m2_stitched_staff_logits", staff_logits),
                                   "staff_ids": r.arr("m2_staff_ids", s)})
             return s
         return f
@@ -410,7 +573,10 @@ def main() -> None:
     def pass2_extra(orig):
         def f(*a, **kw):
             x = orig(*a, **kw)
-            R().stage("m2_pass2_extra", {"x": R().arr("m2_pass2_extra_x", x)})
+            bound = _bind(orig, a, kw)
+            st = {"x": R().arr("m2_pass2_extra_x", x), "grid": "m2_effective_grid",
+                  "kwargs": _scalar_kwargs(bound, skip=("notes", "grid", "onset_beats", "staff_ids"))}
+            R().stage("m2_pass2_extra", st)
             return x
         return f
 
@@ -418,7 +584,15 @@ def main() -> None:
         def f(notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, **kw):
             dq, grace, classes = orig(notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace, **kw)
             r = R()
+            bound = _bind(orig, (notes, grid, onset_beats, staff_ids, dur_logits, dur_log_q, is_grace), kw)
+            peds = bound["pedals"]
             r.stage("m2_durations", {
+                "grid": "m2_effective_grid",
+                "onset_beats": "m2_lead_shift_onset_beats",
+                "staff_ids": "m2_staff_ids",
+                "is_grace_in": r.arr("m2_duration_is_grace_in", is_grace),
+                "pedals": None if peds is None else _pedals_json(peds),
+                "kwargs": _scalar_kwargs(bound, skip=("notes", "grid", "pedals")),
                 "duration_logits": r.arr("m2_stitched_duration_logits", dur_logits),
                 "duration_log_q": r.arr("m2_stitched_duration_log_q", dur_log_q),
                 "duration_quarters": r.arr("m2_duration_quarters", dq),
@@ -428,27 +602,54 @@ def main() -> None:
         return f
 
     def voices(orig):
-        def f(qnotes, edge_sum, edge_w, acc_v_spec=None):
+        def f(qnotes, edge_sum=None, edge_w=None, acc_v_spec=None, **kw):
             r = R()
-            keys = sorted(edge_sum.keys())
+            bound = _bind(orig, (qnotes, edge_sum, edge_w, acc_v_spec), kw)
+            assert edge_sum is None and edge_w is None, "v0.3.0 passes no pairwise voice edges"
+            vlb = bound["voice_lookback_logp"]
             r.stage("m2_voices_in", {
                 "qnotes": _qnotes_json(qnotes),
-                "edge_i": r.arr("m2_edge_i", [k[0] for k in keys]), "edge_j": r.arr("m2_edge_j", [k[1] for k in keys]),
-                "edge_sum": r.arr("m2_edge_sum", [edge_sum[k] for k in keys]),
-                "edge_w": r.arr("m2_edge_w", [edge_w[k] for k in keys]),
-                "v_spec": r.arr("m2_stitched_v_spec", acc_v_spec),
+                "acc_v_spec": None if acc_v_spec is None else r.arr("m2_stitched_v_spec", acc_v_spec),
+                "voice_lookback_logp": None if vlb is None else r.arr("m2_stitched_v_lookback", vlb),
+                "kwargs": _scalar_kwargs(bound, skip=("qnotes", "edge_sum", "edge_w", "acc_v_spec",
+                                                      "voice_lookback_logp")),
             })
-            orig(qnotes, edge_sum, edge_w, acc_v_spec)
+            orig(qnotes, edge_sum, edge_w, acc_v_spec, **kw)
             r.stage("m2_voices", [int(q.voice) for q in qnotes])
         return f
 
     def key_segments(orig):
         def f(notes, **kw):
             segs = orig(notes, **kw)
+            bound = _bind(orig_pitch_kseg, (notes,), kw)
             R().stage("key_segments", {"initial_key": list(kw.get("initial_key") or []),
-                                       "segments": [list(s) for s in segs]})
+                                       "kwargs": _scalar_kwargs(bound, skip=("notes",)),
+                                       "segments": [list(s) for s in segs],
+                                       "calls": R().scratch.pop("key_segment_calls")})
             return segs
         return f
+
+    # Every call of pitch.estimate_key_segments, including its silence-gap recursion into sections.
+    orig_pitch_kseg = pitch.estimate_key_segments
+    kseg_depth = [0]
+
+    def pitch_kseg(notes, **kw):
+        calls = R().scratch.setdefault("key_segment_calls", [])
+        entry = {"depth": kseg_depth[0], "num_notes": len(notes),
+                 "measures": [int(n.measure) for n in notes],
+                 "initial_key": None if kw.get("initial_key") is None else list(kw["initial_key"]),
+                 "kwargs": _scalar_kwargs(_bind(orig_pitch_kseg, (notes,), kw), skip=("notes",))}
+        calls.append(entry)
+        kseg_depth[0] += 1
+        try:
+            segs = orig_pitch_kseg(notes, **kw)
+        finally:
+            kseg_depth[0] -= 1
+        entry["segments"] = [list(s) for s in segs]
+        return segs
+
+    pitch.estimate_key_segments = pitch_kseg
+    train_model2.estimate_key_segments = pitch_kseg
 
     def note_kfs(orig):
         def f(*a, **kw):
@@ -457,14 +658,34 @@ def main() -> None:
             return out
         return f
 
-    def spelling(orig):
-        def f(pitches, spelling_logits=None, *, key_fifths=0):
-            out = orig(pitches, spelling_logits, key_fifths=key_fifths)
-            r = R()
-            r.stage("m2_spelling", {"key_fifths": int(key_fifths),
-                                    "logits": r.arr("m2_spelling_logits_eff", spelling_logits),
-                                    "spellings": [list(s) for s in out]})
+    def spelling_ps13(orig):
+        def f(pitches_, **kw):
+            out = orig(pitches_, **kw)
+            bound = _bind(orig, (pitches_,), kw)
+            nkf = bound["note_key_fifths"]
+            R().stage("m2_spelling_ps13", {
+                "pitches": [int(p) for p in pitches_],
+                "note_key_fifths": None if nkf is None else [int(v) for v in nkf],
+                "kwargs": _scalar_kwargs(bound, skip=("pitches", "note_key_fifths")),
+                "spellings": [list(s) for s in out],
+            })
             return out
+        return f
+
+    def neural_spelling(orig):
+        def f(*a, **kw):
+            raise AssertionError("v0.3.0 score_piece_m2 must not use neural spelling")
+        return f
+
+    def pedals_simplify(orig):
+        def f(pedals_, grid, **kw):
+            lines = orig(pedals_, grid, **kw)
+            R().stage("pedal_lines", {
+                "pedals": _pedals_json(pedals_), "grid": "m2_effective_grid",
+                "kwargs": _scalar_kwargs(_bind(orig, (pedals_, grid), kw), skip=("pedals", "beat_grid")),
+                "lines": _pedal_lines_json(lines),
+            })
+            return lines
         return f
 
     def tempo_segments(orig):
@@ -486,7 +707,9 @@ def main() -> None:
     wrap(eval_m2, "predict_piece_model1", ppm1)
     wrap(reconciler, "_reconcile_dp_rust", dp_rust)
     wrap(eval_m2, "reconcile_beats_semi_markov", reconcile)
+    wrap(eval_m2, "prepend_opening_beats_for_notes", prepend)
     wrap(beat_metre_nnx, "extract_beat_sync_features", bm_feats)
+    wrap(beat_metre_nnx, "_extract_beat_ts_change_peaks", ts_peaks)
     wrap(eval_m2, "refine_grid_with_beat_metre", refine)
     wrap(train_model2, "extract_note_grid_inputs", grid_inputs)
     wrap(train_model2, "decode_onsets_structured", onsets)
@@ -497,7 +720,9 @@ def main() -> None:
     wrap(train_model2, "assign_voices_structured", voices)
     wrap(train_model2, "estimate_key_segments", key_segments)
     wrap(train_model2, "key_fifths_for_notes", note_kfs)
-    wrap(train_model2, "decode_pitch_spelling_neural", spelling)
+    wrap(train_model2, "spell_pitches_ps13", spelling_ps13)
+    wrap(train_model2, "decode_pitch_spelling_neural", neural_spelling)
+    wrap(train_model2, "simplify_pedals", pedals_simplify)
     wrap(train_model2, "estimate_tempo_segments", tempo_segments)
     wrap(musicxml, "estimate_clef_segments", clef_segments)
 
@@ -509,32 +734,42 @@ def main() -> None:
             for i, n in enumerate(d["notes"])
         ]
         pedals = [PedalInterval(float(p["onset_sec"]), float(p["offset_sec"]), 1.0) for p in d["pedals"]]
-        jobs.append((name, notes, pedals, f"app decoder reference {path.name}"))
+        jobs.append((name, notes, pedals, f"app decoder reference {path.name}", SUSTAIN_EXTENDED))
     for name, path in _parse_named(args.midi):
         notes, pedals = parse_performance_midi(path, use_sustain_extended=True)
-        jobs.append((name, notes, pedals, f"MIDI {path.name} (sustain-extended)"))
+        jobs.append((name, notes, pedals, f"MIDI {path.name} (sustain-extended)", SUSTAIN_EXTENDED))
+    for name, path in _parse_named(args.midi_fr):
+        notes, pedals = parse_performance_midi(path, use_sustain_extended=False)
+        jobs.append((name, notes, pedals, f"MIDI {path.name} (finger-release key-up offsets + CC64 pedals)",
+                     FINGER_RELEASE))
 
-    for name, notes, pedals, source in jobs:
+    for name, notes, pedals, source, mode in jobs:
         out_dir = args.out / name
         out_dir.mkdir(parents=True, exist_ok=True)
         r = Recorder()
         holder["r"] = r
+        offset_semantics = OFFSET_SEMANTICS[mode]
 
         res, grid = eval_m2.score_piece_m2(
             notes, pedals, model1=model1, model1_extra=m1_extra, model2=model2, beat_metre_model=bm_model,
-            topk_rerank=1, offset_semantics=1.0, title=name, composer="",
+            topk_rerank=1, offset_semantics=offset_semantics, title=name, composer="",
         )
+        assert "reconciler_dp" in r.stages, "the Rust reconciler DP did not run"
+        r.stage("grid_final", _grid_json(r, "grid_final", grid))
 
         (out_dir / "input.json").write_text(json.dumps({
             "source": source,
             "title": name,
+            "input_mode": mode,
+            "offset_semantics": offset_semantics,
             "notes": _notes_json(notes),
             "pedals": _pedals_json(pedals),
         }, indent=1))
 
         meta = res.metadata
-        tree = build_musicxml_tree(res)
+        tree = build_musicxml_tree(res, auto_clefs=True, detect_repeats=False)
         expected = {
+            "input_mode": mode,
             "beats_sec": list(map(float, grid.beats_sec)),
             "beat_confidences": list(map(float, grid.beat_confidences)),
             "downbeat_indices": list(map(int, grid.downbeat_indices)),
@@ -550,11 +785,7 @@ def main() -> None:
             "metre_qpb_segments": [list(s) for s in meta.get("metre_qpb_segments", [])],
             "scale_probs": [float(v) for v in meta.get("scale_probs", [])],
             "notes": _qnotes_json(res.notes),
-            "pedal_lines": [
-                {"onset_beat": p.onset_beat, "offset_beat": p.offset_beat, "onset_quarter": p.onset_quarter,
-                 "offset_quarter": p.offset_quarter}
-                for p in res.pedal_lines
-            ],
+            "pedal_lines": _pedal_lines_json(res.pedal_lines),
         }
         xml_body = ET.tostring(tree.getroot(), encoding="unicode")
         header = (
@@ -566,15 +797,18 @@ def main() -> None:
         xml_path.write_text(header + xml_body + "\n", encoding="utf-8")
         val = validate_musicxml(xml_path)
         expected["validation"] = {k: v for k, v in val.items() if k != "path"}
-        (out_dir / "expected.json").write_text(json.dumps(expected, indent=1))
+        (out_dir / "expected.json").write_text(json.dumps(expected, indent=1, allow_nan=False))
         r.write(out_dir)
         segs = ", ".join(f"{s.time_signature.label} (bars {s.start_bar}-{s.end_bar})" for s in grid.metre_segments)
         w = r.windows
-        print(f"{name}: {len(notes)} notes, {len(pedals)} pedals, trim {meta.get('trim_offset_sec', 0.0):.3f} s | "
+        st = r.stages
+        print(f"{name} [{mode}]: {len(notes)} notes, {len(pedals)} pedals, trim {meta.get('trim_offset_sec', 0.0):.3f} s | "
               f"windows M1 {len(w['m1'])} BM {len(w['bm'])} P1 {len(w['m2_pass1'])} P2 {len(w['m2_pass2'])} | "
+              f"prepended {st['grid_prepended']['prepended_beats']} lead_shift {st['m2_lead_shift']['lead_shift']} | "
               f"key {res.key_fifths:+d} {res.key_mode} segs {meta.get('key_segments')} | "
-              f"tempo {meta.get('tempo_segments')} | clefs {r.stages.get('clef_segments')} | "
-              f"beats {len(grid.beats_sec)} bars {len(grid.downbeat_indices)} | {segs} | valid={val['valid']}")
+              f"tempo {meta.get('tempo_segments')} | clefs {st.get('clef_segments')} | "
+              f"beats {len(grid.beats_sec)} bars {len(grid.downbeat_indices)} pickup {grid.pickup_beats} | {segs} | "
+              f"valid={val['valid']}")
 
 
 if __name__ == "__main__":

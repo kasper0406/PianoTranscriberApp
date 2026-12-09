@@ -2,13 +2,13 @@
 //  SheetMusicTests.swift
 //  PianoTranscriberTests
 //
-//  Parity of the Swift port of the midi-to-score scorer against reference outputs produced by
-//  the Python pipeline (`tools/sheet-music/make_reference.py`, midi-to-score v0.1.0,
-//  `score_piece_m2(offset_semantics=1.0)` with the BeatMetre refiner and silence trimming, as
-//  `score_midi.py --sustain-extended` runs it). Fixtures live in `Fixtures/SheetMusic/<name>/`:
-//  `input.json` (notes and pedals), `expected.json` (beat grid, key/tempo segments, quantised
-//  notes), `expected.musicxml`, `stages.{json,f64z}` (every glue stage's outputs) and
-//  `recordings.{json,f32z}` (every network window's inputs and JAX outputs).
+//  Parity of the Swift port of the midi-to-score v0.3.0 scorer against reference outputs produced by
+//  the Python pipeline (`tools/sheet-music/make_reference.py`: `score_piece_m2` with the BeatMetre
+//  refiner, `topk_rerank=1` and silence trimming, then `build_musicxml_tree(auto_clefs=True)`).
+//  Fixtures live in `Fixtures/SheetMusic/<name>/`: `input.json` (notes, pedals and the input mode:
+//  sustain-extended or key-release offsets), `expected.json` (beat grid, key/tempo segments,
+//  quantised notes), `expected.musicxml`, `stages.{json,f64z}` (every glue stage's inputs and
+//  outputs) and `recordings.{json,f32z}` (every network window's inputs and JAX outputs).
 //  `Fixtures/SheetMusic/locks.json` holds reconciler grids with user locks
 //  (`tools/sheet-music/make_lock_reference.py`).
 //
@@ -39,8 +39,11 @@ private indirect enum JSONValue: Decodable {
         return v
     }
     subscript(_ i: Int) -> JSONValue { array[i] }
+    func has(_ key: String) -> Bool { if case .object(let o) = self { return o[key] != nil }; return false }
+    var keys: [String] { if case .object(let o) = self { return o.keys.sorted() }; return [] }
     var double: Double {
         if case .number(let d) = self { return d }
+        if case .bool(let b) = self { return b ? 1 : 0 }
         fatalError("not a number: \(self)")
     }
     var int: Int { Int(double) }
@@ -72,7 +75,12 @@ private struct SheetMusicFixture {
     private let blob64: [Double]
     private let blob32: [Float]
 
-    static let names = ["fixture", "waltz_3_4", "jig_6_8", "etude_4_4", "modulation_4_4"]
+    /// Sustain-extended input (audio-to-midi v0.4.0 transcriptions, MIDI sounding lengths).
+    static let sustainExtendedNames = ["fixture", "waltz_3_4", "jig_6_8", "etude_4_4", "modulation_4_4",
+                                       "pickup_4_4", "lead_in_4_4", "sections_4_4"]
+    /// Key-release input with CC64 pedals (audio-to-midi v0.5.0 `--finger-release`, MIDI key-up times).
+    static let keyReleaseNames = ["waltz_3_4_fr", "etude_4_4_fr", "modulation_4_4_fr", "fixture_fr"]
+    static let names = sustainExtendedNames + keyReleaseNames
 
     static func url(_ path: String) throws -> URL {
         let file = path as NSString
@@ -88,29 +96,53 @@ private struct SheetMusicFixture {
         try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url(path)))
     }
 
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: SheetMusicFixture] = [:]
+
+    /// Loaded once per test run (the larger fixtures take a while to decode).
     static func load(_ name: String) throws -> SheetMusicFixture {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let fx = cache[name] { return fx }
         func inflate<T>(_ file: String, _: T.Type) throws -> [T] {
             let raw = try (Data(contentsOf: url("\(name)/\(file)")) as NSData).decompressed(using: .zlib) as Data
             return raw.withUnsafeBytes { Array($0.bindMemory(to: T.self)) }
         }
-        return SheetMusicFixture(
+        let fx = SheetMusicFixture(
             name: name, input: try json("\(name)/input.json"), expected: try json("\(name)/expected.json"),
             stages: try json("\(name)/stages.json"), recordings: try json("\(name)/recordings.json"),
             expectedMusicXML: try String(contentsOf: url("\(name)/expected.musicxml"), encoding: .utf8),
             blob64: try inflate("stages.f64z", Double.self), blob32: try inflate("recordings.f32z", Float.self))
+        cache[name] = fx
+        return fx
     }
 
     var title: String { input["title"].string }
 
-    var notes: [ScorerNote] {
-        input["notes"].array.map {
+    /// The input mode the reference was scored in.
+    var offsets: NoteOffsets {
+        switch input["input_mode"].string {
+        case "finger_release": .keyRelease
+        case "sustain_extended": .sustainExtended
+        case let mode: fatalError("unknown input mode \(mode)")
+        }
+    }
+
+    var scorerInput: ScorerInput { ScorerInput(notes: Self.notes(input["notes"]), pedals: Self.pedals(input["pedals"]), offsets: offsets) }
+
+    /// The trimmed, sorted work notes and pedals every stage after `trim` receives.
+    var workNotes: [ScorerNote] { Self.notes(stages["trim"]["notes"]) }
+    var workPedals: [ScorerPedal] { Self.pedals(stages["trim"]["pedals"]) }
+
+    static func notes(_ v: JSONValue) -> [ScorerNote] {
+        v.array.map {
             ScorerNote(id: $0["id"].string, onset: $0["onset"].double, offset: $0["offset"].double,
                        pitch: $0["pitch"].int, velocity: $0["velocity"].int)
         }
     }
 
-    var pedals: [ScorerPedal] {
-        input["pedals"].array.map { ScorerPedal(onset: $0["onset"].double, offset: $0["offset"].double, value: $0["value"].double) }
+    static func pedals(_ v: JSONValue) -> [ScorerPedal] {
+        v.array.map { ScorerPedal(onset: $0["onset"].double, offset: $0["offset"].double, value: $0["value"].double) }
     }
 
     /// A float64 glue-stage array (`stages.f64z`) by the name its stage entry holds.
@@ -119,6 +151,8 @@ private struct SheetMusicFixture {
         let o = a["offset"].int, n = a["shape"].array.reduce(1) { $0 * $1.int }
         return Array(blob64[o..<(o + n)])
     }
+
+    func f64Shape(_ ref: JSONValue) -> [Int] { stages["arrays"][ref.string]["shape"].array.map(\.int) }
 
     /// A float32 network input or output (`recordings.f32z`) by the name its window entry holds.
     func f32(_ ref: JSONValue) -> [Float] {
@@ -156,6 +190,63 @@ private struct SheetMusicFixture {
                                        spellingLogits: f32(o["spelling_logits"]), voiceLogits: f32(o["voice_logits"]))
     }
 
+    /// The stitched Model 1 emissions as recorded (float32 values widened exactly).
+    var emissions: BeatEmissions {
+        let e = stages["emissions"]
+        func f(_ k: String) -> [Float] { f64(e[k]).map { Float($0) } }
+        return BeatEmissions(frames: f64Shape(e["event_probs"])[0], tokens: f64Shape(e["grouping_logits"])[0],
+                             eventLogits: f("event_logits"), eventProbs: f("event_probs"), ibiProbs: f("ibi_probs"),
+                             phaseSC: f("phase_sc"), subframe: f("subframe"), subbeatProbs: f("subbeat_probs"),
+                             groupingLogits: f("grouping_logits"), writtenTSLogits: f("written_ts_logits"),
+                             tsChangeProbs: f("ts_change_probs"))
+    }
+
+    var m1Inputs: BeatMetreM1Inputs {
+        let em = emissions
+        return BeatMetreM1Inputs(frameCount: em.frames, eventProbs: em.eventProbs, tokenCount: em.tokens,
+                                 groupingLogits: em.groupingLogits, writtenTSLogits: em.writtenTSLogits,
+                                 tsChangeProbs: em.tsChangeProbs)
+    }
+
+    /// The recorded BeatMetre predictions (`bm_predict`).
+    var beatMetrePredictions: BeatMetrePredictions {
+        let p = stages["bm_predict"]
+        func f(_ k: String) -> [Float] { f64(p[k]).map { Float($0) } }
+        let db = f("downbeat_logits")
+        return BeatMetrePredictions(beatCount: db.count, downbeatLogits: db, downbeatProbs: f("downbeat_probs"),
+                                    groupingLogits: f("grouping_logits"), groupingProbs: f("grouping_probs"),
+                                    writtenTSLogits: f("written_ts_logits"), writtenTSProbs: f("written_ts_probs"),
+                                    octaveLogits: f("octave_logits"), octaveProbs: f("octave_probs"))
+    }
+
+    /// A recorded grid stage (`grid_reconciled`, `grid_prepended`, `grid_refined`, `m2_effective_grid`,
+    /// `grid_final`) with the numeric entries of its `debug` dict.
+    func grid(_ stage: String) -> BeatGrid {
+        let g = stages[stage]
+        let debug = Self.debug(g["debug"])
+        var grid = BeatGrid(beatsSec: f64(g["beats_sec"]), downbeatIndices: g["downbeat_indices"].array.map(\.int),
+                            metreSegments: Self.segments(g["metre_segments"]), pickupBeats: g["pickup_beats"].int,
+                            tempoBPMMedian: g["tempo_bpm_median"].double, beatConfidences: f64(g["beat_confidences"]),
+                            dpScore: debug["dp_score"] ?? 0, numCandidates: Int(debug["num_candidates"] ?? 0))
+        grid.debug = debug
+        return grid
+    }
+
+    /// Numeric entries of a recorded `debug` dict ("nan", "inf", "-inf" are non-finite numbers).
+    static func debug(_ v: JSONValue) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for k in v.keys {
+            switch v[k] {
+            case .number(let d): out[k] = d
+            case .string("nan"): out[k] = .nan
+            case .string("inf"): out[k] = .infinity
+            case .string("-inf"): out[k] = -.infinity
+            default: break
+            }
+        }
+        return out
+    }
+
     static func segments(_ v: JSONValue) -> [MetreSegment] {
         v.array.map {
             MetreSegment(startBar: $0["start_bar"].int, endBar: $0["end_bar"].int, pulseGroupingID: $0["pulse_grouping_id"].int,
@@ -163,9 +254,69 @@ private struct SheetMusicFixture {
                          runnerUpTSID: $0["runner_up_ts_id"].optionalInt, tsMargin: $0["ts_margin"].double)
         }
     }
+
+    static func qnotes(_ v: JSONValue) -> [QuantizedNote] {
+        v.array.map { q in
+            QuantizedNote(id: q["id"].string, pitch: q["pitch"].int, onsetSec: q["onset_sec"].double, offsetSec: q["offset_sec"].double,
+                          velocity: q["velocity"].int, onsetBeat: q["onset_beat"].double, durationBeat: q["duration_beat"].double,
+                          onsetQuarter: q["onset_quarter"].double, durationQuarter: q["duration_quarter"].double,
+                          measure: q["measure"].int, beatInMeasure: q["beat_in_measure"].double, subdivision: q["subdivision"].int,
+                          staff: q["staff"].int, voice: q["voice"].int, step: q["step"].string, alter: q["alter"].int,
+                          octave: q["octave"].int, underPedal: q["under_pedal"].bool, isGrace: q["is_grace"].bool)
+        }
+    }
+
+    /// `beat_modes`: beat index -> ternary.
+    static func beatModes(_ v: JSONValue) -> [Int: Bool] {
+        var out: [Int: Bool] = [:]
+        for k in v.keys { out[Int(k)!] = v[k].string == "ternary" }
+        return out
+    }
+
+    static func keySegments(_ v: JSONValue) -> [KeySegment] {
+        v.array.map { KeySegment(startBar: $0[0].int, endBar: $0[1].int, fifths: $0[2].int, mode: $0[3].string) }
+    }
+
+    static func pedalLines(_ v: JSONValue) -> [PedalLine] {
+        v.array.map {
+            PedalLine(onsetBeat: $0["onset_beat"].double, offsetBeat: $0["offset_beat"].double,
+                      onsetQuarter: $0["onset_quarter"].double, offsetQuarter: $0["offset_quarter"].double)
+        }
+    }
+
+    static func tempoSegments(_ v: JSONValue) -> [TempoSegment] {
+        v.array.map { TempoSegment(startBar: $0[0].int, endBar: $0[1].int, bpm: $0[2].double) }
+    }
+
+    static func clefSegments(_ v: JSONValue) -> [Int: [MusicXMLWriter.ClefSegment]] {
+        var out: [Int: [MusicXMLWriter.ClefSegment]] = [:]
+        for k in v.keys {
+            out[Int(k)!] = v[k].array.map {
+                MusicXMLWriter.ClefSegment(startBar: $0[0].int, endBar: $0[1].int, clef: MusicXMLWriter.Clef(rawValue: $0[2].string)!)
+            }
+        }
+        return out
+    }
+
+    /// The `ScoreResult` `score_piece_m2` returned (`expected.json`).
+    var expectedResult: ScoreResult {
+        let e = expected
+        let grid = BeatGrid(beatsSec: e["beats_sec"].array.map(\.double), downbeatIndices: e["downbeat_indices"].array.map(\.int),
+                            metreSegments: Self.segments(e["metre_segments"]), pickupBeats: e["pickup_beats"].int,
+                            tempoBPMMedian: e["tempo_bpm_median"].double, beatConfidences: e["beat_confidences"].array.map(\.double))
+        var r = ScoreResult(grid: grid, keyFifths: e["key_fifths"].int, keyMode: e["key_mode"].string, notes: Self.qnotes(e["notes"]),
+                            pedalLines: Self.pedalLines(e["pedal_lines"]), title: title, composer: "",
+                            pickupQuarters: e["pickup_quarters"].double)
+        r.keySegments = Self.keySegments(e["key_segments"])
+        r.tempoSegments = Self.tempoSegments(e["tempo_segments"])
+        r.metreQPBSegments = e["metre_qpb_segments"].array.map { ($0[0].int, $0[1].int, $0[2].double) }
+        r.trimOffsetSec = e["trim_offset_sec"].double
+        r.scaleProbs = e["scale_probs"].array.map { Float($0.double) }
+        return r
+    }
 }
 
-/// Element-wise comparison summary of two float arrays.
+/// Element-wise comparison summary of two float arrays (NaN equals NaN).
 private struct Diff: CustomStringConvertible {
     var count = 0
     var mismatches = 0
@@ -175,7 +326,7 @@ private struct Diff: CustomStringConvertible {
     init<T: BinaryFloatingPoint>(_ a: [T], _ b: [T]) {
         lengthsDiffer = a.count != b.count
         count = min(a.count, b.count)
-        for i in 0..<count where a[i] != b[i] {
+        for i in 0..<count where !(a[i] == b[i] || (a[i].isNaN && b[i].isNaN)) {
             mismatches += 1
             maxAbs = max(maxAbs, abs(Double(a[i]) - Double(b[i])))
         }
@@ -185,19 +336,31 @@ private struct Diff: CustomStringConvertible {
     var description: String { (lengthsDiffer ? "length differs; " : "") + "\(mismatches)/\(count) differ, max |Δ| \(maxAbs)" }
 }
 
+private func sameDebug(_ a: [String: Double], _ b: [String: Double]) -> Bool {
+    a.count == b.count && a.allSatisfy { k, v in b[k].map { $0 == v || ($0.isNaN && v.isNaN) } ?? false }
+}
+
 /// Replays the recorded JAX outputs window by window and records where the Swift-built inputs
 /// differ from the inputs the Python pipeline fed the models.
 private final class ReplayRunner: ScoreModelRunner, @unchecked Sendable {
     let fixture: SheetMusicFixture
     var calls: [String: Int] = [:]
     var inputDiffs: [String] = []
+    /// The inputs each network received, by kind.
+    var received: [String: [(x: [Float], mask: [Float])]] = [:]
 
     init(_ fixture: SheetMusicFixture) { self.fixture = fixture }
 
     private func next(_ kind: String, _ inputs: [(String, [Float])]) -> JSONValue {
         let i = calls[kind, default: 0]
         calls[kind] = i + 1
-        let w = fixture.windows(kind)[i]
+        received[kind, default: []].append((inputs[0].1, inputs[1].1))
+        let windows = fixture.windows(kind)
+        guard i < windows.count else {
+            inputDiffs.append("\(kind)[\(i)]: no such window")
+            return windows[windows.count - 1]
+        }
+        let w = windows[i]
         for (key, got) in inputs {
             let d = Diff(got, fixture.f32(w[key]))
             if !d.exact { inputDiffs.append("\(kind)[\(i)].\(key): \(d)") }
@@ -235,15 +398,25 @@ final class SheetMusicTests: XCTestCase {
     func testReplayParityJig() throws { try checkReplayParity("jig_6_8") }
     func testReplayParityEtude() throws { try checkReplayParity("etude_4_4") }
     func testReplayParityModulation() throws { try checkReplayParity("modulation_4_4") }
+    func testReplayParityPickup() throws { try checkReplayParity("pickup_4_4") }
+    func testReplayParityLeadIn() throws { try checkReplayParity("lead_in_4_4") }
+    func testReplayParitySections() throws { try checkReplayParity("sections_4_4") }
+    func testReplayParityWaltzKeyRelease() throws { try checkReplayParity("waltz_3_4_fr") }
+    func testReplayParityEtudeKeyRelease() throws { try checkReplayParity("etude_4_4_fr") }
+    func testReplayParityModulationKeyRelease() throws { try checkReplayParity("modulation_4_4_fr") }
+    func testReplayParityFixtureKeyRelease() throws { try checkReplayParity("fixture_fr") }
 
     /// Given the same model outputs, every stage, the score and the MusicXML bytes are identical
-    /// to the Python reference.
+    /// to the Python reference, with the fixture's input mode.
     private func checkReplayParity(_ name: String) throws {
         let fx = try SheetMusicFixture.load(name)
+        let st = fx.stages
         let runner = ReplayRunner(fx)
         let trace = SheetMusicTrace()
-        let result = try SheetMusicPipeline.score(notes: fx.notes, pedals: fx.pedals, title: fx.title,
-                                                  calibration: calibration(), runner: runner, trace: trace)
+        let started = ContinuousClock.now
+        let result = try SheetMusicPipeline.score(fx.scorerInput, title: fx.title, calibration: calibration(), runner: runner,
+                                                  trace: trace)
+        let elapsed = ContinuousClock.now - started
         let e = fx.expected
 
         // Model inputs: every window, bit for bit.
@@ -252,10 +425,15 @@ final class SheetMusicTests: XCTestCase {
         }
         XCTAssertEqual(runner.inputDiffs, [], "\(name): model inputs differ")
 
-        // Silence trimming and stitched Model 1 emissions.
-        XCTAssertEqual(trace.trimOffsetSec, fx.stages["trim"]["trim_offset_sec"].double, "\(name): trim offset")
+        // Silence trimming, frame features and stitched Model 1 emissions.
+        XCTAssertEqual(trace.trimOffsetSec, st["trim"]["trim_offset_sec"].double, "\(name): trim offset")
+        XCTAssertEqual(trace.workNotes, fx.workNotes, "\(name): work notes")
+        XCTAssertEqual(st["m1_frames"]["kwargs"]["offset_semantics"].double, fx.offsets.semantics, "\(name): input mode")
+        let frames = try XCTUnwrap(trace.beatTrackerFeatures)
+        let framesDiff = Diff(frames.values, fx.f64(st["m1_frames"]["x"]).map { Float($0) })
+        XCTAssertTrue(framesDiff.exact, "\(name): m1 frames \(framesDiff)")
         let em = try XCTUnwrap(trace.emissions)
-        let refEm = fx.stages["emissions"]
+        let refEm = st["emissions"]
         let emissions: [(String, [Float])] = [
             ("event_logits", em.eventLogits), ("event_probs", em.eventProbs), ("ibi_probs", em.ibiProbs),
             ("phase_sc", em.phaseSC), ("subframe", em.subframe), ("subbeat_probs", em.subbeatProbs),
@@ -263,13 +441,47 @@ final class SheetMusicTests: XCTestCase {
             ("ts_change_probs", em.tsChangeProbs),
         ]
         for (head, got) in emissions {
-            let d = Diff(got, fx.f64(refEm[head]).map { Float($0) })
+            let d = Diff(got.map(Double.init), fx.f64(refEm[head]))
             XCTAssertTrue(d.exact, "\(name): emissions \(head) \(d)")
         }
 
-        // Reconciled and BeatMetre-refined grids (trimmed time) and the final grid (original time).
-        try assertGrid(XCTUnwrap(trace.reconciledGrid), fx.stages["grid_reconciled"], fx, "\(name) reconciled")
-        try assertGrid(XCTUnwrap(trace.refinedGrid), fx.stages["grid_refined"], fx, "\(name) refined")
+        // Grids: reconciled, opening beats prepended, BeatMetre-refined (trimmed time).
+        try assertGrid(XCTUnwrap(trace.reconciledGrid), fx.grid("grid_reconciled"), "\(name) reconciled")
+        try assertGrid(XCTUnwrap(trace.prependedGrid), fx.grid("grid_prepended"), "\(name) prepended")
+        let bmFeatures = try XCTUnwrap(trace.beatMetreFeatures)
+        let bmDiff = Diff(bmFeatures.values, fx.f64(st["bm_features"]["x"]).map { Float($0) })
+        XCTAssertTrue(bmDiff.exact, "\(name): BeatMetre features \(bmDiff)")
+        try assertPredictions(XCTUnwrap(trace.beatMetre), fx.beatMetrePredictions, name)
+        try assertGrid(XCTUnwrap(trace.refinedGrid), fx.grid("grid_refined"), "\(name) refined")
+
+        // Model 2: onsets, lead shift, effective grid, staves, stitched Pass-2 heads, durations.
+        let m2 = try XCTUnwrap(trace.noteRefiner)
+        let od = st["m2_onset_decode"]
+        XCTAssertEqual(m2.onsets.onsetBeats, fx.f64(od["onset_beats"]), "\(name): raw onsets")
+        XCTAssertEqual(m2.onsets.isGrace, fx.f64(od["is_grace"]).map { $0 != 0 }, "\(name): grace notes")
+        XCTAssertEqual(m2.onsets.onsetClasses, fx.f64(od["onset_classes"]).map { Int($0) }, "\(name): onset classes")
+        XCTAssertEqual(m2.onsets.beatIsTernary, SheetMusicFixture.beatModes(od["beat_modes"]), "\(name): beat modes")
+        let ls = st["m2_lead_shift"]
+        XCTAssertEqual(m2.leadShift.leadShift, ls["lead_shift"].int, "\(name): lead shift")
+        XCTAssertEqual(m2.leadShift.onsetBeats, fx.f64(ls["onset_beats"]), "\(name): shifted onsets")
+        XCTAssertEqual(m2.leadShift.beatIsTernary, SheetMusicFixture.beatModes(ls["beat_modes"]), "\(name): shifted beat modes")
+        assertGrid(m2.grid, fx.grid("m2_effective_grid"), "\(name) effective")
+        XCTAssertEqual(m2.staffIDs, fx.f64(st["m2_staves"]["staff_ids"]).map { Int($0) }, "\(name): staves")
+        XCTAssertEqual(m2.keyFifths, st["m2_key"]["fifths"].int, "\(name): Pass-2 key")
+        XCTAssertEqual(m2.keyMode, st["m2_key"]["mode"].string, "\(name): Pass-2 mode")
+        let vin = st["m2_voices_in"]
+        XCTAssertTrue(Diff(m2.pass2.voiceSpec, fx.f64(vin["acc_v_spec"])).exact, "\(name): voice spec")
+        XCTAssertTrue(Diff(m2.pass2.voiceLookbackLogp.map(Double.init), fx.f64(vin["voice_lookback_logp"])).exact,
+                      "\(name): voice look-back")
+        let du = st["m2_durations"]
+        XCTAssertEqual(du["kwargs"]["offset_semantics"].double, fx.offsets.semantics, "\(name): duration decoder input mode")
+        XCTAssertEqual(m2.durations.durationQuarters, fx.f64(du["duration_quarters"]), "\(name): durations")
+        XCTAssertEqual(m2.durations.isGrace, fx.f64(du["is_grace"]).map { $0 != 0 }, "\(name): duration grace notes")
+        XCTAssertEqual(m2.durations.classes, fx.f64(du["classes"]).map { Int($0) }, "\(name): duration classes")
+        XCTAssertEqual(m2.qnotes, SheetMusicFixture.qnotes(vin["qnotes"]), "\(name): notes before voices")
+
+        // The returned grid: the effective grid in recording time.
+        assertGrid(result.grid, fx.grid("grid_final"), "\(name) final")
         let g = result.grid
         XCTAssertEqual(g.beatsSec, e["beats_sec"].array.map(\.double), "\(name): beat times")
         XCTAssertEqual(g.beatConfidences, e["beat_confidences"].array.map(\.double), "\(name): beat confidences")
@@ -282,17 +494,16 @@ final class SheetMusicTests: XCTestCase {
         // Key, tempo and metre sections, scale probabilities.
         XCTAssertEqual(result.keyFifths, e["key_fifths"].int, "\(name): key")
         XCTAssertEqual(result.keyMode, e["key_mode"].string, "\(name): mode")
-        XCTAssertEqual(result.keySegments, e["key_segments"].array.map {
-            KeySegment(startBar: $0[0].int, endBar: $0[1].int, fifths: $0[2].int, mode: $0[3].string)
-        }, "\(name): key segments")
-        XCTAssertEqual(result.tempoSegments, e["tempo_segments"].array.map {
-            TempoSegment(startBar: $0[0].int, endBar: $0[1].int, bpm: $0[2].double)
-        }, "\(name): tempo segments")
+        XCTAssertEqual(result.keySegments, SheetMusicFixture.keySegments(e["key_segments"]), "\(name): key segments")
+        XCTAssertEqual(result.keySegments, SheetMusicFixture.keySegments(st["key_segments"]["segments"]), "\(name): key segments stage")
+        XCTAssertEqual(result.tempoSegments, SheetMusicFixture.tempoSegments(e["tempo_segments"]), "\(name): tempo segments")
+        XCTAssertEqual(result.tempoSegments, SheetMusicFixture.tempoSegments(st["tempo_segments"]), "\(name): tempo segments stage")
         XCTAssertEqual(result.metreQPBSegments.map { [Double($0.startBar), Double($0.endBar), $0.quartersPerBeat] },
                        e["metre_qpb_segments"].array.map { $0.array.map(\.double) }, "\(name): metre quarters per beat")
         XCTAssertEqual(result.trimOffsetSec, e["trim_offset_sec"].double, "\(name): trim offset")
         XCTAssertEqual(result.scaleProbs.map(Double.init), e["scale_probs"].array.map(\.double), "\(name): scale probabilities")
         XCTAssertEqual(result.pickupQuarters, e["pickup_quarters"].double, "\(name): pickup quarters")
+        XCTAssertTrue(result.pinnedKeys.isEmpty)
 
         // Every note field.
         let expectedNotes = e["notes"].array
@@ -318,36 +529,55 @@ final class SheetMusicTests: XCTestCase {
             check("under_pedal", n.underPedal == en["under_pedal"].bool)
             check("is_grace", n.isGrace == en["is_grace"].bool)
         }
-        print("[SheetMusic] \(name) notes=\(result.notes.count) beats=\(g.beatsSec.count) bars=\(g.downbeatIndices.count) ts=\(g.timeSignature) key=\(result.keySegments.map { "\($0.fifths) \($0.mode) @\($0.startBar)" }) note mismatches: \(mismatches.sorted { $0.key < $1.key })")
+        XCTAssertEqual(result.notes.map(\.voice), st["m2_voices"].array.map(\.int), "\(name): voices stage")
+        XCTAssertEqual(result.notes.map { [$0.step, "\($0.alter)", "\($0.octave)"] },
+                       st["m2_spelling_ps13"]["spellings"].array.map { [$0[0].string, "\($0[1].int)", "\($0[2].int)"] },
+                       "\(name): ps13 spelling stage")
+        print("[SheetMusic] \(name) replay \(elapsed) notes=\(result.notes.count) beats=\(g.beatsSec.count) bars=\(g.downbeatIndices.count) pickup=\(g.pickupBeats) ts=\(g.timeSignature) key=\(result.keySegments.map { "\($0.fifths) \($0.mode) @\($0.startBar)" }) lead=\(m2.leadShift.leadShift) note mismatches: \(mismatches.sorted { $0.key < $1.key })")
         XCTAssertTrue(mismatches.isEmpty, "\(name): note field mismatches \(mismatches)")
 
-        XCTAssertEqual(result.pedalLines, e["pedal_lines"].array.map {
-            PedalLine(onsetBeat: $0["onset_beat"].double, offsetBeat: $0["offset_beat"].double,
-                      onsetQuarter: $0["onset_quarter"].double, offsetQuarter: $0["offset_quarter"].double)
-        }, "\(name): pedal lines")
+        XCTAssertEqual(result.pedalLines, SheetMusicFixture.pedalLines(e["pedal_lines"]), "\(name): pedal lines")
+        XCTAssertEqual(result.pedalLines, SheetMusicFixture.pedalLines(st["pedal_lines"]["lines"]), "\(name): pedal lines stage")
+        XCTAssertEqual(MusicXMLWriter.estimateClefSegments(for: result), SheetMusicFixture.clefSegments(st["clef_segments"]),
+                       "\(name): clef segments")
 
         // MusicXML: byte-identical to the Python writer, and structurally valid.
         let xml = MusicXMLWriter.document(for: result)
         try writeArtifact(xml, name: "\(name).musicxml")
-        if xml != fx.expectedMusicXML {
-            let a = xml.split(separator: "\n", omittingEmptySubsequences: false)
-            let b = fx.expectedMusicXML.split(separator: "\n", omittingEmptySubsequences: false)
-            let first = zip(a, b).enumerated().first { $0.element.0 != $0.element.1 }
-            XCTFail("\(name): MusicXML differs (\(a.count) vs \(b.count) lines); first difference at line \((first?.offset ?? min(a.count, b.count)) + 1): \(first.map { "'\($0.element.0)' vs '\($0.element.1)'" } ?? "length")")
-        }
+        assertSameDocument(xml, fx.expectedMusicXML, name)
         try assertValidMusicXML(xml, name: name)
     }
 
-    /// A grid equals a recorded `BeatGridV2` (`stages.json` or `locks.json`) exactly.
-    private func assertGrid(_ g: BeatGrid, _ ref: JSONValue, _ fx: SheetMusicFixture?, _ label: String) {
-        let beats = fx.map { $0.f64(ref["beats_sec"]) } ?? ref["beats_sec"].array.map(\.double)
-        let confidences = fx.map { $0.f64(ref["beat_confidences"]) } ?? ref["beat_confidences"].array.map(\.double)
-        XCTAssertEqual(g.beatsSec, beats, "\(label): beat times")
-        XCTAssertEqual(g.beatConfidences, confidences, "\(label): beat confidences")
-        XCTAssertEqual(g.downbeatIndices, ref["downbeat_indices"].array.map(\.int), "\(label): downbeats")
-        XCTAssertEqual(g.metreSegments, SheetMusicFixture.segments(ref["metre_segments"]), "\(label): metre segments")
-        XCTAssertEqual(g.pickupBeats, ref["pickup_beats"].int, "\(label): pickup")
-        XCTAssertEqual(g.tempoBPMMedian, ref["tempo_bpm_median"].double, "\(label): tempo")
+    private func assertSameDocument(_ xml: String, _ expected: String, _ name: String) {
+        guard xml != expected else { return }
+        let a = xml.split(separator: "\n", omittingEmptySubsequences: false)
+        let b = expected.split(separator: "\n", omittingEmptySubsequences: false)
+        let first = zip(a, b).enumerated().first { $0.element.0 != $0.element.1 }
+        XCTFail("\(name): MusicXML differs (\(a.count) vs \(b.count) lines); first difference at line \((first?.offset ?? min(a.count, b.count)) + 1): \(first.map { "'\($0.element.0)' vs '\($0.element.1)'" } ?? "length")")
+    }
+
+    /// A grid equals a recorded `BeatGridV2` exactly, including the numeric entries of its debug dict.
+    private func assertGrid(_ g: BeatGrid, _ ref: BeatGrid, _ label: String, debug: Bool = true) {
+        XCTAssertTrue(Diff(g.beatsSec, ref.beatsSec).exact, "\(label): beat times \(Diff(g.beatsSec, ref.beatsSec))")
+        XCTAssertEqual(g.beatConfidences, ref.beatConfidences, "\(label): beat confidences")
+        XCTAssertEqual(g.downbeatIndices, ref.downbeatIndices, "\(label): downbeats")
+        XCTAssertEqual(g.metreSegments, ref.metreSegments, "\(label): metre segments")
+        XCTAssertEqual(g.pickupBeats, ref.pickupBeats, "\(label): pickup")
+        XCTAssertEqual(g.tempoBPMMedian, ref.tempoBPMMedian, "\(label): tempo")
+        if debug {
+            XCTAssertTrue(sameDebug(g.debug, ref.debug),
+                          "\(label): debug \(g.debug.sorted { $0.key < $1.key }) vs \(ref.debug.sorted { $0.key < $1.key })")
+        }
+    }
+
+    private func assertPredictions(_ a: BeatMetrePredictions, _ b: BeatMetrePredictions, _ name: String) {
+        for (head, x, y) in [("downbeat_logits", a.downbeatLogits, b.downbeatLogits), ("downbeat_probs", a.downbeatProbs, b.downbeatProbs),
+                             ("grouping_logits", a.groupingLogits, b.groupingLogits), ("grouping_probs", a.groupingProbs, b.groupingProbs),
+                             ("written_ts_logits", a.writtenTSLogits, b.writtenTSLogits),
+                             ("written_ts_probs", a.writtenTSProbs, b.writtenTSProbs),
+                             ("octave_logits", a.octaveLogits, b.octaveLogits), ("octave_probs", a.octaveProbs, b.octaveProbs)] {
+            XCTAssertTrue(Diff(x, y).exact, "\(name): BeatMetre \(head) \(Diff(x, y))")
+        }
     }
 
     /// Writes test output next to the other test artefacts so it can be checked with the Python validator.
@@ -359,23 +589,482 @@ final class SheetMusicTests: XCTestCase {
         print("[SheetMusic] wrote \(url.path)")
     }
 
+    // MARK: - Stage parity (each stage on its recorded inputs)
+
+    /// Model 1 stitching, the Rust DP (C ABI v4) and its grid, and the opening-beat prepend.
+    func testStageReconciler() throws {
+        let cal = try calibration()
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            let st = fx.stages
+            let totalFrames = fx.f64Shape(st["m1_frames"]["x"])[0]
+            let stitched = BeatTrackerStitching.stitch(fx.windows("m1").map { ($0["start_frame"].int, fx.m1Outputs($0)) },
+                                                       totalFrames: totalFrames, calibration: cal)
+            let recorded = fx.emissions
+            for (head, a, b) in [("event_probs", stitched.eventProbs, recorded.eventProbs), ("ibi_probs", stitched.ibiProbs, recorded.ibiProbs),
+                                 ("subbeat_probs", stitched.subbeatProbs, recorded.subbeatProbs),
+                                 ("ts_change_probs", stitched.tsChangeProbs, recorded.tsChangeProbs),
+                                 ("written_ts_logits", stitched.writtenTSLogits, recorded.writtenTSLogits)] {
+                XCTAssertTrue(Diff(a, b).exact, "\(name): stitched \(head) \(Diff(a, b))")
+            }
+
+            // The DP gets the emissions and exactly the calibrated config.
+            let dpRef = st["reconciler_dp"]
+            let c = dpRef["config"]
+            let cfg = try Reconciler.dpConfig(cal.reconciler)
+            XCTAssertEqual(c.keys.count, 19)
+            XCTAssertEqual([Int(cfg.max_candidates_per_5min), Int(cfg.candidate_block_size), Int(cfg.beam_width),
+                            Int(cfg.tempo_band_min_bin), Int(cfg.tempo_band_max_bin), Int(cfg.max_ibi_delta_bins),
+                            Int(cfg.global_phase_align)],
+                           [c["max_candidates_per_5min"].int, c["candidate_block_size"].int, c["beam_width"].int,
+                            c["tempo_band_min_bin"].int, c["tempo_band_max_bin"].int, c["max_ibi_delta_bins"].int,
+                            c["global_phase_align"].bool ? 1 : 0], "\(name): DP config")
+            XCTAssertEqual([cfg.ibi_weight, cfg.grouping_weight, cfg.huber_weight, cfg.huber_delta_bins, cfg.fermata_cost,
+                            cfg.metre_change_cost, cfg.event_logodds_scale, cfg.downbeat_bonus, cfg.phase_weight,
+                            cfg.phase_resync_cost, cfg.rubato_extra_cost, cfg.subbeat_weight],
+                           ["ibi_weight", "grouping_weight", "huber_weight", "huber_delta_bins", "fermata_cost", "metre_change_cost",
+                            "event_logodds_scale", "downbeat_bonus", "phase_weight", "phase_resync_cost", "rubato_extra_cost",
+                            "subbeat_weight"].map { c[$0].double }, "\(name): DP config")
+            let dp = try Reconciler.runDP(recorded, calibration: cal, locks: [])
+            XCTAssertEqual(dp.beatsSec, fx.f64(dpRef["beats_sec"]), "\(name): DP beats")
+            XCTAssertEqual(dp.beatConfidences, fx.f64(dpRef["beat_confs"]), "\(name): DP confidences")
+            XCTAssertEqual(dp.downbeatIndices, dpRef["downbeat_indices"].array.map(\.int), "\(name): DP downbeats")
+            XCTAssertEqual(dp.barGroupings, dpRef["bar_groupings"].array.map(\.int), "\(name): DP groupings")
+            XCTAssertEqual(dp.dpScore, dpRef["dp_score"].double, "\(name): DP score")
+            XCTAssertEqual(dp.numCandidates, dpRef["num_candidates"].int, "\(name): DP candidates")
+
+            let reconciled = try Reconciler.reconcile(recorded, calibration: cal)
+            assertGrid(reconciled, fx.grid("grid_reconciled"), "\(name) reconciled")
+            let kw = st["grid_prepended"]["kwargs"]
+            let prepended = Reconciler.prependOpeningBeats(
+                fx.grid("grid_reconciled"), notes: fx.workNotes, locks: [], triggerTolBeats: kw["trigger_tol_beats"].double,
+                minTriggerSec: kw["min_trigger_sec"].double, stopTolBeats: kw["stop_tol_beats"].double, maxPrepend: kw["max_prepend"].int)
+            assertGrid(prepended, fx.grid("grid_prepended"), "\(name) prepended")
+            XCTAssertEqual(prepended.beatsSec.count - reconciled.beatsSec.count, st["grid_prepended"]["prepended_beats"].int)
+            XCTAssertEqual(Reconciler.prependOpeningBeats(reconciled, notes: fx.workNotes).beatsSec, prepended.beatsSec,
+                           "\(name): the defaults are the recorded keywords")
+        }
+        // `pickup_4_4` covers the prepend.
+        XCTAssertEqual(try SheetMusicFixture.load("pickup_4_4").stages["grid_prepended"]["prepended_beats"].int, 1)
+    }
+
+    /// A user beat lock at the first beat keeps the opening beats as the user has them.
+    func testOpeningBeatsAreNotPrependedBeforeALockedBeat() throws {
+        let fx = try SheetMusicFixture.load("pickup_4_4")
+        let reconciled = fx.grid("grid_reconciled")
+        XCTAssertGreaterThan(Reconciler.prependOpeningBeats(reconciled, notes: fx.workNotes).beatsSec.count, reconciled.beatsSec.count)
+        let locked = Reconciler.prependOpeningBeats(reconciled, notes: fx.workNotes, locks: [
+            ReconcilerLock(kind: .beat, timeSec: reconciled.beatsSec[0] + 0.05, endTimeSec: nil),
+        ])
+        XCTAssertEqual(locked.beatsSec, reconciled.beatsSec)
+        XCTAssertNil(locked.debug["prepended_opening_beats"])
+    }
+
+    /// BeatMetre features, windows and stitched predictions on the prepended grid, the per-beat
+    /// metre-change peaks and the refinement with the runtime configuration's keywords.
+    func testStageBeatMetre() throws {
+        let config = try calibration().beatMetreRefiner
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            let st = fx.stages
+            let grid = fx.grid("grid_prepended")
+            let m1 = fx.m1Inputs
+            XCTAssertEqual(fx.f64(st["bm_predict"]["beats_sec"]), grid.beatsSec, "\(name): BeatMetre runs on the prepended grid")
+            let features = BeatMetre.extractBeatSyncFeatures(notes: fx.workNotes, pedals: fx.workPedals, beatsSec: grid.beatsSec, m1: m1)
+            let fd = Diff(features.values, fx.f64(st["bm_features"]["x"]).map { Float($0) })
+            XCTAssertTrue(fd.exact, "\(name): BeatMetre features \(fd)")
+            XCTAssertEqual(BeatMetre.windowStarts(beatCount: grid.beatsSec.count), st["bm_predict"]["window_starts"].array.map(\.int))
+            let windows = fx.windows("bm")
+            var call = 0
+            let predictions = BeatMetre.predict(features: features) { x, mask in
+                let w = windows[min(call, windows.count - 1)]
+                call += 1
+                XCTAssertTrue(Diff(x, fx.f32(w["x_beats"])).exact && Diff(mask, fx.f32(w["valid_mask"])).exact, "\(name): BeatMetre window \(call - 1)")
+                return fx.bmOutputs(w)
+            }
+            XCTAssertEqual(call, windows.count, "\(name): BeatMetre windows")
+            assertPredictions(predictions, fx.beatMetrePredictions, name)
+
+            let rin = st["bm_refine_in"]
+            let k = rin["kwargs"]
+            XCTAssertEqual(config, BeatMetreRefinerConfig(
+                metreChangeCost: k["metre_change_cost"].double, writtenTSChangeCost: k["written_ts_change_cost"].double,
+                minDwellBars: k["min_dwell_bars"].int, boundaryBonus: k["boundary_bonus"].double,
+                strongBoundaryThresh: k["strong_boundary_thresh"].double, writtenTSMinDwellBars: k["written_ts_min_dwell_bars"].int,
+                groupingWeight: k["grouping_weight"].double, downbeatWeight: k["downbeat_weight"].double,
+                bmWTSWeight: k["bm_wts_weight"].double), "\(name): refiner keywords")
+            XCTAssertEqual(rin["called_with"].array.map(\.string), ["m1_preds"])
+            XCTAssertTrue(Diff(BeatMetre.beatTSChangePeaks(beatsSec: grid.beatsSec, m1: m1), fx.f64(rin["ts_change_peaks"])).exact,
+                          "\(name): metre-change peaks")
+            let refined = BeatMetre.refineGrid(grid, predictions: fx.beatMetrePredictions, m1: m1, config: config)
+            assertGrid(refined, fx.grid("grid_refined"), "\(name) refined")
+        }
+    }
+
+    /// Model 2 on the refined grid: grid inputs, Pass-1 windows and stitching, onset decoding, the
+    /// lead shift and effective grid, staves, Pass-2 features, windows and stitching, durations and
+    /// the quantised notes, each from its recorded inputs.
+    func testStageModel2() throws {
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            let st = fx.stages
+            let notes = fx.workNotes, pedals = fx.workPedals
+            let grid = fx.grid("grid_refined")
+            let semantics = st["m2_grid_inputs"]["kwargs"]["offset_semantics"].double
+            XCTAssertEqual(semantics, fx.offsets.semantics, "\(name): input mode")
+            let n = notes.count
+
+            let starts = NoteRefinerFeatures.windowStarts(noteCount: n)
+            XCTAssertEqual(starts, st["m2_window_starts"].array.map(\.int), "\(name): window starts")
+            let g = NoteRefinerFeatures.gridInputs(notes, grid: grid)
+            let gi = st["m2_grid_inputs"]
+            XCTAssertEqual(g.beatPos, fx.f64(gi["beat_pos"]), "\(name): beat positions")
+            XCTAssertEqual(g.beatInBar, fx.f64(gi["beat_in_bar"]), "\(name): beat in bar")
+            XCTAssertEqual(g.localIBI, fx.f64(gi["ibi"]), "\(name): local IBI")
+            XCTAssertEqual(g.groupingIDs, fx.f64(gi["grouping"]).map { Int($0) }, "\(name): groupings")
+            XCTAssertEqual(g.quartersPerBeat, fx.f64(gi["qpb"]), "\(name): quarters per beat")
+            XCTAssertEqual(g.confidence, fx.f64(gi["conf"]), "\(name): confidences")
+
+            let p1Windows = fx.windows("m2_pass1"), p2Windows = fx.windows("m2_pass2")
+            XCTAssertEqual(p1Windows.count, starts.count)
+            let x1 = starts.map { s in
+                NoteRefinerFeatures.pass1Window(notes: notes, range: s..<min(n, s + ScorerVocab.m2WindowNotes), pedals: pedals,
+                                                grid: g, offsetSemantics: semantics)
+            }
+            for (k, w) in x1.enumerated() {
+                XCTAssertTrue(Diff(w.x, fx.f32(p1Windows[k]["x"])).exact, "\(name): Pass-1 window \(k)")
+                XCTAssertEqual(w.mask, fx.f32(p1Windows[k]["valid_mask"]), "\(name): Pass-1 mask \(k)")
+            }
+            let p1 = NoteRefinerDecoding.stitchPass1(starts: starts, outputs: p1Windows.map(fx.pass1Outputs), noteCount: n)
+            let od = st["m2_onset_decode"]
+            XCTAssertEqual(p1.onsetLogits, fx.f64(od["onset_logits"]), "\(name): stitched onset logits")
+            XCTAssertEqual(p1.staffLogits, fx.f64(st["m2_staves"]["staff_logits"]), "\(name): stitched staff logits")
+
+            let allowNegative = od["kwargs"]["allow_negative_lead"].bool
+            XCTAssertTrue(allowNegative)
+            let onsets = NoteRefinerDecoding.decodeOnsets(notes: notes, beatPos: fx.f64(od["b_pos"]), onsetLogits: fx.f64(od["onset_logits"]),
+                                                          grid: grid, allowNegativeLead: allowNegative)
+            let recordedOnsets = NoteRefinerOnsets(onsetBeats: fx.f64(od["onset_beats"]), isGrace: fx.f64(od["is_grace"]).map { $0 != 0 },
+                                                   onsetClasses: fx.f64(od["onset_classes"]).map { Int($0) },
+                                                   beatIsTernary: SheetMusicFixture.beatModes(od["beat_modes"]))
+            XCTAssertEqual(onsets.onsetBeats, recordedOnsets.onsetBeats, "\(name): onsets")
+            XCTAssertEqual(onsets.isGrace, recordedOnsets.isGrace, "\(name): grace notes")
+            XCTAssertEqual(onsets.onsetClasses, recordedOnsets.onsetClasses, "\(name): onset classes")
+            XCTAssertEqual(onsets.beatIsTernary, recordedOnsets.beatIsTernary, "\(name): beat modes")
+
+            let ls = st["m2_lead_shift"]
+            let lead = NoteRefinerDecoding.applyLeadShift(recordedOnsets, grid: grid, hasBeatOrDownbeatLock: !allowNegative)
+            XCTAssertEqual(lead.leadShift, ls["lead_shift"].int, "\(name): lead shift")
+            XCTAssertEqual(lead.onsetBeats, fx.f64(ls["onset_beats"]), "\(name): shifted onsets")
+            XCTAssertEqual(lead.beatIsTernary, SheetMusicFixture.beatModes(ls["beat_modes"]), "\(name): shifted beat modes")
+            let effective = fx.grid("m2_effective_grid")
+            assertGrid(lead.grid, effective, "\(name) effective")
+            // With a beat or downbeat lock the grid stays as it is.
+            let locked = NoteRefinerDecoding.applyLeadShift(recordedOnsets, grid: grid, hasBeatOrDownbeatLock: true)
+            XCTAssertEqual(locked.leadShift, 0)
+            XCTAssertEqual(locked.grid.beatsSec, grid.beatsSec)
+
+            let shifted = fx.f64(ls["onset_beats"])
+            let sv = st["m2_staves"]
+            XCTAssertEqual(fx.f64(sv["onset_beats"]), shifted)
+            let staffIDs = NoteRefinerDecoding.decodeStaves(notes: notes, onsetBeats: shifted, staffLogits: fx.f64(sv["staff_logits"]))
+            XCTAssertEqual(staffIDs, fx.f64(sv["staff_ids"]).map { Int($0) }, "\(name): staves")
+
+            let px = st["m2_pass2_extra"]
+            XCTAssertEqual(px["grid"].string, "m2_effective_grid")
+            let extra = NoteRefinerFeatures.pass2ExtraFeatures(notes, grid: effective, onsetBeats: shifted, staffIDs: staffIDs,
+                                                               keyFifths: px["kwargs"]["key_fifths"].int, keyMode: px["kwargs"]["key_mode"].string)
+            XCTAssertTrue(Diff(extra.values, fx.f64(px["x"]).map { Float($0) }).exact, "\(name): Pass-2 extra features")
+            for (k, s) in starts.enumerated() {
+                let x2 = NoteRefinerFeatures.pass2Window(pass1X: x1[k].x, extra: extra, start: s)
+                XCTAssertTrue(Diff(x2, fx.f32(p2Windows[k]["x"])).exact, "\(name): Pass-2 window \(k)")
+                XCTAssertEqual(x1[k].mask, fx.f32(p2Windows[k]["valid_mask"]), "\(name): Pass-2 mask \(k)")
+            }
+            let p2 = NoteRefinerDecoding.stitchPass2(starts: starts, outputs: p2Windows.map(fx.pass2Outputs), noteCount: n)
+            let du = st["m2_durations"]
+            let vin = st["m2_voices_in"]
+            XCTAssertEqual(p2.durationLogits, fx.f64(du["duration_logits"]), "\(name): stitched duration logits")
+            XCTAssertEqual(p2.durationLogQ, fx.f64(du["duration_log_q"]), "\(name): stitched duration log q")
+            XCTAssertEqual(p2.voiceSpec, fx.f64(vin["acc_v_spec"]), "\(name): stitched voice spec")
+            XCTAssertEqual(p2.voiceLookbackLogp.map(Double.init), fx.f64(vin["voice_lookback_logp"]), "\(name): stitched look-back")
+
+            XCTAssertEqual(du["grid"].string, "m2_effective_grid")
+            XCTAssertEqual(SheetMusicFixture.pedals(du["pedals"]), pedals, "\(name): the duration decoder gets the work pedals")
+            let durations = NoteRefinerDecoding.decodeDurations(
+                notes: notes, grid: effective, onsetBeats: fx.f64(du["onset_beats"]), staffIDs: staffIDs,
+                durationLogits: fx.f64(du["duration_logits"]), durationLogQ: fx.f64(du["duration_log_q"]),
+                isGrace: fx.f64(du["is_grace_in"]).map { $0 != 0 }, pedals: pedals, offsetSemantics: du["kwargs"]["offset_semantics"].double)
+            XCTAssertEqual(durations.durationQuarters, fx.f64(du["duration_quarters"]), "\(name): durations")
+            XCTAssertEqual(durations.isGrace, fx.f64(du["is_grace"]).map { $0 != 0 }, "\(name): duration grace notes")
+            XCTAssertEqual(durations.classes, fx.f64(du["classes"]).map { Int($0) }, "\(name): duration classes")
+
+            let qnotes = NoteRefinerDecoding.quantizedNotes(notes: notes, pedals: pedals, lead: lead, staffIDs: staffIDs, durations: durations)
+            XCTAssertEqual(qnotes, SheetMusicFixture.qnotes(vin["qnotes"]), "\(name): notes before voices")
+            XCTAssertEqual(vin["kwargs"]["beam_width"].int, 6)
+        }
+        XCTAssertEqual(try SheetMusicFixture.load("lead_in_4_4").stages["m2_lead_shift"]["lead_shift"].int, 1, "lead_in_4_4 covers the lead shift")
+    }
+
+    /// Voices, key segments (with the silence-gap sections), per-note keys, ps13 spelling and pedal lines.
+    func testStageVoicesKeysAndSpelling() throws {
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            let st = fx.stages
+            let vin = st["m2_voices_in"]
+            var voiced = SheetMusicFixture.qnotes(vin["qnotes"])
+            VoiceDecoding.assignVoicesStructured(&voiced, vSpec: fx.f64(vin["acc_v_spec"]),
+                                                 voiceLookbackLogp: fx.f64(vin["voice_lookback_logp"]).map { Float($0) },
+                                                 beamWidth: vin["kwargs"]["beam_width"].int)
+            let voices = st["m2_voices"].array.map(\.int)
+            XCTAssertEqual(voiced.map(\.voice), voices, "\(name): voices")
+
+            var notes = SheetMusicFixture.qnotes(vin["qnotes"])
+            for i in notes.indices { notes[i].voice = voices[i] }
+            let ks = st["key_segments"]
+            let kw = ks["kwargs"]
+            let segments = KeyEstimation.keySegments(
+                notes, initialKey: (ks["initial_key"][0].int, ks["initial_key"][1].string), minSegmentBars: kw["min_segment_bars"].int,
+                switchPenalty: kw["switch_penalty"].double, relModePenalty: kw["rel_mode_penalty"].double,
+                globalPriorWeight: kw["global_prior_weight"].double, silenceBreakSec: kw["silence_break_sec"].double)
+            let recordedSegments = SheetMusicFixture.keySegments(ks["segments"])
+            XCTAssertEqual(segments, recordedSegments, "\(name): key segments")
+            XCTAssertEqual(ks["initial_key"][0].int, st["m2_key"]["fifths"].int)
+
+            // The calls: the whole piece, then one per section when the silence-gap split fires.
+            let calls = ks["calls"].array
+            XCTAssertEqual(calls[0]["depth"].int, 0)
+            XCTAssertEqual(calls[0]["measures"].array.map(\.int), notes.map(\.measure))
+            let numBars = max(notes.map { max(0, $0.measure - 1) }.max()! + 1, 1)
+            let sections = KeyEstimation.silenceSections(notes, numBars: numBars, silenceBreakSec: kw["silence_break_sec"].double)
+            let sectionCalls = calls.filter { $0["depth"].int == 1 }
+            XCTAssertEqual(sectionCalls.count, sections.count > 1 ? sections.count : 0, "\(name): silence-gap sections")
+            if sections.count > 1 {
+                for (call, section) in zip(sectionCalls, sections) {
+                    let ck = call["kwargs"]
+                    XCTAssertEqual(call["measures"].array.map(\.int), section.notes.map(\.measure))
+                    XCTAssertEqual(ck["num_bars"].int, section.endBar - section.startBar)
+                    let initial: (fifths: Int, mode: String)? = call["initial_key"].isNull
+                        ? nil : (call["initial_key"][0].int, call["initial_key"][1].string)
+                    XCTAssertEqual(KeyEstimation.keySegments(
+                        section.notes, initialKey: initial, numBars: ck["num_bars"].int, minSegmentBars: ck["min_segment_bars"].int,
+                        switchPenalty: ck["switch_penalty"].double, relModePenalty: ck["rel_mode_penalty"].double,
+                        globalPriorWeight: ck["global_prior_weight"].double, silenceBreakSec: ck["silence_break_sec"].double),
+                                   SheetMusicFixture.keySegments(call["segments"]), "\(name): section key segments")
+                }
+            }
+
+            let ps = st["m2_spelling_ps13"]
+            let noteKFs: [Int]? = ps["note_key_fifths"].isNull ? nil : ps["note_key_fifths"].array.map(\.int)
+            if st.has("note_key_fifths") {
+                let kfs = KeyEstimation.keyFifthsForNotes(notes, segments: recordedSegments, defaultFifths: recordedSegments[0].fifths)
+                XCTAssertEqual(kfs, st["note_key_fifths"].array.map(\.int), "\(name): note keys")
+                XCTAssertEqual(kfs, noteKFs)
+            } else {
+                XCTAssertEqual(recordedSegments.count, 1)
+                XCTAssertNil(noteKFs)
+            }
+            let pk = ps["kwargs"]
+            let spelled = PitchSpeller.spell(ps["pitches"].array.map(\.int), keyFifths: pk["key_fifths"].int, noteKeyFifths: noteKFs,
+                                             kPre: pk["k_pre"].int, kPost: pk["k_post"].int, keyPriorWeight: pk["key_prior_weight"].double)
+            let recordedSpellings = ps["spellings"].array.map { PitchSpelling(step: $0[0].string, alter: $0[1].int, octave: $0[2].int) }
+            XCTAssertEqual(spelled, recordedSpellings, "\(name): ps13 spelling")
+            // The pipeline step: segments, then ps13 in their keys.
+            let key = PitchSpeller.spellWithKeySegments(&notes, keyFifths: st["m2_key"]["fifths"].int, keyMode: st["m2_key"]["mode"].string)
+            XCTAssertEqual(key.segments, recordedSegments)
+            XCTAssertEqual(key.noteKeyFifths, noteKFs)
+            XCTAssertEqual(notes.map { PitchSpelling(step: $0.step, alter: $0.alter, octave: $0.octave) }, recordedSpellings)
+
+            let pl = st["pedal_lines"]
+            XCTAssertEqual(SheetMusicFixture.pedals(pl["pedals"]), fx.workPedals)
+            XCTAssertEqual(PedalLines.simplify(fx.workPedals, grid: fx.grid("m2_effective_grid"),
+                                               minDurationSec: pl["kwargs"]["min_duration_sec"].double,
+                                               mergeGapSec: pl["kwargs"]["merge_gap_sec"].double),
+                           SheetMusicFixture.pedalLines(pl["lines"]), "\(name): pedal lines")
+        }
+        let sections = try SheetMusicFixture.load("sections_4_4")
+        XCTAssertEqual(sections.stages["key_segments"]["calls"].array.filter { $0["depth"].int == 1 }.count, 2,
+                       "sections_4_4 covers the silence-gap split")
+        XCTAssertTrue(sections.stages["m2_voices"].array.contains { $0.int == 2 }, "and a second voice")
+    }
+
+    /// Tempo segments of the effective grid, automatic clefs and the MusicXML bytes from the
+    /// recorded `ScoreResult`.
+    func testStageTempoClefsAndMusicXML() throws {
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            XCTAssertEqual(MusicXMLWriter.estimateTempoSegments(fx.grid("m2_effective_grid")),
+                           SheetMusicFixture.tempoSegments(fx.stages["tempo_segments"]), "\(name): tempo segments")
+            let result = fx.expectedResult
+            let clefs = MusicXMLWriter.estimateClefSegments(for: result)
+            XCTAssertEqual(clefs, SheetMusicFixture.clefSegments(fx.stages["clef_segments"]), "\(name): clefs")
+            let xml = MusicXMLWriter.document(for: result)
+            assertSameDocument(xml, fx.expectedMusicXML, name)
+            XCTAssertEqual(try MusicXMLWriter.document(for: result, clefSegments: clefs), xml, "\(name): explicit clefs equal to the estimate")
+            // Printed measures are the grid's bars: every note's measure is the one it is printed in.
+            let layout = MusicXMLWriter.buildLayout(result)
+            let printed = MusicXMLWriter.PrintedMeasures(grid: result.grid, pickupQuarters: result.pickupQuarters,
+                                                         lastQuarter: result.notes.map(\.onsetQuarter).max() ?? 0)
+            for note in result.notes {
+                let measure = layout.measureAndOffset(MusicXMLWriter.divs(note.onsetQuarter)).measure
+                XCTAssertEqual(printed.bar(atQuarter: note.onsetQuarter), max(0, measure - 1), "\(name): note \(note.id)")
+                XCTAssertEqual(note.measure, measure, "\(name): note \(note.id) is printed in its grid bar")
+            }
+        }
+        // Pickups print as measure 0.
+        for name in ["pickup_4_4", "lead_in_4_4"] {
+            let xml = try SheetMusicFixture.load(name).expectedMusicXML
+            XCTAssertTrue(xml.contains("<measure number=\"0\" implicit=\"yes\">"), "\(name): pickup measure")
+        }
+    }
+
+    // MARK: - Runtime configuration
+
+    /// The bundled `MidiToScoreRuntimeConfig.json` is upstream's v0.3.0 `runtime_config.json`.
+    func testRuntimeConfigurationLoads() throws {
+        let cal = try calibration()
+        XCTAssertEqual(cal.event_temp, 1.0)
+        XCTAssertEqual(cal.event_bias, [0.0, 1.2, 0.6])
+        XCTAssertEqual(cal.reconciler, ScorerCalibration.Reconciler(
+            max_candidates_per_5min: 2500, candidate_block_size: 4, beam_width: 32, ibi_weight: 0.65, grouping_weight: 1.2,
+            huber_weight: 0.5, huber_delta_bins: 1.5, fermata_cost: 4.5, metre_change_cost: 60.0, written_ts_change_cost: 18.0,
+            event_logodds_scale: 1.0, downbeat_bonus: 0.0, phase_weight: 0.8, phase_resync_cost: 9.0, tempo_band_min_bin: 0,
+            tempo_band_max_bin: 48, global_phase_align: true, max_ibi_delta_bins: 5, rubato_extra_cost: 1.0, subbeat_weight: 0.35))
+        XCTAssertEqual(cal.beatMetreRefiner, BeatMetreRefinerConfig(
+            metreChangeCost: 120.0, writtenTSChangeCost: 65.0, minDwellBars: 6, boundaryBonus: 10.0, strongBoundaryThresh: 0.25,
+            writtenTSMinDwellBars: 6, groupingWeight: 1.0, downbeatWeight: 1.2, bmWTSWeight: 0.75))
+        // A bundle without it.
+        XCTAssertThrowsError(try SheetMusicEngine.loadCalibration(bundle: Bundle(for: SheetMusicTests.self))) {
+            XCTAssertEqual($0 as? SheetMusicError, .configurationMissing)
+        }
+    }
+
+    /// A configuration for another schema, model version or network shape, or with a key missing,
+    /// is refused rather than defaulted.
+    func testRuntimeConfigurationRejectsMismatches() throws {
+        let url = try XCTUnwrap(Bundle(for: SheetMusicEngine.self).url(forResource: "MidiToScoreRuntimeConfig", withExtension: "json"))
+        let base = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        func edit(_ j: inout [String: Any], _ path: [String], _ f: (inout [String: Any]) -> Void) {
+            guard let key = path.first else { return f(&j) }
+            var inner = j[key] as! [String: Any]
+            edit(&inner, Array(path.dropFirst()), f)
+            j[key] = inner
+        }
+        func decode(_ path: [String], _ f: (inout [String: Any]) -> Void) -> Error? {
+            var j = base
+            edit(&j, path, f)
+            do {
+                _ = try JSONDecoder().decode(ScorerCalibration.self, from: JSONSerialization.data(withJSONObject: j))
+                return nil
+            } catch {
+                return error
+            }
+        }
+        func missingKey(_ error: Error?) -> String? {
+            if case DecodingError.keyNotFound(let key, _)? = error { return key.stringValue }
+            return nil
+        }
+        XCTAssertNil(decode([]) { _ in }, "the bundled file itself")
+        XCTAssertEqual(decode([]) { $0["schema_version"] = "2.0" } as? ScorerConfigurationError, .unsupportedSchema("2.0"))
+        XCTAssertEqual(decode([]) { $0["model_version"] = "v0.2.0" } as? ScorerConfigurationError, .unsupportedModelVersion("v0.2.0"))
+        XCTAssertEqual(decode(["model1"]) { $0["prior_logit_offsets"] = ["grouping": [0.1, 0.2]] } as? ScorerConfigurationError,
+                       .priorLogitOffsetsUnsupported(["grouping"]))
+        XCTAssertEqual(decode(["model1", "event_calib"]) { $0["event_bias"] = [0.0, 1.0] } as? ScorerConfigurationError,
+                       .invalidEventBias(count: 2))
+        XCTAssertEqual(decode(["models", "model1_beat_tracker"]) { $0["x_shape"] = [1, 1536, 270] } as? ScorerConfigurationError,
+                       .modelMismatch(field: "model1_beat_tracker.x_shape", found: "[1, 1536, 270]", expected: "[1, 1536, 272]"))
+        if case .modelMismatch(let field, _, _)? = decode(["models", "model2_pass2"], { $0["shared_encoder"] = true }) as? ScorerConfigurationError {
+            XCTAssertEqual(field, "model2_pass2.shared_encoder")
+        } else {
+            XCTFail("a shared Pass-2 encoder is refused")
+        }
+        if case .modelMismatch(let field, _, _)? = decode(["models", "beat_metre_transformer"], { $0["mask_shape"] = [1, 512] })
+            as? ScorerConfigurationError {
+            XCTAssertEqual(field, "beat_metre_transformer.mask_shape")
+        } else {
+            XCTFail("a BeatMetre window of another length is refused")
+        }
+        XCTAssertEqual(missingKey(decode(["model1", "reconciler_config"]) { $0["subbeat_weight"] = nil }), "subbeat_weight")
+        XCTAssertEqual(missingKey(decode(["beat_metre_refiner"]) { $0["bm_wts_weight"] = nil }), "bm_wts_weight")
+        XCTAssertNotNil(missingKey(decode(["model1"]) { $0["prior_logit_offsets"] = nil }))
+        XCTAssertNotNil(missingKey(decode([]) { $0["beat_metre_refiner"] = nil }))
+    }
+
+    // MARK: - Input contract
+
+    /// Library transcriptions (every model the app has shipped) have sustain-extended offsets; the
+    /// scorer input numbers the notes in order and gives the on/off pedal a depth of 1.
+    func testLibraryTranscriptionsAreSustainExtended() {
+        for model in [TranscriptionEngine.modelIdentifier, "v0.4.0", "phase24-80k", "phase22-100k", ""] {
+            XCTAssertEqual(SheetMusicPipeline.noteOffsets(transcriptionModel: model), .sustainExtended, model)
+        }
+        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: [
+            TranscribedNote(onset: 1, offset: 2, key: 64, velocity: 80), TranscribedNote(onset: 0.5, offset: 0.5, key: 60, velocity: 70),
+        ], pedals: [SustainPedalEvent(onset: 0.2, offset: 1.5)])
+        let input = SheetMusicPipeline.input(from: transcription, modelIdentifier: "v0.4.0")
+        XCTAssertEqual(input.offsets, .sustainExtended)
+        XCTAssertEqual(input.notes, [ScorerNote(id: "n0", onset: 0.5, offset: 0.5, pitch: 60, velocity: 70),
+                                     ScorerNote(id: "n1", onset: 1, offset: 2, pitch: 64, velocity: 80)])
+        XCTAssertEqual(input.pedals, [ScorerPedal(onset: 0.2, offset: 1.5, value: 1)])
+        XCTAssertEqual(SheetMusicPipeline.input(from: transcription, offsets: .keyRelease).offsets, .keyRelease)
+        XCTAssertEqual(NoteOffsets.keyRelease.semantics, 0.0)
+        XCTAssertEqual(NoteOffsets.sustainExtended.semantics, 1.0)
+    }
+
+    /// A key release at or before its onset sounds for 20 ms, as upstream reads key-release MIDI;
+    /// sustain-extended offsets are left to the encoders' minimum duration.
+    func testKeyReleaseAtOrBeforeTheOnsetSoundsFor20ms() {
+        let notes = [ScorerNote(id: "a", onset: 1, offset: 1, pitch: 60, velocity: 64),
+                     ScorerNote(id: "b", onset: 2, offset: 1.5, pitch: 62, velocity: 64),
+                     ScorerNote(id: "c", onset: 3, offset: 3.5, pitch: 64, velocity: 64)]
+        XCTAssertEqual(SheetMusicPipeline.scoredNotes(ScorerInput(notes: notes, pedals: [], offsets: .keyRelease)).map(\.offset),
+                       [1 + 0.02, 2 + 0.02, 3.5])
+        XCTAssertEqual(SheetMusicPipeline.scoredNotes(ScorerInput(notes: notes, pedals: [], offsets: .sustainExtended)), notes)
+    }
+
+    /// The input's offset semantics reach the Model 1 frame features (channel 179) and the Model 2
+    /// note features (column 24): a key-release fixture scored as sustain-extended differs exactly there.
+    func testNoteOffsetsReachTheFeatures() throws {
+        let fx = try SheetMusicFixture.load("waltz_3_4_fr")
+        XCTAssertEqual(fx.offsets, .keyRelease)
+        for offsets in [NoteOffsets.keyRelease, .sustainExtended] {
+            var input = fx.scorerInput
+            input.offsets = offsets
+            let runner = ReplayRunner(fx)
+            let trace = SheetMusicTrace()
+            _ = try SheetMusicPipeline.score(input, title: fx.title, calibration: calibration(), runner: runner, trace: trace)
+            let frames = try XCTUnwrap(trace.beatTrackerFeatures)
+            XCTAssertTrue((0..<frames.rows).allSatisfy { frames.values[$0 * frames.cols + 179] == Float(offsets.semantics) })
+            let pass1 = try XCTUnwrap(runner.received["m2_pass1"])
+            XCTAssertFalse(pass1.isEmpty)
+            for window in pass1 {
+                for row in 0..<ScorerVocab.m2WindowNotes where window.mask[row] > 0.5 {
+                    XCTAssertEqual(window.x[row * ScorerVocab.m2Pass1Dim + 24], Float(offsets.semantics))
+                }
+            }
+            let m1Diffs = runner.inputDiffs.filter { $0.hasPrefix("m1[") }
+            if offsets == .keyRelease {
+                XCTAssertEqual(runner.inputDiffs, [], "the reference's input mode")
+            } else {
+                XCTAssertFalse(m1Diffs.isEmpty, "sustain-extended features are not the key-release ones")
+            }
+        }
+    }
+
     // MARK: - Reconciler locks
 
     func testReconcilerABIVersion() throws {
-        XCTAssertEqual(Reconciler.requiredABIVersion, 3)
+        XCTAssertEqual(Reconciler.requiredABIVersion, 4)
         XCTAssertNoThrow(try Reconciler.checkABIVersion())
     }
 
-    /// User locks (`ReconcilerLock`, the hooks for a later correction UI) reach the Rust reconciler
-    /// through the v3 C ABI: on the recorded emissions, every lock case gives the grid
+    /// User locks (`ReconcilerLock`, from the correction UI) reach the Rust reconciler through the v4
+    /// C ABI: on the recorded emissions, every lock case gives the grid
     /// `reconcile_beats_semi_markov(emissions, locks)` gives in Python.
     func testReconcilerLocksMatchReference() throws {
         let cases = try SheetMusicFixture.json("locks.json").array
         XCTAssertEqual(cases.count, 24)
-        var emissions: [String: BeatEmissions] = [:]
         for c in cases {
             let name = c["fixture"].string
-            if emissions[name] == nil { emissions[name] = try replayedEmissions(name) }
             let locks = c["locks"].array.map { l -> ReconcilerLock in
                 let kind: ReconcilerLock.Kind
                 switch l["kind"].string {
@@ -387,8 +1076,12 @@ final class SheetMusicTests: XCTestCase {
                 }
                 return ReconcilerLock(kind: kind, timeSec: l["time_sec"].double, endTimeSec: l["end_time_sec"].optionalDouble)
             }
-            let grid = try Reconciler.reconcile(XCTUnwrap(emissions[name]), calibration: calibration(), locks: locks)
-            assertGrid(grid, c, nil, "\(name) \(c["name"].string)")
+            let grid = try Reconciler.reconcile(SheetMusicFixture.load(name).emissions, calibration: calibration(), locks: locks)
+            var expected = BeatGrid(beatsSec: c["beats_sec"].array.map(\.double), downbeatIndices: c["downbeat_indices"].array.map(\.int),
+                                    metreSegments: SheetMusicFixture.segments(c["metre_segments"]), pickupBeats: c["pickup_beats"].int,
+                                    tempoBPMMedian: c["tempo_bpm_median"].double, beatConfidences: c["beat_confidences"].array.map(\.double))
+            expected.debug = SheetMusicFixture.debug(c["debug"])
+            assertGrid(grid, expected, "\(name) \(c["name"].string)")
         }
     }
 
@@ -396,7 +1089,7 @@ final class SheetMusicTests: XCTestCase {
     /// whole-piece 3-sim grouping lock gives bars of 3, and a downbeat lock on beat 1 makes it a
     /// one-beat pickup.
     func testGroupingAndDownbeatLocksChangeTheGrid() throws {
-        let em = try replayedEmissions("fixture")
+        let em = try SheetMusicFixture.load("fixture").emissions
         let free = try Reconciler.reconcile(em, calibration: calibration())
         XCTAssertEqual(free.beatsSec.count, 40)
         XCTAssertEqual(free.downbeatIndices.first, 0)
@@ -425,27 +1118,18 @@ final class SheetMusicTests: XCTestCase {
         let fx = try SheetMusicFixture.load("modulation_4_4")
         let models = try CoreMLScoreModels(computeUnits: .cpuOnly, bundle: Bundle(for: SheetMusicEngine.self))
         let trace = SheetMusicTrace()
-        let result = try SheetMusicPipeline.score(notes: fx.notes, pedals: fx.pedals, title: fx.title, calibration: calibration(),
-                                                  runner: models, locks: [ReconcilerLock(kind: .grouping(1), timeSec: 0, endTimeSec: nil)],
-                                                  trace: trace)
-        let reconciled = try XCTUnwrap(trace.reconciledGrid)
+        let result = try SheetMusicPipeline.score(fx.scorerInput, title: fx.title, calibration: calibration(), runner: models,
+                                                  locks: [ReconcilerLock(kind: .grouping(1), timeSec: 0, endTimeSec: nil)], trace: trace)
+        let prepended = try XCTUnwrap(trace.prependedGrid)
         let refined = try XCTUnwrap(trace.refinedGrid)
         XCTAssertGreaterThan(try XCTUnwrap(trace.trimOffsetSec), 0, "the modulation fixture starts after a silence")
-        XCTAssertEqual(reconciled.metreSegments.map(\.pulseGroupingID), [1])
-        XCTAssertEqual(refined.beatsSec, reconciled.beatsSec)
-        XCTAssertEqual(refined.downbeatIndices, reconciled.downbeatIndices)
-        XCTAssertEqual(refined.metreSegments, reconciled.metreSegments)
+        XCTAssertEqual(prepended.metreSegments.map(\.pulseGroupingID), [1])
+        XCTAssertNil(trace.beatMetre, "BeatMetre does not run on a locked metre")
+        XCTAssertEqual(refined.beatsSec, prepended.beatsSec)
+        XCTAssertEqual(refined.downbeatIndices, prepended.downbeatIndices)
+        XCTAssertEqual(refined.metreSegments, prepended.metreSegments)
         XCTAssertEqual(result.grid.metreSegments.map(\.pulseGroupingID), [1])
         XCTAssertTrue(result.grid.metreSegments.allSatisfy { $0.beatsPerBar == 3 })
-    }
-
-    /// The stitched Model 1 emissions of a fixture (the input of the reconciler).
-    private func replayedEmissions(_ name: String) throws -> BeatEmissions {
-        let fx = try SheetMusicFixture.load(name)
-        let trace = SheetMusicTrace()
-        _ = try SheetMusicPipeline.score(notes: fx.notes, pedals: fx.pedals, title: fx.title, calibration: calibration(),
-                                         runner: ReplayRunner(fx), trace: trace)
-        return try XCTUnwrap(trace.emissions)
     }
 
     // MARK: - Unit checks
@@ -481,7 +1165,8 @@ final class SheetMusicTests: XCTestCase {
     }
 
     func testEmptyTranscriptionIsRejected() throws {
-        XCTAssertThrowsError(try SheetMusicPipeline.score(notes: [], pedals: [], title: "", calibration: calibration(),
+        XCTAssertThrowsError(try SheetMusicPipeline.score(ScorerInput(notes: [], pedals: [], offsets: .sustainExtended), title: "",
+                                                          calibration: calibration(),
                                                           runner: ReplayRunner(try SheetMusicFixture.load("fixture")))) {
             XCTAssertEqual($0 as? SheetMusicError, .noNotes)
         }
@@ -509,7 +1194,7 @@ final class SheetMusicTests: XCTestCase {
                 }
             }
         }
-        // A finite zero or negative duration stays on the encoders' minimum-duration path.
+        // A finite zero or negative duration is accepted (see `scoredNotes`).
         XCTAssertNoThrow(try SheetMusicPipeline.validate(notes: [note(2, 1), note(1, 1)], pedals: []))
     }
 
@@ -615,18 +1300,18 @@ final class SheetMusicTests: XCTestCase {
         for name in SheetMusicFixture.names {
             let fx = try SheetMusicFixture.load(name)
             let started = ContinuousClock.now
-            let result = try SheetMusicPipeline.score(notes: fx.notes, pedals: fx.pedals, title: fx.title,
-                                                      calibration: calibration(), runner: models)
+            let result = try SheetMusicPipeline.score(fx.scorerInput, title: fx.title, calibration: calibration(), runner: models)
             let elapsed = ContinuousClock.now - started
             let e = fx.expected
             let expectedNotes = e["notes"].array
-            XCTAssertEqual(result.grid.beatsSec.count, e["beats_sec"].array.count, "\(name): beats")
-            XCTAssertEqual(result.grid.downbeatIndices.count, e["downbeat_indices"].array.count, "\(name): bars")
+            XCTAssertEqual(result.grid.beatsSec.count, e["beats_sec"].array.count, "\(label) \(name): beats")
+            XCTAssertEqual(result.grid.downbeatIndices.count, e["downbeat_indices"].array.count, "\(label) \(name): bars")
+            XCTAssertEqual(result.grid.pickupBeats, e["pickup_beats"].int, "\(label) \(name): pickup")
             XCTAssertEqual(result.grid.metreSegments.map(\.timeSignature.description),
-                           e["metre_segments"].array.map { $0["time_signature"].string }, "\(name): time signatures")
+                           e["metre_segments"].array.map { $0["time_signature"].string }, "\(label) \(name): time signatures")
             XCTAssertEqual(result.keySegments.map { [$0.fifths, $0.startBar, $0.endBar] },
-                           e["key_segments"].array.map { [$0[2].int, $0[0].int, $0[1].int] }, "\(name): keys")
-            XCTAssertEqual(result.keyMode, e["key_mode"].string, "\(name): mode")
+                           e["key_segments"].array.map { [$0[2].int, $0[0].int, $0[1].int] }, "\(label) \(name): keys")
+            XCTAssertEqual(result.keyMode, e["key_mode"].string, "\(label) \(name): mode")
             XCTAssertEqual(result.notes.count, expectedNotes.count)
             var same: [String: Int] = [:]
             for (n, en) in zip(result.notes, expectedNotes) {
@@ -646,6 +1331,34 @@ final class SheetMusicTests: XCTestCase {
             try writeArtifact(xml, name: "\(name)-coreml-\(label).musicxml")
             try assertValidMusicXML(xml, name: name)
         }
+    }
+
+    /// The engine scores the input with its offset semantics and keeps Model 1's output per
+    /// transcription and semantics.
+    func testEngineCachesBeatsPerOffsetSemantics() async throws {
+        let fx = try SheetMusicFixture.load("fixture_fr")
+        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: fx.scorerInput.notes.map {
+            TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity)
+        }, pedals: fx.scorerInput.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) })
+        XCTAssertTrue(fx.scorerInput.pedals.allSatisfy { $0.value == 1 }, "the app's on/off pedal")
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let keyRelease = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: fx.title, progress: { _ in })
+        let first = await engine.lastTimings
+        XCTAssertEqual(first?.reusedBeats, false)
+        _ = try await engine.sheet(for: transcription, noteOffsets: .sustainExtended, title: fx.title, progress: { _ in })
+        let other = await engine.lastTimings
+        XCTAssertEqual(other?.reusedBeats, false, "Model 1 reads the offset semantics")
+        let again = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: fx.title, progress: { _ in })
+        let third = await engine.lastTimings
+        XCTAssertEqual(third?.reusedBeats, false, "only the last transcription and semantics are kept")
+        XCTAssertEqual(again.document, keyRelease.document)
+        _ = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: fx.title, progress: { _ in })
+        let fourth = await engine.lastTimings
+        XCTAssertEqual(fourth?.reusedBeats, true)
+        // The key-release score is the reference's (up to the FP16 models): same bars and metre.
+        XCTAssertEqual(keyRelease.result.grid.downbeatIndices.count, fx.expected["downbeat_indices"].array.count)
+        XCTAssertEqual(keyRelease.result.grid.metreSegments.map(\.timeSignature.description),
+                       fx.expected["metre_segments"].array.map { $0["time_signature"].string })
     }
 
     // MARK: - Renderer
@@ -901,31 +1614,29 @@ final class SheetMusicTests: XCTestCase {
     @MainActor
     private func checkFixturePDF() async throws {
         let fx = try SheetMusicFixture.load("fixture")
-        for paper in PaperSize.allCases {
-            let pdf = try await ScorePDFRenderer.pdf(document: fx.expectedMusicXML, title: fx.title, paper: paper)
-            let document = try XCTUnwrap(PDFDocument(data: pdf.data))
-            print("[SheetMusic] fixture PDF \(paper.rawValue): pages=\(pdf.pageCount) bytes=\(pdf.data.count)")
-            XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
-            XCTAssertEqual(document.pageCount, pdf.pageCount)
-            XCTAssertEqual(pdf.pageCount, paper == .a4 ? 1 : 2, "\(paper): page count changed")
-            XCTAssertGreaterThan(pdf.data.count, 20_000, "\(paper): suspiciously small")
-            XCTAssertEqual(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, fx.title)
-            for index in 0..<document.pageCount {
-                let page = try XCTUnwrap(document.page(at: index))
-                let bounds = page.bounds(for: .mediaBox)
-                XCTAssertEqual(bounds.width, paper.points.width, accuracy: 0.5)
-                XCTAssertEqual(bounds.height, paper.points.height, accuracy: 0.5)
-                // Vector output keeps text as text: the measure numbers and the page number.
-                let text = page.string ?? ""
-                let words = text.split(whereSeparator: \.isWhitespace)
-                XCTAssertTrue(words.contains("\(index + 1)"), "page \(index + 1): \(text)")
-                // Not just the page number the composer adds: the score's own text (measure numbers) too.
-                XCTAssertGreaterThan(words.count, 1, "page \(index + 1) looks blank: \(text)")
-                if index == 0 { XCTAssertTrue(text.contains(fx.title), "title missing: \(text)") }
-            }
-            let again = try await ScorePDFRenderer.pdf(document: fx.expectedMusicXML, title: fx.title, paper: paper)
-            XCTAssertEqual(again.pageCount, pdf.pageCount)
+        // Every export is A4 (595 x 842 pt), whatever the device region.
+        let pdf = try await ScorePDFRenderer.pdf(document: fx.expectedMusicXML, title: fx.title)
+        let document = try XCTUnwrap(PDFDocument(data: pdf.data))
+        print("[SheetMusic] fixture PDF A4: pages=\(pdf.pageCount) bytes=\(pdf.data.count)")
+        XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
+        XCTAssertEqual(document.pageCount, pdf.pageCount)
+        XCTAssertGreaterThan(pdf.data.count, 20_000, "suspiciously small")
+        XCTAssertEqual(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, fx.title)
+        for index in 0..<document.pageCount {
+            let page = try XCTUnwrap(document.page(at: index))
+            let bounds = page.bounds(for: .mediaBox)
+            XCTAssertEqual(bounds.width, 595.28, accuracy: 0.5)
+            XCTAssertEqual(bounds.height, 841.89, accuracy: 0.5)
+            // Vector output keeps text as text: the measure numbers and the page number.
+            let text = page.string ?? ""
+            let words = text.split(whereSeparator: \.isWhitespace)
+            XCTAssertTrue(words.contains("\(index + 1)"), "page \(index + 1): \(text)")
+            // Not just the page number the composer adds: the score's own text (measure numbers) too.
+            XCTAssertGreaterThan(words.count, 1, "page \(index + 1) looks blank: \(text)")
+            if index == 0 { XCTAssertTrue(text.contains(fx.title), "title missing: \(text)") }
         }
+        let again = try await ScorePDFRenderer.pdf(document: fx.expectedMusicXML, title: fx.title)
+        XCTAssertEqual(again.pageCount, pdf.pageCount)
     }
 
     /// A score as dense as the largest one in the test library (La Campanella: 175 measures,
@@ -960,7 +1671,7 @@ final class SheetMusicTests: XCTestCase {
         try await loaded.wait()
 
         // A child task, so a failed attempt cancels and awaits its export before the retry.
-        async let exported = ScorePDFRenderer.pdf(document: xml, title: "Large", paper: .a4)
+        async let exported = ScorePDFRenderer.pdf(document: xml, title: "Large")
         let svgs = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": xml],
                                                          contentWorld: .page)
         let pdf = try await exported
@@ -971,6 +1682,43 @@ final class SheetMusicTests: XCTestCase {
         print("[SheetMusic] large PDF: pages=\(pdf.pageCount) bytes=\(pdf.data.count)")
         XCTAssertGreaterThan(pdf.pageCount, 20)
         XCTAssertEqual(PDFDocument(data: pdf.data)?.pageCount, pdf.pageCount)
+    }
+
+    /// Two measures the v0.3.0 writer produced for La Campanella: a voice that skips short spans
+    /// with <forward> between triplet sixteenths. OSMD 3.0.0 throws on them as written ("Invalid
+    /// note initialization object"); the page draws them with each <forward> as a hidden rest,
+    /// on screen and in the PDF.
+    @MainActor
+    func testForwardBetweenTupletsDraws() async throws {
+        let xml = try String(contentsOf: SheetMusicFixture.url("renderer/forward_between_tuplets.musicxml"), encoding: .utf8)
+        XCTAssertTrue(xml.contains("<forward>"))
+        try await onWorkingWebKit {
+            let page = try XCTUnwrap(ScoreWebView.pageURL)
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            try await ScoreWebView.blockNetwork(in: configuration.userContentController)
+            let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 402, height: 800), configuration: configuration)
+            let loaded = NavigationWaiter()
+            webView.navigationDelegate = loaded
+            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+            try await loaded.wait()
+            let svgs = try await webView.callAsyncJavaScript("return await renderScore(xml);", arguments: ["xml": xml],
+                                                             contentWorld: .page)
+            XCTAssertEqual(svgs as? Int, 1)
+            let shown = try await webView.callAsyncJavaScript("""
+                const heads = Array.from(document.querySelectorAll('#score .vf-notehead'));
+                return [osmd.GraphicSheet.MeasureList.length,
+                        heads.filter((g) => g.getAttribute('fill') !== '#00000000').length];
+                """, contentWorld: .page) as? [Int]
+            // Both measures, and a visible head for every note and written rest: the hidden rests
+            // are drawn transparent.
+            let visible = (xml.components(separatedBy: "<pitch>").count - 1) + (xml.components(separatedBy: "<rest").count - 1)
+            XCTAssertEqual(shown, [2, visible])
+
+            let pdf = try await ScorePDFRenderer.pdf(document: xml, title: "Forward between tuplets")
+            XCTAssertEqual(PDFDocument(data: pdf.data)?.pageCount, pdf.pageCount)
+            XCTAssertEqual(pdf.pageCount, 1)
+        }
     }
 
     /// A two-staff 4/4 piano score: sixteenths with accidentals over three-note quarter chords,
@@ -1015,10 +1763,6 @@ final class SheetMusicTests: XCTestCase {
         XCTAssertEqual(UTType(filenameExtension: "musicxml")?.identifier, "com.recordare.musicxml.uncompressed")
         XCTAssertTrue(MusicXMLExport.contentType.conforms(to: .xml))
         XCTAssertEqual(MusicXMLExport.contentType.preferredFilenameExtension, "musicxml")
-        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "en_US")), .letter)
-        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "en_CA")), .letter)
-        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "da_DK")), .a4)
-        XCTAssertEqual(PaperSize.preferred(for: Locale(identifier: "en_GB")), .a4)
     }
 
     // MARK: - MusicXML validity
@@ -1037,7 +1781,8 @@ final class SheetMusicTests: XCTestCase {
     }
 }
 
-/// Counts ties/pedals and checks each voice of each measure sums to the measure length.
+/// Counts ties/pedals and checks each voice of each measure sums to the measure length (a
+/// voice's `<forward>` skips count towards it: the v0.3.0 writer moves secondary voices on with them).
 private final class MusicXMLChecker: NSObject, XMLParserDelegate {
     var tieStarts = 0, tieStops = 0, pedalStarts = 0, pedalStops = 0, notes = 0
     var badMeasures: [String] = []
@@ -1053,6 +1798,7 @@ private final class MusicXMLChecker: NSObject, XMLParserDelegate {
     private var inNote = false, isChord = false, isRest = false
     private var noteDuration = 0, noteVoice = 0
     private var inBackup = false
+    private var inForward = false, forwardDuration = 0, forwardVoice = 0
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
                 attributes: [String: String] = [:]) {
@@ -1068,6 +1814,7 @@ private final class MusicXMLChecker: NSObject, XMLParserDelegate {
         case "chord": isChord = true
         case "rest": isRest = true
         case "backup": inBackup = true
+        case "forward": inForward = true; forwardDuration = 0; forwardVoice = noteVoice
         case "tie" where attributes["type"] == "start": tieStarts += 1
         case "tie" where attributes["type"] == "stop": tieStops += 1
         case "pedal" where attributes["type"] == "start": pedalStarts += 1
@@ -1086,7 +1833,12 @@ private final class MusicXMLChecker: NSObject, XMLParserDelegate {
         case "beat-type": beatType = Int(value) ?? beatType
         case "duration" where inNote: noteDuration = Int(value) ?? 0
         case "voice" where inNote: noteVoice = Int(value) ?? 0
+        case "duration" where inForward: forwardDuration = Int(value) ?? 0
+        case "voice" where inForward: forwardVoice = Int(value) ?? forwardVoice
         case "backup": inBackup = false
+        case "forward":
+            inForward = false
+            voiceTotals[forwardVoice, default: 0] += forwardDuration
         case "note":
             inNote = false
             if !isRest { notes += 1 }

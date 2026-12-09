@@ -1,4 +1,5 @@
 {
+ "input_mode": "sustain_extended",
  "beats_sec": [
   0.4093033760786057,
   1.2481685347855092,
@@ -147,8 +148,8 @@
    "pulse_grouping_id": 3,
    "written_ts_id": 3,
    "quarters_per_beat": 1.5,
-   "runner_up_ts_id": 16,
-   "ts_margin": 4.505102869822939,
+   "runner_up_ts_id": 10,
+   "ts_margin": 5.358019527125339,
    "time_signature": "6/8"
   }
  ],
@@ -179,9 +180,9 @@
   ]
  ],
  "scale_probs": [
-  2.215818858530838e-05,
-  0.9999750852584839,
-  2.78267407338717e-06
+  3.446482196522993e-06,
+  0.9999913573265076,
+  5.171991688257549e-06
  ],
  "notes": [
   {
@@ -5734,6 +5735,8 @@
   "pedal_stops": 13,
   "max_attributes_per_measure": 1,
   "attributes_dtd_valid": true,
+  "notes_dtd_valid": true,
+  "barlines_dtd_valid": true,
   "valid": true
  }
 }

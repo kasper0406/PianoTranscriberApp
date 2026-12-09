@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Expected beat grids with user locks, for the app's `ReconcilerLock` test.
 
-Runs midi-to-score v0.1.0's `reconcile_beats_semi_markov(emissions, locks, config)` on the stitched
-emissions recorded by `make_reference.py` (`stages.json` + `stages.f64z`) with the app's calibrated
-`ReconcilerConfig`, for a set of grouping, downbeat, beat, tempo-scale and written-time-signature
-locks, and writes the resulting grids to one JSON file.
+Runs midi-to-score v0.3.0's `reconcile_beats_semi_markov(emissions, locks, config)` (the Rust DP,
+C ABI v4) on the stitched emissions recorded by `make_reference.py` (`stages.json` + `stages.f64z`,
+including `subbeat_probs`) with the calibrated `ReconcilerConfig`, for a set of grouping, downbeat,
+beat, tempo-scale and written-time-signature locks, and writes the resulting grids to one JSON file.
+
+`--config` is either the upstream `runtime_config.json` (`model1.reconciler_config`) or a
+`MidiToScoreConfig.json`-style file (`reconciler`). Every `ReconcilerConfig` field must be present,
+so the grids never silently depend on dataclass defaults.
 
 Usage:
-  python make_lock_reference.py --midi-to-score PATH --fixtures DIR --config MidiToScoreConfig.json --out FILE
+  python make_lock_reference.py --midi-to-score PATH --fixtures DIR --config runtime_config.json --out FILE
 """
 
 from __future__ import annotations
@@ -29,12 +33,20 @@ def main() -> None:
     sys.path.insert(0, str(args.midi_to_score))
 
     import numpy as np
+    from scorer.m2 import reconciler
     from scorer.m2.beatgrid_v2 import UserOverrideLock
     from scorer.m2.reconciler import ReconcilerConfig, reconcile_beats_semi_markov
 
+    if reconciler._reconcile_dp_rust is None:
+        raise SystemExit("scorer_reconciler (v0.3.0, C ABI v4 signature) is not installed")
+
     cal = json.loads(args.config.read_text())
+    rc = cal["model1"]["reconciler_config"] if "model1" in cal else cal["reconciler"]
     valid = set(ReconcilerConfig.__dataclass_fields__)
-    config = ReconcilerConfig(**{k: v for k, v in cal["reconciler"].items() if k in valid})
+    missing = sorted(valid - set(rc))
+    if missing:
+        raise SystemExit(f"{args.config} lacks ReconcilerConfig fields {missing}")
+    config = ReconcilerConfig(**{k: v for k, v in rc.items() if k in valid})
 
     def load(name):
         st = json.loads((args.fixtures / name / "stages.json").read_text())
@@ -54,6 +66,10 @@ def main() -> None:
     cases = []
     for name in ["fixture", "waltz_3_4", "modulation_4_4"]:
         em, beats, dbs = load(name)
+        # Without locks the config must reproduce the pipeline's own reconciled grid.
+        g0 = reconcile_beats_semi_markov(em, locks=[], config=config)
+        assert np.array_equal(np.asarray(g0.beats_sec), beats) and list(g0.downbeat_indices) == dbs, \
+            f"{name}: --config does not reproduce stages.json grid_reconciled"
         off_beat = next(i for i in range(1, len(beats)) if i not in dbs)  # first beat that is not a downbeat
         mid = float(beats[len(beats) // 2])
         specs = [

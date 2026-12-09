@@ -1,6 +1,8 @@
 {
  "source": "app decoder reference reference_events.json",
  "title": "fixture",
+ "input_mode": "sustain_extended",
+ "offset_semantics": 1.0,
  "notes": [
   {
    "id": "n0",

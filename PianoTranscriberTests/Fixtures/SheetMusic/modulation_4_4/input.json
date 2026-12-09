@@ -1,6 +1,8 @@
 {
  "source": "MIDI modulation_4_4.mid (sustain-extended)",
  "title": "modulation_4_4",
+ "input_mode": "sustain_extended",
+ "offset_semantics": 1.0,
  "notes": [
   {
    "id": "n0",

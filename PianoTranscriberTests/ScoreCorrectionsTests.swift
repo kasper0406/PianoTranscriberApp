@@ -11,8 +11,8 @@ import SwiftData
 import XCTest
 @testable import PianoTranscriber
 
-/// A fixture's scorer input (`Fixtures/SheetMusic/<name>/input.json`).
-private func fixtureInput(_ name: String) throws -> (notes: [ScorerNote], pedals: [ScorerPedal]) {
+/// A fixture's scorer input (`Fixtures/SheetMusic/<name>/input.json`), with the offsets it was scored with.
+private func fixtureInput(_ name: String) throws -> ScorerInput {
     guard let url = Bundle(for: ScoreCorrectionsTests.self).url(forResource: "input", withExtension: "json",
                                                                  subdirectory: "Fixtures/SheetMusic/\(name)") else {
         throw XCTSkip("Fixtures/SheetMusic/\(name) is not in the test bundle")
@@ -22,10 +22,19 @@ private func fixtureInput(_ name: String) throws -> (notes: [ScorerNote], pedals
         struct Pedal: Decodable { var onset: Double; var offset: Double; var value: Double }
         var notes: [Note]
         var pedals: [Pedal]
+        var input_mode: String
     }
     let input = try JSONDecoder().decode(Input.self, from: Data(contentsOf: url))
-    return (input.notes.map { ScorerNote(id: $0.id, onset: $0.onset, offset: $0.offset, pitch: $0.pitch, velocity: $0.velocity) },
-            input.pedals.map { ScorerPedal(onset: $0.onset, offset: $0.offset, value: $0.value) })
+    return ScorerInput(notes: input.notes.map { ScorerNote(id: $0.id, onset: $0.onset, offset: $0.offset, pitch: $0.pitch, velocity: $0.velocity) },
+                       pedals: input.pedals.map { ScorerPedal(onset: $0.onset, offset: $0.offset, value: $0.value) },
+                       offsets: input.input_mode == "finger_release" ? .keyRelease : .sustainExtended)
+}
+
+/// A transcription with a fixture's notes and pedals (the app's pedals are on/off).
+private func fixtureTranscription(_ input: ScorerInput) -> Transcription {
+    Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: input.notes.map {
+        TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity)
+    }, pedals: input.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) })
 }
 
 /// A scored piece with one note, in the last printed measure (so every bar is printed): `bars` bars
@@ -685,8 +694,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testSplitsAreOfferedOnlyAtPrintedBars() async throws {
         let input = try fixtureInput("modulation_4_4")
-        let result = try SheetMusicPipeline.score(notes: input.notes, pedals: input.pedals, title: "m",
-                                                  calibration: calibration(), runner: cpuModels())
+        let result = try SheetMusicPipeline.score(input, title: "m", calibration: calibration(), runner: cpuModels())
         let printed = MusicXMLWriter.buildLayout(result).lastMeasure
         XCTAssertGreaterThan(result.grid.downbeatsSec.count, printed, "the case this covers")
         let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(result, c) }, save: { _ in })
@@ -823,7 +831,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testContradictoryLocksAreInfeasible() throws {
         let input = try fixtureInput("fixture")
         let models = try cpuModels()
-        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: calibration(), runner: models)
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: calibration(), runner: models)
         var c = ScoreCorrections()
         c.downbeats = [2.0, 2.1]
         XCTAssertThrowsError(try SheetMusicPipeline.score(beats, title: "f", calibration: calibration(), runner: models,
@@ -844,7 +852,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let input = try fixtureInput("jig_6_8")
         let models = MemoizingScoreModelRunner(try cpuModels())
         let cal = try calibration()
-        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: cal, runner: models)
         let autoTrace = SheetMusicTrace()
         let auto = try SheetMusicPipeline.score(beats, title: "jig", calibration: cal, runner: models, trace: autoTrace)
         let eFlat = ScoreKey(fifths: -3, mode: "major")
@@ -868,16 +876,25 @@ final class ScoreCorrectionsTests: XCTestCase {
         // The jig is in D major, so its pitch class 8 notes are G♯; in E♭ major they are A♭.
         XCTAssertTrue(autoPC8.allSatisfy { $0 == "G1" }, "auto \(Set(autoPC8))")
         XCTAssertEqual(Set(keyedPC8), ["A-1"])
-        // Notes outside E♭ major keep the model's spelling (F♯ stays F♯, not G♭).
-        XCTAssertEqual(spelled(keyed, pitchClass: 6), spelled(auto, pitchClass: 6))
+        // Notes outside E♭ major are spelled by ps13 in E♭ major from their context (midi-to-score
+        // v0.3.0 has no neural spelling to keep): mostly F♯ in the jig's D-major lines.
+        let pc6 = keyed.notes.indices.filter { keyed.notes[$0].pitch % 12 == 6 }
+        let ps13 = PitchSpeller.spell(keyed.notes.map(\.pitch), keyFifths: -3,
+                                      noteKeyFifths: Array(repeating: -3, count: keyed.notes.count))
+        XCTAssertEqual(spelled(keyed, pitchClass: 6), pc6.map { "\(ps13[$0].step)\(ps13[$0].alter)" })
+        XCTAssertTrue(Set(spelled(keyed, pitchClass: 6)).isSubset(of: ["F1", "G-1"]))
+        XCTAssertGreaterThan(spelled(keyed, pitchClass: 6).filter { $0 == "F1" }.count, pc6.count / 2)
+        XCTAssertTrue(spelled(auto, pitchClass: 6).allSatisfy { $0 == "F1" })
 
-        // Pass 2 saw the key: its extra features differ only in the key columns.
-        let grid = try XCTUnwrap(trace.refinedGrid)
+        // Pass 2 saw the key: its extra features (on the effective grid, with the lead-shifted
+        // onsets, as Pass 2 gets them) differ only in the key columns.
         let m2 = try XCTUnwrap(trace.noteRefiner)
+        let grid = m2.grid
         let work = beats.notes
-        let plain = NoteRefinerFeatures.pass2ExtraFeatures(work, grid: grid, onsetBeats: m2.onsets.onsetBeats, staffIDs: m2.staffIDs,
+        let onsets = m2.leadShift.onsetBeats
+        let plain = NoteRefinerFeatures.pass2ExtraFeatures(work, grid: grid, onsetBeats: onsets, staffIDs: m2.staffIDs,
                                                            keyFifths: m2.keyFifths, keyMode: m2.keyMode)
-        let withKeys = NoteRefinerFeatures.pass2ExtraFeatures(work, grid: grid, onsetBeats: m2.onsets.onsetBeats, staffIDs: m2.staffIDs,
+        let withKeys = NoteRefinerFeatures.pass2ExtraFeatures(work, grid: grid, onsetBeats: onsets, staffIDs: m2.staffIDs,
                                                               keyFifths: m2.keyFifths, keyMode: m2.keyMode,
                                                               noteKeys: Array(repeating: eFlat, count: work.count))
         for i in 0..<work.count {
@@ -892,7 +909,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let input = try fixtureInput("jig_6_8")
         let models = try cpuModels()
         let cal = try calibration()
-        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: cal, runner: models)
         let auto = try SheetMusicPipeline.score(beats, title: "jig", calibration: cal, runner: models)
         let bar8 = auto.grid.downbeatsSec[8]
         let keyed = try SheetMusicPipeline.score(beats, title: "jig", calibration: cal, runner: models,
@@ -959,7 +976,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let input = try fixtureInput("fixture")
         let models = try cpuModels()
         let cal = try calibration()
-        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: cal, runner: models)
         let auto = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models)
         var c = ScoreCorrections()
         c.sections = [.init(start: 0, pins: .init(timeSignature: "2/4")),
@@ -984,7 +1001,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let input = try fixtureInput("fixture")
         let models = try cpuModels()
         let cal = try calibration()
-        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: cal, runner: models)
         let pickup = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models,
                                                   locks: [ReconcilerLock(kind: .downbeat, timeSec: 0.5000142067566048, endTimeSec: nil)])
         let plain = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models)
@@ -998,14 +1015,18 @@ final class ScoreCorrectionsTests: XCTestCase {
                                "note at quarter \(note.onsetQuarter)")
             }
         }
+        // Since midi-to-score v0.3.0 a printed measure m is grid bar m - 1: every note's grid
+        // measure is the measure it is printed in (in v0.1.0 printed measures were nominal-length
+        // and drifted from the grid bars after an irregular first bar).
         let pickupLayout = MusicXMLWriter.buildLayout(pickup)
-        XCTAssertTrue(pickup.notes.contains { note in
+        XCTAssertGreaterThan(pickup.pickupQuarters, 0, "the case this covers")
+        for note in pickup.notes {
             let on = MusicXMLWriter.pyRoundInt(note.onsetQuarter * Double(MusicXMLWriter.divisionsPerQuarter))
-            return note.measure != pickupLayout.measureAndOffset(on).measure
-        }, "the fixture has notes whose grid bar is not their printed measure")
+            XCTAssertEqual(note.measure, pickupLayout.measureAndOffset(on).measure, "note \(note.id) is printed in its grid bar")
+        }
 
         // A grid with a one-beat pickup and a three-beat first bar (bar lines at beats 1, 4, 8):
-        // printed measure 2 starts at quarter 5, grid bar 1 at quarter 4.
+        // printed measure 1 is grid bar 0 (beats 1-3), printed measure 2 is grid bar 1 (from beat 4).
         let grid = BeatGrid(beatsSec: (0..<16).map { 0.5 * Double($0) }, downbeatIndices: [1, 4, 8, 12],
                             metreSegments: [MetreSegment(startBar: 0, endBar: 4, pulseGroupingID: 2, writtenTSID: 0, quartersPerBeat: 1)],
                             pickupBeats: 1)
@@ -1014,21 +1035,18 @@ final class ScoreCorrectionsTests: XCTestCase {
                           durationBeat: 1, onsetQuarter: quarter, durationQuarter: 1, measure: grid.barAndBeat(quarter).measure,
                           beatInMeasure: 0, staff: 1, underPedal: false, isGrace: false)
         }
-        var qnotes = [note("printedInMeasure1", quarter: 4), note("printedInMeasure2", quarter: 5)]
-        XCTAssertEqual(qnotes.map(\.measure), [2, 2], "both in grid bar 1")
-        let gFlat = KeySegment(startBar: 1, endBar: Int.max, fifths: -6, mode: "major")
-        let keys = NoteRefinerDecoding.noteKeys(onsetBeats: [4, 5], grid: grid, keyOverrides: [gFlat],
-                                                global: ScoreKey(fifths: 2, mode: "major"))
-        XCTAssertEqual(keys, [ScoreKey(fifths: 2, mode: "major"), ScoreKey(fifths: -6, mode: "major")])
-
-        // The model prefers F♯ for both; the pinned G♭ major spells only measure 2's note G♭.
-        var logits = [Double](repeating: 0, count: 2 * ScorerVocab.numSpellingSteps)
-        logits[3] = 5
-        logits[ScorerVocab.numSpellingSteps + 3] = 5
+        var qnotes = [note("measure1", quarter: 3), note("measure2Beat1", quarter: 4), note("measure2Beat2", quarter: 5)]
+        XCTAssertEqual(qnotes.map(\.measure), [1, 2, 2], "grid bars 0, 1 and 1")
         let printed = MusicXMLWriter.PrintedMeasures(grid: grid, pickupQuarters: grid.beatToQuarter(1), lastQuarter: 5)
-        _ = PitchSpeller.spellWithKeySegments(&qnotes, stitchedSpellingLogits: logits, keyFifths: 2, keyMode: "major",
-                                              keyOverrides: [gFlat], printedMeasures: printed)
-        XCTAssertEqual(qnotes.map { "\($0.step)\($0.alter)" }, ["F1", "G-1"])
+        XCTAssertEqual([4.0, 5, 3, 0.5].map { printed.bar(atQuarter: $0) }, [1, 1, 0, 0], "the pickup counts as bar 0")
+        let gFlat = KeySegment(startBar: 1, endBar: Int.max, fifths: -6, mode: "major")
+        let keys = NoteRefinerDecoding.noteKeys(onsetBeats: [3, 4, 5], grid: grid, keyOverrides: [gFlat],
+                                                global: ScoreKey(fifths: 2, mode: "major"))
+        XCTAssertEqual(keys, [ScoreKey(fifths: 2, mode: "major"), ScoreKey(fifths: -6, mode: "major"), ScoreKey(fifths: -6, mode: "major")])
+
+        // The pinned G♭ major spells the two notes of measure 2 G♭; measure 1, in D major, keeps F♯.
+        _ = PitchSpeller.spellWithKeySegments(&qnotes, keyFifths: 2, keyMode: "major", keyOverrides: [gFlat], printedMeasures: printed)
+        XCTAssertEqual(qnotes.map { "\($0.step)\($0.alter)" }, ["F1", "G-1", "G-1"])
     }
 
     /// Finding 5: a pinned time signature governs every bar its section shows, from the first: on
@@ -1038,7 +1056,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let input = try fixtureInput("fixture")
         let models = try cpuModels()
         let cal = try calibration()
-        let beats = try SheetMusicPipeline.findBeats(notes: input.notes, pedals: input.pedals, calibration: cal, runner: models)
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: cal, runner: models)
         var c = ScoreCorrections()
         c.sections = [.init(start: 0), .init(start: 10.017549932152033, pins: .init(timeSignature: "3/4"))]
         let result = try SheetMusicPipeline.score(beats, title: "f", calibration: cal, runner: models,
@@ -1067,14 +1085,12 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testSplitAtAPrintedBarLineChangesThatMeasure() async throws {
         let input = try fixtureInput("fixture")
-        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: input.notes.map {
-            TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity)
-        }, pedals: input.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) })
+        let transcription = fixtureTranscription(input)
         let engine = SheetMusicEngine(computeUnits: .cpuOnly)
         var stored = ScoreCorrections()
         stored.downbeats = [0.5000142067566048]
         let model = SheetMusicModel(stored: try stored.encoded(), score: { c, progress in
-            try await engine.sheet(for: transcription, title: "Fixture", corrections: c, progress: progress)
+            try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Fixture", corrections: c, progress: progress)
         }, save: { _ in })
         await model.load()
         let before = try XCTUnwrap(model.sheet)
@@ -1099,21 +1115,139 @@ final class ScoreCorrectionsTests: XCTestCase {
                        "and the tint starts there")
     }
 
+    // MARK: - Pickups
+
+    /// A pickup is printed as measure 0. It belongs to bar 0 and the first section (tinted with it),
+    /// has no bar line of its own to split at, and its notes can start a bar. Every printed measure
+    /// m from 1 is grid bar m - 1, so bar-line taps give the grid's bar lines. On `pickup_4_4` the
+    /// pickup comes from an opening beat the reconciler missed; on `lead_in_4_4` from Model 2's
+    /// lead shift.
+    @MainActor
+    func testAPickupIsMeasureZeroOfTheFirstSection() async throws {
+        for name in ["pickup_4_4", "lead_in_4_4"] {
+            let input = try fixtureInput(name)
+            let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+            let model = SheetMusicModel(stored: nil, score: { c, progress in
+                try await engine.sheet(for: fixtureTranscription(input), noteOffsets: input.offsets, title: name, corrections: c,
+                                       progress: progress)
+            }, save: { _ in })
+            await model.load()
+            let sheet = try XCTUnwrap(model.sheet, name)
+            let result = sheet.result
+            let grid = result.grid
+            let layout = MusicXMLWriter.buildLayout(result)
+            XCTAssertEqual(grid.pickupBeats, 1, "\(name): the case this covers")
+            XCTAssertEqual(result.pickupQuarters, 1, name)
+            XCTAssertTrue(sheet.document.contains("<measure number=\"0\" implicit=\"yes\">"), name)
+            XCTAssertEqual(model.firstMeasureNumber, 0, "\(name): measure 0 is the pickup")
+            XCTAssertEqual(model.documentMeasureCount, layout.lastMeasure + 1, name)
+
+            // The pickup is bar 0 of the first section; the section starts at the piece's start.
+            let first = try XCTUnwrap(model.sections.first)
+            XCTAssertEqual(first.startBar, 0, name)
+            XCTAssertEqual(model.sectionIndex(containingBar: 0), 0, name)
+            XCTAssertEqual(model.measureIndices(of: first).lowerBound, 0, "\(name): the pickup is tinted with the first section")
+            XCTAssertEqual(model.measureIndices(of: model.sections.last!).upperBound, layout.lastMeasure, "\(name): up to the last measure")
+            let pickupNotes = result.notes.filter { $0.measure == 0 }
+            XCTAssertFalse(pickupNotes.isEmpty, name)
+            XCTAssertTrue(pickupNotes.allSatisfy { $0.onsetSec < grid.downbeatsSec[0] + SheetMusicModel.sameOnsetSeconds }, name)
+            XCTAssertTrue(pickupNotes.allSatisfy { first.covers(seconds: $0.onsetSec) }, name)
+
+            // No split before measure 1; the bar line before measure m (m >= 2) is grid bar line m - 1.
+            XCTAssertNil(model.barLineSeconds(0), "\(name): the pickup has no bar line to split at")
+            XCTAssertEqual(model.splitBarRange(of: first)?.lowerBound, 1, name)
+            for bar in 1..<min(grid.downbeatsSec.count, layout.lastMeasure) {
+                XCTAssertEqual(model.barLineSeconds(bar), grid.downbeatsSec[bar], "\(name): bar line before measure \(bar + 1)")
+                let measureStart = MusicXMLWriter.divs(grid.beatToQuarter(Double(grid.downbeatIndices[bar])))
+                XCTAssertEqual(layout.measureAndOffset(measureStart).measure, bar + 1, name)
+                XCTAssertEqual(layout.measureAndOffset(measureStart).offset, 0, name)
+            }
+
+            // A pickup note's onset can be marked as a bar start (the tap names it a note in the pickup).
+            let note = try XCTUnwrap(pickupNotes.first { !$0.isGrace })
+            let onset = try XCTUnwrap(model.noteOnset(measure: 0, quarter: note.onsetQuarter, pitch: note.pitch), name)
+            XCTAssertEqual(onset.seconds, note.onsetSec)
+            XCTAssertFalse(onset.startsBar, name)
+        }
+    }
+
+    /// With a lead shift the printed grid has a beat before the grid the reconciler and BeatMetre
+    /// found: sections, bar-line anchors and pinned keys use the printed grid, and a bar start the
+    /// user marks (in recording seconds) is where they put it.
+    @MainActor
+    func testCorrectionsFollowTheLeadShiftedGrid() async throws {
+        let input = try fixtureInput("lead_in_4_4")
+        let models = try cpuModels()
+        let cal = try calibration()
+        let beats = try SheetMusicPipeline.findBeats(input, calibration: cal, runner: models)
+        let trace = SheetMusicTrace()
+        let auto = try SheetMusicPipeline.score(beats, title: "lead in", calibration: cal, runner: models, trace: trace)
+        let m2 = try XCTUnwrap(trace.noteRefiner)
+        XCTAssertEqual(m2.leadShift.leadShift, 1, "the case this covers")
+        XCTAssertEqual(try XCTUnwrap(trace.refinedGrid).beatsSec.count + 1, auto.grid.beatsSec.count)
+        XCTAssertEqual(auto.grid.pickupBeats, 1)
+
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let transcription = fixtureTranscription(input)
+        let model = SheetMusicModel(stored: nil, score: { c, progress in
+            try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "lead in", corrections: c, progress: progress)
+        }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.sheet?.result.grid.beatsSec, auto.grid.beatsSec)
+
+        // Split at the bar line before measure 3 and pin E♭ major there: the key changes at
+        // measure 3 of the printed score (the key bars, found on BeatMetre's grid, move with the shift).
+        let bar3 = try XCTUnwrap(model.barLineSeconds(2))
+        XCTAssertEqual(bar3, auto.grid.downbeatsSec[2])
+        model.split(atBar: 2)
+        await model.waitForUpdate()
+        model.updatePins(section: 1) { $0.key = ScoreKey(fifths: -3, mode: "major") }
+        await model.waitForUpdate()
+        XCTAssertNil(model.notice)
+        let keyed = try XCTUnwrap(model.sheet)
+        XCTAssertEqual(keyed.result.grid.beatsSec, auto.grid.beatsSec, "a key changes no bar lines")
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 2])
+        XCTAssertEqual(model.sections[1].startSec, bar3)
+        XCTAssertEqual(model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound, 3)
+        XCTAssertEqual(keyed.result.keySegments.last?.startBar, 2)
+        XCTAssertEqual(keyed.result.keySegments.last?.fifths, -3)
+        let measure3 = keyed.document.components(separatedBy: "<measure number=\"3\"").dropFirst().first?
+            .components(separatedBy: "</measure>").first
+        XCTAssertEqual(measure3?.contains("<fifths>-3</fifths>"), true, "E♭ major from measure 3")
+        let measure2 = keyed.document.components(separatedBy: "<measure number=\"2\"").dropFirst().first?
+            .components(separatedBy: "</measure>").first
+        XCTAssertEqual(measure2?.contains("<fifths>-3</fifths>"), false)
+
+        // "Bar starts here" on a note inside measure 4 (not on its first beat): a bar line is
+        // drawn at that note (a downbeat lock also turns the lead shift off).
+        let target = try XCTUnwrap(auto.notes.first { n in
+            n.measure == 4 && !n.isGrace && !auto.grid.downbeatsSec.contains { abs($0 - n.onsetSec) < 0.2 }
+        })
+        let onset = try XCTUnwrap(model.noteOnset(measure: 4, quarter: target.onsetQuarter, pitch: target.pitch))
+        XCTAssertFalse(onset.startsBar)
+        model.barStarts(atSeconds: onset.seconds)
+        await model.waitForUpdate()
+        XCTAssertNil(model.notice)
+        let marked = try XCTUnwrap(model.sheet)
+        XCTAssertTrue(marked.result.grid.downbeatsSec.contains { abs($0 - target.onsetSec) < 0.03 },
+                      "bar lines \(marked.result.grid.downbeatsSec), note at \(target.onsetSec)")
+        XCTAssertEqual(model.sections.count, 2)
+        XCTAssertEqual(model.sections[1].pins.key, ScoreKey(fifths: -3, mode: "major"))
+    }
+
     /// Without corrections the engine writes exactly what the uncorrected scorer writes. A change
     /// re-uses the beat tracker's output, and the cached network outputs give the same document as
     /// scoring from scratch.
     func testEngineMatchesTheScorerAndReusesWorkAcrossChanges() async throws {
         let input = try fixtureInput("modulation_4_4")
-        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: input.notes.map {
-            TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity)
-        }, pedals: input.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) })
+        let transcription = fixtureTranscription(input)
         let engine = SheetMusicEngine(computeUnits: .cpuOnly)
-        let (notes, pedals) = SheetMusicPipeline.notes(from: transcription)
+        let scorerInput = SheetMusicPipeline.input(from: transcription, offsets: input.offsets)
         let models = try cpuModels()
         let cal = try calibration()
 
-        let plain = try await engine.sheet(for: transcription, title: "Modulation", progress: { _ in })
-        let reference = MusicXMLWriter.document(for: try SheetMusicPipeline.score(notes: notes, pedals: pedals, title: "Modulation",
+        let plain = try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Modulation", progress: { _ in })
+        let reference = MusicXMLWriter.document(for: try SheetMusicPipeline.score(scorerInput, title: "Modulation",
                                                                                 calibration: cal, runner: models))
         XCTAssertEqual(plain.document, reference)
         let firstTimings = await engine.lastTimings
@@ -1122,12 +1256,12 @@ final class ScoreCorrectionsTests: XCTestCase {
         var c = ScoreCorrections()
         c.sections = [.init(start: 0, pins: .init(timeSignature: "2/2", key: ScoreKey(fifths: 2, mode: "major"), leftHandClef: .treble))]
         c.downbeats = [plain.result.grid.downbeatsSec[2]]
-        let corrected = try await engine.sheet(for: transcription, title: "Modulation", corrections: c, progress: { _ in })
+        let corrected = try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Modulation", corrections: c, progress: { _ in })
         let timings = await engine.lastTimings
         XCTAssertEqual(timings?.reusedBeats, true)
         print("[ScoreCorrections] first score \(firstTimings?.seconds ?? 0) s, re-score after a change \(timings?.seconds ?? 0) s")
 
-        let fromScratch = try SheetMusicPipeline.score(notes: notes, pedals: pedals, title: "Modulation", calibration: cal,
+        let fromScratch = try SheetMusicPipeline.score(scorerInput, title: "Modulation", calibration: cal,
                                                        runner: models, locks: c.locks(), keyOverrides: c.keyOverrides())
         XCTAssertEqual(corrected.result.notes, fromScratch.notes)
         XCTAssertTrue(corrected.document.contains("<beat-type>2</beat-type>"))
@@ -1138,7 +1272,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(corrected.sections[0].pins, c.sections[0].pins)
 
         // Undoing every change gives the uncorrected document again.
-        let again = try await engine.sheet(for: transcription, title: "Modulation", progress: { _ in })
+        let again = try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Modulation", progress: { _ in })
         XCTAssertEqual(again.document, reference)
     }
 }
