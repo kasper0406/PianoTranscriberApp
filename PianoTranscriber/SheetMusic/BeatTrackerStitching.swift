@@ -3,7 +3,8 @@
 //  PianoTranscriber
 //
 //  Hann-window stitching of Model 1 window outputs onto the piece timeline and calibration,
-//  ported from midi-to-score v0.1.0 `predict_piece_model1` (`scorer/m2/train_model1.py`).
+//  ported from midi-to-score v0.3.0 `predict_piece_model1` (`scorer/m2/train_model1.py`; unchanged
+//  since v0.1.0), and the scorer's runtime configuration (`runtime_config.json`).
 //
 
 import Foundation
@@ -43,68 +44,176 @@ struct BeatEmissions: Sendable {
     var tsChangeProbs: [Float]    // tokens
 }
 
-/// Calibration stored with the Model 1 checkpoint and the reconciler's configuration
-/// (`MidiToScoreConfig.json`). Missing reconciler keys take the `ReconcilerConfig` defaults.
+/// The scorer's runtime configuration: upstream's `stablehlo/runtime_config.json` (schema 1.0, written by
+/// `export_nnx.build_runtime_config`), bundled verbatim. Holds the Model 1 event calibration, the
+/// calibrated `ReconcilerConfig` and the BeatMetre refiner tunables. Every key the app reads is
+/// required (a bundled resource with a missing key is a packaging error, not something to default),
+/// and the file must be for midi-to-score v0.3.0 with network shapes matching `ScorerVocab`.
 struct ScorerCalibration: Sendable, Decodable {
-    struct Reconciler: Sendable, Decodable {
-        var max_candidates_per_5min = 2500
-        var candidate_block_size = 4
-        var beam_width = 32
-        var ibi_weight = 0.65
-        var grouping_weight = 0.80
-        var huber_weight = 0.50
-        var huber_delta_bins = 1.5
-        var fermata_cost = 4.5
-        var metre_change_cost = 60.0
-        var written_ts_change_cost = 18.0
-        var event_logodds_scale = 1.0
-        var downbeat_bonus = 0.0
-        var phase_weight = 1.0
-        var phase_resync_cost = 9.0
-        var tempo_band_min_bin = 0
-        var tempo_band_max_bin = ScorerVocab.numIBIBins - 1
-        var global_phase_align = true
-
-        init() {}
-
-        private enum CodingKeys: String, CodingKey {
-            case max_candidates_per_5min, candidate_block_size, beam_width, ibi_weight, grouping_weight
-            case huber_weight, huber_delta_bins, fermata_cost, metre_change_cost, written_ts_change_cost
-            case event_logodds_scale, downbeat_bonus, phase_weight, phase_resync_cost
-            case tempo_band_min_bin, tempo_band_max_bin, global_phase_align
-        }
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) throws -> T {
-                try c.decodeIfPresent(T.self, forKey: key) ?? fallback
-            }
-            max_candidates_per_5min = try value(.max_candidates_per_5min, max_candidates_per_5min)
-            candidate_block_size = try value(.candidate_block_size, candidate_block_size)
-            beam_width = try value(.beam_width, beam_width)
-            ibi_weight = try value(.ibi_weight, ibi_weight)
-            grouping_weight = try value(.grouping_weight, grouping_weight)
-            huber_weight = try value(.huber_weight, huber_weight)
-            huber_delta_bins = try value(.huber_delta_bins, huber_delta_bins)
-            fermata_cost = try value(.fermata_cost, fermata_cost)
-            metre_change_cost = try value(.metre_change_cost, metre_change_cost)
-            written_ts_change_cost = try value(.written_ts_change_cost, written_ts_change_cost)
-            event_logodds_scale = try value(.event_logodds_scale, event_logodds_scale)
-            downbeat_bonus = try value(.downbeat_bonus, downbeat_bonus)
-            phase_weight = try value(.phase_weight, phase_weight)
-            phase_resync_cost = try value(.phase_resync_cost, phase_resync_cost)
-            tempo_band_min_bin = try value(.tempo_band_min_bin, tempo_band_min_bin)
-            tempo_band_max_bin = try value(.tempo_band_max_bin, tempo_band_max_bin)
-            global_phase_align = try value(.global_phase_align, global_phase_align)
-        }
+    /// `ReconcilerConfig` (`model1.reconciler_config`), all 20 fields.
+    struct Reconciler: Sendable, Decodable, Equatable {
+        var max_candidates_per_5min: Int
+        var candidate_block_size: Int
+        var beam_width: Int
+        var ibi_weight: Double
+        var grouping_weight: Double
+        var huber_weight: Double
+        var huber_delta_bins: Double
+        var fermata_cost: Double
+        var metre_change_cost: Double
+        var written_ts_change_cost: Double
+        var event_logodds_scale: Double
+        var downbeat_bonus: Double
+        var phase_weight: Double
+        var phase_resync_cost: Double
+        var tempo_band_min_bin: Int
+        var tempo_band_max_bin: Int
+        var global_phase_align: Bool
+        var max_ibi_delta_bins: Int
+        var rubato_extra_cost: Double
+        var subbeat_weight: Double
     }
 
+    static let schemaVersion = "1.0"
+    static let modelVersion = "v0.3.0"
+
+    /// `event_calib.event_temp`: Model 1 event logits are divided by it (when not 1).
     var event_temp: Double
+    /// `event_calib.event_bias`: added to the (no-event, beat, downbeat) logits; empty means none.
     var event_bias: [Double]
     var reconciler: Reconciler
+    var beatMetreRefiner: BeatMetreRefinerConfig
+
+    init(event_temp: Double, event_bias: [Double], reconciler: Reconciler, beatMetreRefiner: BeatMetreRefinerConfig) {
+        self.event_temp = event_temp
+        self.event_bias = event_bias
+        self.reconciler = reconciler
+        self.beatMetreRefiner = beatMetreRefiner
+    }
 
     static func load(from url: URL) throws -> ScorerCalibration {
         try JSONDecoder().decode(ScorerCalibration.self, from: Data(contentsOf: url))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schema_version, model_version, model1, beat_metre_refiner, models
+    }
+    private enum Model1Keys: String, CodingKey {
+        case event_calib, prior_logit_offsets, reconciler_config
+    }
+    private struct EventCalib: Decodable {
+        var event_temp: Double
+        var event_bias: [Double]
+    }
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+    /// The `models` entries whose shapes the app's Core ML models and feature encoders assume.
+    private struct Models: Decodable {
+        struct Model1: Decodable {
+            var x_shape: [Int]
+            var mask_shape: [Int]
+            var x_global_shape: [Int]?
+            var global_mask_shape: [Int]?
+            var frame_rate_hz: Double
+            var frame_hop_sec: Double
+            var stride: Int
+        }
+        struct Pass1: Decodable {
+            var x_shape: [Int]
+            var mask_shape: [Int]
+            var returns_hidden: Bool
+        }
+        struct Pass2: Decodable {
+            var x_shape: [Int]
+            var mask_shape: [Int]
+            var shared_encoder: Bool
+        }
+        struct BeatMetre: Decodable {
+            var x_shape: [Int]
+            var mask_shape: [Int]
+        }
+        var model1_beat_tracker: Model1
+        var model2_pass1: Pass1
+        var model2_pass2: Pass2
+        var beat_metre_transformer: BeatMetre
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let schema = try c.decode(String.self, forKey: .schema_version)
+        guard schema == Self.schemaVersion else { throw ScorerConfigurationError.unsupportedSchema(schema) }
+        let version = try c.decode(String.self, forKey: .model_version)
+        guard version == Self.modelVersion else { throw ScorerConfigurationError.unsupportedModelVersion(version) }
+
+        let m1 = try c.nestedContainer(keyedBy: Model1Keys.self, forKey: .model1)
+        let calib = try m1.decode(EventCalib.self, forKey: .event_calib)
+        guard calib.event_bias.isEmpty || calib.event_bias.count == ScorerVocab.numEventClasses else {
+            throw ScorerConfigurationError.invalidEventBias(count: calib.event_bias.count)
+        }
+        // `predict_piece_model1` (and so `score_piece_m2`) never applies prior logit offsets, and
+        // neither does `BeatTrackerStitching`: refuse a configuration that expects them.
+        let priors = try m1.nestedContainer(keyedBy: AnyKey.self, forKey: .prior_logit_offsets).allKeys
+        guard priors.isEmpty else {
+            throw ScorerConfigurationError.priorLogitOffsetsUnsupported(priors.map(\.stringValue).sorted())
+        }
+        event_temp = calib.event_temp
+        event_bias = calib.event_bias
+        reconciler = try m1.decode(Reconciler.self, forKey: .reconciler_config)
+        beatMetreRefiner = try c.decode(BeatMetreRefinerConfig.self, forKey: .beat_metre_refiner)
+
+        let models = try c.decode(Models.self, forKey: .models)
+        func expect<T: Equatable>(_ found: T, _ expected: T, _ field: String) throws {
+            guard found == expected else {
+                throw ScorerConfigurationError.modelMismatch(field: field, found: "\(found)", expected: "\(expected)")
+            }
+        }
+        let v = ScorerVocab.self
+        let mb = models.model1_beat_tracker
+        try expect(mb.x_shape, [1, v.m1WindowFrames, v.m1InputDim], "model1_beat_tracker.x_shape")
+        try expect(mb.mask_shape, [1, v.m1WindowFrames], "model1_beat_tracker.mask_shape")
+        try expect(mb.x_global_shape, [1, v.m1GlobalTokens, v.m1GlobalDim], "model1_beat_tracker.x_global_shape")
+        try expect(mb.global_mask_shape, [1, v.m1GlobalTokens], "model1_beat_tracker.global_mask_shape")
+        try expect(mb.frame_rate_hz, v.frameRateHz, "model1_beat_tracker.frame_rate_hz")
+        try expect(mb.frame_hop_sec, v.frameHopSec, "model1_beat_tracker.frame_hop_sec")
+        try expect(mb.stride, v.m1Stride, "model1_beat_tracker.stride")
+        let p1 = models.model2_pass1
+        try expect(p1.x_shape, [1, v.m2WindowNotes, v.m2Pass1Dim], "model2_pass1.x_shape")
+        try expect(p1.mask_shape, [1, v.m2WindowNotes], "model2_pass1.mask_shape")
+        try expect(p1.returns_hidden, false, "model2_pass1.returns_hidden")
+        let p2 = models.model2_pass2
+        try expect(p2.x_shape, [1, v.m2WindowNotes, v.m2Pass2Dim], "model2_pass2.x_shape")
+        try expect(p2.mask_shape, [1, v.m2WindowNotes], "model2_pass2.mask_shape")
+        try expect(p2.shared_encoder, false, "model2_pass2.shared_encoder")
+        let bm = models.beat_metre_transformer
+        try expect(bm.x_shape, [1, v.bmMaxBeats, v.bmFeatureDim], "beat_metre_transformer.x_shape")
+        try expect(bm.mask_shape, [1, v.bmMaxBeats], "beat_metre_transformer.mask_shape")
+    }
+}
+
+enum ScorerConfigurationError: LocalizedError, Equatable {
+    case unsupportedSchema(String)
+    case unsupportedModelVersion(String)
+    case invalidEventBias(count: Int)
+    case priorLogitOffsetsUnsupported([String])
+    case modelMismatch(field: String, found: String, expected: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedSchema(let s):
+            "The scorer configuration has schema version \(s), but \(ScorerCalibration.schemaVersion) is required."
+        case .unsupportedModelVersion(let s):
+            "The scorer configuration is for midi-to-score \(s), but \(ScorerCalibration.modelVersion) is required."
+        case .invalidEventBias(let n):
+            "The scorer configuration's event_bias has \(n) values; 3 (or none) are required."
+        case .priorLogitOffsetsUnsupported(let keys):
+            "The scorer configuration sets prior_logit_offsets (\(keys.joined(separator: ", "))), which the app does not apply."
+        case .modelMismatch(let field, let found, let expected):
+            "The scorer configuration's \(field) is \(found), but the app expects \(expected)."
+        }
     }
 }
 

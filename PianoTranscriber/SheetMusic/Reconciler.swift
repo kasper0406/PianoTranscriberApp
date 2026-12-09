@@ -2,9 +2,9 @@
 //  Reconciler.swift
 //  PianoTranscriber
 //
-//  Swift wrapper around the midi-to-score v0.1.0 Rust semi-Markov reconciler (C ABI v3,
+//  Swift wrapper around the midi-to-score v0.3.0 Rust semi-Markov reconciler (C ABI v4,
 //  model_utils/ScorerReconciler.xcframework) plus the Python-side bar-level written time
-//  signature Viterbi and beat-grid construction (`scorer/m2/reconciler.py`).
+//  signature Viterbi, beat-grid construction and opening-beat prepend (`scorer/m2/reconciler.py`).
 //
 
 import Foundation
@@ -46,7 +46,7 @@ enum ReconcilerError: LocalizedError, Equatable {
 }
 
 enum Reconciler {
-    static let requiredABIVersion: UInt32 = 3
+    static let requiredABIVersion: UInt32 = 4
 
     static func checkABIVersion() throws {
         let version = scorer_reconcile_abi_version()
@@ -69,11 +69,11 @@ enum Reconciler {
     /// every grouping / tempo-scale lock in order. Written-TS locks are resolved on the Swift side.
     /// A negative end time behaves as in Python (`end = frame + 1`); locks with non-finite times are
     /// dropped (`shift_user_locks` drops them before the reconciler runs in `score_piece_m2`).
-    static func cLocks(_ locks: [ReconcilerLock], frames nFrames: Int) -> [ScorerLockV3] {
+    static func cLocks(_ locks: [ReconcilerLock], frames nFrames: Int) -> [ScorerLockV4] {
         func frame(_ t: Double) -> Int { max(0, min(nFrames - 1, Int(roundHalfEven(t * ScorerVocab.frameRateHz)))) }
         var dbFrames: [Int] = [], dbTimes: [Int: Double] = [:]
         var beatFrames: [Int] = [], beatTimes: [Int: Double] = [:]
-        var ranged: [ScorerLockV3] = []
+        var ranged: [ScorerLockV4] = []
         for lock in locks {
             guard lock.timeSec.isFinite, lock.endTimeSec?.isFinite ?? true else { continue }
             let f = frame(lock.timeSec)
@@ -85,34 +85,39 @@ enum Reconciler {
             case .beat:
                 if beatTimes.updateValue(lock.timeSec, forKey: f) == nil { beatFrames.append(f) }
             case .grouping(let g):
-                ranged.append(ScorerLockV3(kind: UInt32(SCORER_LOCK_GROUPING), time_sec: lock.timeSec, end_time_sec: end,
+                ranged.append(ScorerLockV4(kind: UInt32(SCORER_LOCK_GROUPING), time_sec: lock.timeSec, end_time_sec: end,
                                            int_value: Int32(g), float_value: 0))
             case .tempoScale(let s):
-                ranged.append(ScorerLockV3(kind: UInt32(SCORER_LOCK_TEMPO_SCALE), time_sec: lock.timeSec, end_time_sec: end,
+                ranged.append(ScorerLockV4(kind: UInt32(SCORER_LOCK_TEMPO_SCALE), time_sec: lock.timeSec, end_time_sec: end,
                                            int_value: 0, float_value: s))
             case .writtenTS:
                 break
             }
         }
-        let db = dbFrames.map { ScorerLockV3(kind: UInt32(SCORER_LOCK_DOWNBEAT), time_sec: dbTimes[$0]!, end_time_sec: -1,
+        let db = dbFrames.map { ScorerLockV4(kind: UInt32(SCORER_LOCK_DOWNBEAT), time_sec: dbTimes[$0]!, end_time_sec: -1,
                                              int_value: 0, float_value: 0) }
-        let beat = beatFrames.map { ScorerLockV3(kind: UInt32(SCORER_LOCK_BEAT), time_sec: beatTimes[$0]!, end_time_sec: -1,
+        let beat = beatFrames.map { ScorerLockV4(kind: UInt32(SCORER_LOCK_BEAT), time_sec: beatTimes[$0]!, end_time_sec: -1,
                                                  int_value: 0, float_value: 0) }
         return db + beat + ranged
     }
 
-    /// Runs the Rust DP (`scorer_reconcile_v3`) over the stitched emissions.
-    static func runDP(_ em: BeatEmissions, calibration: ScorerCalibration, locks: [ReconcilerLock]) throws -> DPResult {
-        try checkABIVersion()
-        let rc = calibration.reconciler
+    /// The DP keywords `reconcile_beats_semi_markov` passes to the Rust DP: the tempo band and
+    /// `max_ibi_delta_bins` clamped to the IBI bins as in Python. Always passed explicitly, since the
+    /// Rust defaults are not the calibrated values.
+    static func dpConfig(_ rc: ScorerCalibration.Reconciler) throws -> ScorerReconcileConfigV4 {
         let maxBin = ScorerVocab.numIBIBins - 1
         let tbMin = min(max(0, rc.tempo_band_min_bin), maxBin)
         let tbMax = min(max(0, rc.tempo_band_max_bin), maxBin)
         guard tbMin <= tbMax else { throw ReconcilerError.invalidArguments }
-        var cfg = ScorerReconcileConfigV3(
-            max_candidates_per_5min: UInt32(rc.max_candidates_per_5min),
-            candidate_block_size: UInt32(rc.candidate_block_size),
-            beam_width: UInt32(rc.beam_width),
+        // Python hands these to Rust as `usize`; a negative value is rejected there.
+        func count(_ v: Int) throws -> UInt32 {
+            guard let u = UInt32(exactly: v) else { throw ReconcilerError.invalidArguments }
+            return u
+        }
+        return ScorerReconcileConfigV4(
+            max_candidates_per_5min: try count(rc.max_candidates_per_5min),
+            candidate_block_size: try count(rc.candidate_block_size),
+            beam_width: try count(rc.beam_width),
             ibi_weight: rc.ibi_weight,
             grouping_weight: rc.grouping_weight,
             huber_weight: rc.huber_weight,
@@ -125,24 +130,37 @@ enum Reconciler {
             phase_resync_cost: rc.phase_resync_cost,
             tempo_band_min_bin: UInt32(tbMin),
             tempo_band_max_bin: UInt32(tbMax),
-            global_phase_align: rc.global_phase_align ? 1 : 0
+            global_phase_align: rc.global_phase_align ? 1 : 0,
+            max_ibi_delta_bins: UInt32(max(1, min(maxBin, rc.max_ibi_delta_bins))),
+            rubato_extra_cost: rc.rubato_extra_cost,
+            subbeat_weight: rc.subbeat_weight
         )
+    }
+
+    /// Runs the Rust DP (`scorer_reconcile_v4`) over the stitched emissions, with `subbeat_probs`.
+    static func runDP(_ em: BeatEmissions, calibration: ScorerCalibration, locks: [ReconcilerLock]) throws -> DPResult {
+        try checkABIVersion()
+        var cfg = try dpConfig(calibration.reconciler)
         let cLocks = cLocks(locks, frames: em.frames)
         // Every buffer outlives the call: the C function only reads them and copies its results.
         precondition(em.eventProbs.count == em.frames * 3 && em.ibiProbs.count == em.frames * ScorerVocab.numIBIBins
                      && em.subframe.count == em.frames && em.phaseSC.count == em.frames * 2
+                     && em.subbeatProbs.count == em.frames
                      && em.groupingLogits.count == em.tokens * ScorerVocab.numPulseGroupings
                      && em.tsChangeProbs.count == em.tokens)
-        let result: UnsafeMutablePointer<ScorerReconcileResultV3>? = em.eventProbs.withUnsafeBufferPointer { ev in
+        let result: UnsafeMutablePointer<ScorerReconcileResultV4>? = em.eventProbs.withUnsafeBufferPointer { ev in
             em.ibiProbs.withUnsafeBufferPointer { ibi in
                 em.subframe.withUnsafeBufferPointer { sub in
                     em.groupingLogits.withUnsafeBufferPointer { grp in
                         em.tsChangeProbs.withUnsafeBufferPointer { chg in
                             em.phaseSC.withUnsafeBufferPointer { ph in
-                                cLocks.withUnsafeBufferPointer { lk in
-                                    scorer_reconcile_v3(ev.baseAddress, ibi.baseAddress, sub.baseAddress, grp.baseAddress,
-                                                        chg.baseAddress, ph.baseAddress, UInt(em.frames), UInt(em.tokens),
-                                                        nil, lk.isEmpty ? nil : lk.baseAddress, UInt(lk.count), &cfg)
+                                em.subbeatProbs.withUnsafeBufferPointer { sb in
+                                    cLocks.withUnsafeBufferPointer { lk in
+                                        scorer_reconcile_v4(ev.baseAddress, ibi.baseAddress, sub.baseAddress, grp.baseAddress,
+                                                            chg.baseAddress, ph.baseAddress, sb.baseAddress,
+                                                            UInt(em.frames), UInt(em.tokens), nil,
+                                                            lk.isEmpty ? nil : lk.baseAddress, UInt(lk.count), &cfg)
+                                    }
                                 }
                             }
                         }
@@ -151,7 +169,7 @@ enum Reconciler {
             }
         }
         guard let result else { throw ReconcilerError.panic(-2) }
-        defer { scorer_reconcile_free_v3(result) }
+        defer { scorer_reconcile_free_v4(result) }
         let r = result.pointee
         switch r.status_code {
         case SCORER_STATUS_OK: break
@@ -205,6 +223,70 @@ enum Reconciler {
             "num_segments": Double(segments.count),
         ]
         return grid
+    }
+
+    /// `prepend_opening_beats_for_notes`: when the first note starts well before `grid.beatsSec[0]`
+    /// (an unaccompanied pickup the DP skipped), extrapolates beats backwards at the opening tempo
+    /// (confidence 0.5), shifts the downbeats and back-fills whole bars of the first segment. `notes`
+    /// are the work notes and `locks` the trimmed-frame user locks: a beat or downbeat lock at or
+    /// before the first beat leaves the grid as it is. `score_piece_m2` runs it on the reconciled
+    /// grid, before BeatMetre and Model 2.
+    static func prependOpeningBeats(_ grid: BeatGrid, notes: [ScorerNote], locks: [ReconcilerLock] = [],
+                                    triggerTolBeats: Double = 0.25, minTriggerSec: Double = 0.15,
+                                    stopTolBeats: Double = 0.08, maxPrepend: Int = 8) -> BeatGrid {
+        guard !notes.isEmpty, grid.beatsSec.count >= 2 else { return grid }
+        guard let tFirst = notes.map(\.onset).filter(\.isFinite).min() else { return grid }
+        let b0 = grid.beatsSec[0]
+
+        for lock in locks {
+            switch lock.kind {
+            case .beat, .downbeat: if lock.timeSec <= b0 + 0.05 { return grid }
+            default: break
+            }
+        }
+
+        let head = Array(grid.beatsSec.prefix(8))
+        let validIBIs = zip(head.dropFirst(), head).map { $0 - $1 }.filter { $0.isFinite && $0 > 1e-3 }
+        let rawIBI = validIBIs.isEmpty ? 60.0 / pyMax(grid.tempoBPMMedian, 20.0) : numpyMedian(validIBIs)
+        let ibi0 = min(max(rawIBI, 0.15), 3.0)  // np.clip
+
+        let triggerGap = pyMax(minTriggerSec, triggerTolBeats * ibi0)
+        if tFirst > b0 - triggerGap { return grid }
+
+        var prep: [Double] = []
+        var cur = b0
+        let stopThresh = tFirst + stopTolBeats * ibi0
+        while cur > stopThresh && prep.count < maxPrepend {
+            cur -= ibi0
+            prep.append(cur)
+        }
+        if prep.isEmpty { return grid }
+        prep.reverse()
+
+        let nAdd = prep.count
+        var downbeats = grid.downbeatIndices.map { $0 + nAdd }
+        let bpb0 = max(1, grid.segment(atBeat: 0).beatsPerBar)
+        var extraBars = 0
+        if !downbeats.isEmpty {
+            while downbeats[0] >= bpb0 {
+                downbeats.insert(downbeats[0] - bpb0, at: 0)
+                extraBars += 1
+            }
+        }
+        var segments = grid.metreSegments
+        if extraBars > 0 && !segments.isEmpty {
+            for i in segments.indices {
+                segments[i].startBar = i == 0 ? 0 : segments[i].startBar + extraBars
+                segments[i].endBar += extraBars
+            }
+        }
+        let confidences = grid.beatConfidences.isEmpty ? [] : Array(repeating: 0.5, count: nAdd) + grid.beatConfidences
+        var out = BeatGrid(beatsSec: prep + grid.beatsSec, downbeatIndices: downbeats, metreSegments: segments,
+                           pickupBeats: downbeats.first ?? 0, tempoBPMMedian: grid.tempoBPMMedian,
+                           beatConfidences: confidences, dpScore: grid.dpScore, numCandidates: grid.numCandidates)
+        out.debug = grid.debug
+        out.debug["prepended_opening_beats"] = Double(nAdd)
+        return out
     }
 
     /// `_compute_tok_stride`: frames per emission token (2 for the 25 Hz Model 1).

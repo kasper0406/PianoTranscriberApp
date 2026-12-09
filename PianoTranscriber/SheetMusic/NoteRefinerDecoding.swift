@@ -3,9 +3,9 @@
 //  PianoTranscriber
 //
 //  Model 2 (two-pass note refiner) window stitching and structured decoding, ported from
-//  midi-to-score v0.1.0: the stitching parts of `predict_piece_model2` (`scorer/m2/train_model2.py`) and
-//  `decode_onsets_structured`, `decode_staves_viterbi`, `decode_durations_structured`
-//  (`scorer/m2/m2_decode.py`). Voices, key and spelling are decoded elsewhere.
+//  midi-to-score v0.3.0: the stitching, lead-shift and quantised-note parts of `predict_piece_model2`
+//  (`scorer/m2/train_model2.py`) and `decode_onsets_structured`, `decode_staves_viterbi`,
+//  `decode_durations_structured` (`scorer/m2/m2_decode.py`). Voices, key and spelling are decoded elsewhere.
 //
 
 import Foundation
@@ -40,16 +40,18 @@ struct NoteRefinerPass1Stitched: Sendable {
     var scaleProbs: [Float]
 }
 
-/// Stitched Pass-2 outputs (float64, `[n, C]` row-major).
+/// Stitched Pass-2 outputs (`[n, C]` row-major). The spelling logits are not stitched: v0.3.0 spells with ps13.
 struct NoteRefinerPass2Stitched: Sendable {
+    /// `[n, 25]` float64.
     var durationLogits: [Double]
+    /// `[n]` float64.
     var durationLogQ: [Double]
-    var spellingLogits: [Double]
-    /// `[n, 2]` stitched voice log-probabilities of (new voice, chord mate) (`acc_v_spec`).
+    /// `[n, 2]` float64 voice log-probabilities of (new voice, chord mate) (`stitched_v_spec`, the `acc_v_spec`
+    /// argument of `assign_voices_structured`).
     var voiceSpec: [Double]
-    /// Weighted sums of look-back voice log-probabilities and their weights (`edge_sum`, `edge_w`).
-    var edgeSum: [VoiceEdge: Double]
-    var edgeWeight: [VoiceEdge: Double]
+    /// `[n, 32]` float32 look-back voice log-probabilities, lag k (1-based) in column k - 1; -1e9 where no window
+    /// covered that lag (`stitched_v_lb`, the `voice_lookback_logp` argument of `assign_voices_structured`).
+    var voiceLookbackLogp: [Float]
 }
 
 /// `decode_onsets_structured` result.
@@ -58,6 +60,20 @@ struct NoteRefinerOnsets: Sendable {
     var isGrace: [Bool]
     var onsetClasses: [Int]
     /// `beat_modes`: beat index -> true for "ternary", false for "binary".
+    var beatIsTernary: [Int: Bool]
+}
+
+/// The lead-shift step of `predict_piece_model2` after onset decoding.
+struct NoteRefinerLeadShift: Sendable {
+    /// Beats prepended to the grid (0 to 4).
+    var leadShift: Int
+    /// Whole bars prepended in front of the old first downbeat (bar indices on `grid` are the old ones plus this).
+    var extraBars: Int
+    /// The effective grid every later stage uses (the input grid when `leadShift` is 0).
+    var grid: BeatGrid
+    /// Onsets on `grid`, never negative.
+    var onsetBeats: [Double]
+    /// `beat_modes` keyed by beats of `grid`.
     var beatIsTernary: [Int: Bool]
 }
 
@@ -70,11 +86,17 @@ struct NoteRefinerDurations: Sendable {
 
 /// Everything the voice, key and spelling stages need after the note refiner.
 struct NoteRefinerPrediction: Sendable {
-    /// Quantised notes before voices and spelling (voice 1, default spelling).
+    /// Quantised notes before voices and spelling (voice 1, default spelling), on `grid`.
     var qnotes: [QuantizedNote]
+    /// The effective grid (`diag["effective_grid"]`): every later stage and the score use it.
+    var grid: BeatGrid
+    /// The caller's key overrides with their bars moved onto `grid` (see `shiftedKeyOverrides`).
+    var keyOverrides: [KeySegment]
     var pass1: NoteRefinerPass1Stitched
     var pass2: NoteRefinerPass2Stitched
+    /// Raw `decode_onsets_structured` output on the input grid (may be negative).
     var onsets: NoteRefinerOnsets
+    var leadShift: NoteRefinerLeadShift
     var staffIDs: [Int]
     var durations: NoteRefinerDurations
     /// Global key from the caller's `estimate_key_signature` (`kf`, `km`).
@@ -165,8 +187,10 @@ enum NoteRefinerDecoding {
     }()
 
     /// `decode_onsets_structured`: chord-pooled onset classes with a binary / ternary beat-subdivision DP.
-    /// `onsetLogits` is the stitched `[n, 29]`; `beatPos` from `NoteRefinerFeatures.gridInputs`.
-    static func decodeOnsets(notes: [ScorerNote], beatPos bPos: [Double], onsetLogits: [Double], grid: BeatGrid) -> NoteRefinerOnsets {
+    /// `onsetLogits` is the stitched `[n, 29]`; `beatPos` from `NoteRefinerFeatures.gridInputs`. With
+    /// `allowNegativeLead` onsets before beat 0 are kept (for `applyLeadShift`), else clamped at 0.
+    static func decodeOnsets(notes: [ScorerNote], beatPos bPos: [Double], onsetLogits: [Double], grid: BeatGrid,
+                             allowNegativeLead: Bool) -> NoteRefinerOnsets {
         let n = notes.count
         guard n > 0 else { return NoteRefinerOnsets(onsetBeats: [], isGrace: [], onsetClasses: [], beatIsTernary: [:]) }
         let nC = numOnsetClasses, nOff = numOffsetClasses
@@ -286,17 +310,14 @@ enum NoteRefinerDecoding {
             for (t, bIdx) in activeBeats.enumerated() { beatIsTernary[bIdx] = modes[t] == 1 }
         }
 
-        // 4. Emit quantised onsets and classes.
-        var onsetBeats = [Double](repeating: 0, count: n)
-        var isGrace = [Bool](repeating: false, count: n)
-        var onsetClasses = [Int](repeating: 0, count: n)
-        for (ci, grp) in clusters.enumerated() {
+        // 4. Best class and raw onset per cluster.
+        var clusterBestOC = [Int](repeating: 0, count: nClusters)
+        var clusterRawQ = [Double](repeating: 0, count: nClusters)
+        var clusterIsFB = [Bool](repeating: false, count: nClusters)
+        for ci in 0..<nClusters {
             if clusterIsGrace[ci] {
-                for ni in grp {
-                    onsetBeats[ni] = pyMax(0.0, bPos[ni])
-                    isGrace[ni] = true
-                    onsetClasses[ni] = graceClass
-                }
+                clusterBestOC[ci] = graceClass
+                clusterRawQ[ci] = clusterMedBP[ci]
                 continue
             }
             let ternary = beatIsTernary[Int(clusterMedBP[ci].rounded(.down))] ?? false
@@ -304,19 +325,125 @@ enum NoteRefinerDecoding {
             var sc = (0..<nC).map { clusterScores[ci][$0] + modePen[$0] }
             sc[graceClass] = -1e9
             let best = argmax(sc, 0, nC)
-            let qOnB: Double
+            clusterBestOC[ci] = best
             if best < nOff {
-                qOnB = pyMax(0.0, Double(clusterNearB[ci]) + onsetOffsetBeats[best])
+                clusterRawQ[ci] = Double(clusterNearB[ci]) + onsetOffsetBeats[best]
             } else {
-                qOnB = pyMax(0.0, roundHalfEven(clusterMedBP[ci] * 4.0) / 4.0)
+                clusterIsFB[ci] = true
+                clusterRawQ[ci] = clusterMedBP[ci]
             }
+        }
+
+        // 5. Fallback clusters: the local non-fallback beat shift, snapped to the beat's grid and kept between
+        // the nearest reliable neighbours.
+        let reliable = { (k: Int) in !clusterIsGrace[k] && !clusterIsFB[k] }
+        for ci in 0..<nClusters where clusterIsFB[ci] {
+            let bp = clusterMedBP[ci]
+            var deltas: [Double] = []
+            for k in max(0, ci - 6)..<min(nClusters, ci + 7) where k != ci && reliable(k) {
+                if abs(clusterMedBP[k] - bp) <= 4.0 { deltas.append(clusterRawQ[k] - clusterMedBP[k]) }
+            }
+            var shiftInt = 0.0
+            if !deltas.isEmpty {
+                let medDelta = numpyMedian(deltas)
+                if abs(medDelta) >= 0.45 { shiftInt = roundHalfEven(medDelta) }
+            }
+            let subDiv = (beatIsTernary[Int(bp.rounded(.down))] ?? false) ? 3.0 : 4.0
+            var cand = roundHalfEven((bp + shiftInt) * subDiv) / subDiv
+            let prevQ = stride(from: ci - 1, through: 0, by: -1).first(where: reliable).map { clusterRawQ[$0] }
+            let nextQ = (ci + 1..<nClusters).first(where: reliable).map { clusterRawQ[$0] }
+            if let p = prevQ, let q = nextQ, p <= q {
+                cand = pyMin(pyMax(cand, p), q)
+            } else if let p = prevQ, cand < p {
+                cand = p
+            } else if let q = nextQ, cand > q {
+                cand = q
+            }
+            clusterRawQ[ci] = cand
+        }
+
+        // 6. Emit quantised onsets and classes.
+        var onsetBeats = [Double](repeating: 0, count: n)
+        var isGrace = [Bool](repeating: false, count: n)
+        var onsetClasses = [Int](repeating: 0, count: n)
+        for (ci, grp) in clusters.enumerated() {
+            if clusterIsGrace[ci] {
+                for ni in grp {
+                    onsetBeats[ni] = allowNegativeLead ? bPos[ni] : pyMax(0.0, bPos[ni])
+                    isGrace[ni] = true
+                    onsetClasses[ni] = graceClass
+                }
+                continue
+            }
+            let qOnB = allowNegativeLead ? clusterRawQ[ci] : pyMax(0.0, clusterRawQ[ci])
             for ni in grp {
                 onsetBeats[ni] = qOnB
                 isGrace[ni] = false
-                onsetClasses[ni] = best
+                onsetClasses[ni] = clusterBestOC[ci]
             }
         }
         return NoteRefinerOnsets(onsetBeats: onsetBeats, isGrace: isGrace, onsetClasses: onsetClasses, beatIsTernary: beatIsTernary)
+    }
+
+    /// The lead-shift step of `predict_piece_model2`: when onsets were decoded before the grid's first beat
+    /// (no beat / downbeat lock), prepend up to 4 beats (and whole bars in front of the first downbeat) so
+    /// they land at beat >= 0; otherwise clamp them at 0. `onsets` from `decodeOnsets(allowNegativeLead:)`.
+    static func applyLeadShift(_ onsets: NoteRefinerOnsets, grid: BeatGrid, hasBeatOrDownbeatLock: Bool) -> NoteRefinerLeadShift {
+        let raw = onsets.onsetBeats
+        let nonGrace = raw.indices.filter { !onsets.isGrace[$0] }.map { raw[$0] }
+        let clamped = raw.map { npMaximum(0.0, $0) }
+        let unchanged = NoteRefinerLeadShift(leadShift: 0, extraBars: 0, grid: grid, onsetBeats: clamped,
+                                             beatIsTernary: onsets.beatIsTernary)
+        guard !hasBeatOrDownbeatLock, let minOn = nonGrace.min(), minOn < -1e-4, grid.beatsSec.count >= 2 else {
+            return unchanged
+        }
+        let leadShift = min(4, Int((-minOn - 1e-4).rounded(.up)))
+        guard leadShift > 0 else { return unchanged }
+
+        // Spacing of the new beats: median of the first (up to 7) valid IBIs, clipped to [0.15, 3] s.
+        let head = Array(grid.beatsSec.prefix(8))
+        let valid = zip(head.dropFirst(), head).map { $0 - $1 }.filter { $0.isFinite && $0 > 1e-3 }
+        let ibi0 = valid.isEmpty ? clip(60.0 / pyMax(grid.tempoBPMMedian, 20.0), 0.15, 3.0) : clip(numpyMedian(valid), 0.15, 3.0)
+        let b0 = grid.beatsSec[0]
+        let prepBeats = (0..<leadShift).map { k in b0 - ibi0 * Double(leadShift - k) }
+        var newDBs = grid.downbeatIndices.map { $0 + leadShift }
+        let bpb0 = max(1, grid.segment(atBeat: 0).beatsPerBar)
+        var extraBars = 0
+        if !newDBs.isEmpty {
+            while newDBs[0] >= bpb0 {
+                newDBs.insert(newDBs[0] - bpb0, at: 0)
+                extraBars += 1
+            }
+        }
+        var newSegs = grid.metreSegments
+        if extraBars > 0 && !newSegs.isEmpty {
+            for s in newSegs.indices {
+                if s > 0 { newSegs[s].startBar += extraBars } else { newSegs[s].startBar = 0 }
+                newSegs[s].endBar += extraBars
+            }
+        }
+        let newConfs = grid.beatConfidences.isEmpty ? [] : [Double](repeating: 0.5, count: leadShift) + grid.beatConfidences
+        var eff = BeatGrid(beatsSec: prepBeats + grid.beatsSec, downbeatIndices: newDBs, metreSegments: newSegs,
+                           pickupBeats: newDBs.first ?? 0, tempoBPMMedian: grid.tempoBPMMedian, beatConfidences: newConfs,
+                           dpScore: grid.dpScore, numCandidates: grid.numCandidates)
+        eff.debug = grid.debug
+        let shift = Double(leadShift)
+        var modes: [Int: Bool] = [:]
+        for (b, ternary) in onsets.beatIsTernary { modes[b + leadShift] = ternary }
+        return NoteRefinerLeadShift(leadShift: leadShift, extraBars: extraBars, grid: eff,
+                                    onsetBeats: raw.map { npMaximum(0.0, $0 + shift) }, beatIsTernary: modes)
+    }
+
+    /// Key overrides (bars of the grid given to `predict`) moved onto the effective grid: bars after the first
+    /// move by the bars the lead shift prepended; an override from bar 0 also covers the prepended bars.
+    static func shiftedKeyOverrides(_ overrides: [KeySegment], extraBars: Int) -> [KeySegment] {
+        guard extraBars > 0 else { return overrides }
+        return overrides.map { o in
+            var s = o
+            if o.startBar > 0 { s.startBar += extraBars }
+            if o.endBar != Int.max { s.endBar += extraBars }
+            return s
+        }
     }
 
     /// `_hand_span_penalty`.
@@ -381,12 +508,17 @@ enum NoteRefinerDecoding {
             let dt = pyMax(0.0, sliceSec[si] - sliceSec[si - 1])
             let prev = cands[si - 1]
             let prevDP = dpScores[si - 1]
+            // Stepwise monophonic lines keep to one hand.
+            let bothMono = slices[si].count == 1 && slices[si - 1].count == 1
+            let monoStep = bothMono ? abs(pitches[slices[si][0]] - pitches[slices[si - 1][0]]) : 999
+            let monoSwitchPen = bothMono && dt <= 1.20 && monoStep <= 4 ? 1.50 : (bothMono && dt <= 1.20 && monoStep <= 7 ? 0.70 : 0.0)
             var curDP: [Double] = [], curBP: [Int] = []
             for c in cands[si] {
                 var bestVal = -1e18
                 var bestPI = 0
                 for (pi, p) in prev.enumerated() {
                     var trans = 0.0
+                    if monoSwitchPen > 0.0 && ((c.rh != nil) != (p.rh != nil)) { trans -= monoSwitchPen }
                     if dt <= 0.30 {
                         if dt <= 0.08 {
                             if let rc = c.rh, let rp = p.rh {
@@ -439,18 +571,17 @@ enum NoteRefinerDecoding {
 
     // MARK: Pass 2
 
-    /// Pass-2 stitching of `predict_piece_model2`: weighted mean duration / spelling logits, `acc_v_spec` and
-    /// the look-back voice edges. `outputs[k]` belongs to the window at `starts[k]`.
+    /// Pass-2 stitching of `predict_piece_model2`: weighted mean duration logits, `duration_log_q` and voice
+    /// log-probabilities (`stitched_v_spec`, `stitched_v_lb`). `outputs[k]` belongs to the window at `starts[k]`.
     static func stitchPass2(starts: [Int], outputs: [NoteRefinerPass2Outputs], noteCount n: Int) -> NoteRefinerPass2Stitched {
-        let nDur = numDurationClasses, nSp = ScorerVocab.numSpellingSteps
+        let nDur = numDurationClasses
         let lookback = ScorerVocab.m2VoiceLookback
         var accDur = [Double](repeating: 0, count: n * nDur)
         var accDurLog = [Double](repeating: 0, count: n)
-        var accSpell = [Double](repeating: 0, count: n * nSp)
         var accVSpec = [Double](repeating: 0, count: n * 2)
+        var accVLB = [Double](repeating: 0, count: n * lookback)
+        var wVLB = [Double](repeating: 0, count: n * lookback)
         var wNode = [Double](repeating: 0, count: n)
-        var edgeSum: [VoiceEdge: Double] = [:]
-        var edgeW: [VoiceEdge: Double] = [:]
         for (s, out) in zip(starts, outputs) {
             let cnt = min(ScorerVocab.m2WindowNotes, n - s)
             let ww = windowWeights(start: s, count: cnt, total: n)
@@ -459,27 +590,30 @@ enum NoteRefinerDecoding {
                 let w = ww[i]
                 for c in 0..<nDur { accDur[gi * nDur + c] += Double(out.durationLogits[i * nDur + c] * w) }
                 accDurLog[gi] += Double(out.durationLogQ[i] * w)
-                for c in 0..<nSp { accSpell[gi * nSp + c] += Double(out.spellingLogits[i * nSp + c] * w) }
                 let rowV = voiceLogSoftmax(out.voiceLogits, row: i)
                 for c in 0..<2 { accVSpec[gi * 2 + c] += Double(rowV[lookback + c] * w) }
                 wNode[gi] += Double(w)
-                let wi = Double(w)
-                for r in stride(from: 1, through: min(lookback, i), by: 1) {
-                    let e = VoiceEdge(i: gi, j: gi - r)
-                    edgeSum[e, default: 0.0] += Double(rowV[r - 1]) * wi
-                    edgeW[e, default: 0.0] += wi
+                // Lag k (column k - 1) only counts when the window holds the note k back (`valid_lag_mask`).
+                for c in 0..<lookback {
+                    let wLag: Float = i >= c + 1 ? w : 0
+                    accVLB[gi * lookback + c] += Double(rowV[c] * wLag)
+                    wVLB[gi * lookback + c] += Double(wLag)
                 }
             }
         }
+        var vLB = [Float](repeating: 0, count: n * lookback)
         for i in 0..<n {
             let w = npMaximum(wNode[i], 1e-6)
             for c in 0..<nDur { accDur[i * nDur + c] /= w }
             accDurLog[i] /= w
-            for c in 0..<nSp { accSpell[i * nSp + c] /= w }
             for c in 0..<2 { accVSpec[i * 2 + c] /= w }
+            for c in 0..<lookback {
+                let k = i * lookback + c
+                vLB[k] = wVLB[k] > 0.0 ? Float(accVLB[k] / npMaximum(1e-6, wVLB[k])) : Float(-1e9)
+            }
         }
-        return NoteRefinerPass2Stitched(durationLogits: accDur, durationLogQ: accDurLog, spellingLogits: accSpell,
-                                        voiceSpec: accVSpec, edgeSum: edgeSum, edgeWeight: edgeW)
+        return NoteRefinerPass2Stitched(durationLogits: accDur, durationLogQ: accDurLog, voiceSpec: accVSpec,
+                                        voiceLookbackLogp: vLB)
     }
 
     /// `jax.nn.log_softmax` (float32) of one 34-wide voice-logit row, reproducing JAX CPU on Apple silicon:
@@ -555,9 +689,12 @@ enum NoteRefinerDecoding {
     private static let durationLog2: [Double] = durationQuartersVocab.prefix(24).map { Foundation.log2($0) }
 
     /// `decode_durations_structured`: fuses the stitched duration logits and `duration_log_q` with same-pitch
-    /// capping and next-same-staff / bar-fill bonuses. `isGrace` from `decodeOnsets`.
+    /// capping and next-same-staff / bar-fill bonuses. `isGrace` from `decodeOnsets`. With key-release offsets
+    /// (`offsetSemantics < 0.5`) a release under the sustain pedal counts as sounding until pedal-up (or the
+    /// same pitch's restrike) when deciding whether a note is staccato.
     static func decodeDurations(notes: [ScorerNote], grid: BeatGrid, onsetBeats: [Double], staffIDs: [Int],
-                                durationLogits: [Double], durationLogQ: [Double], isGrace: [Bool]) -> NoteRefinerDurations {
+                                durationLogits: [Double], durationLogQ: [Double], isGrace: [Bool],
+                                pedals: [ScorerPedal], offsetSemantics: Double) -> NoteRefinerDurations {
         let n = notes.count
         guard n > 0 else { return NoteRefinerDurations(durationQuarters: [], isGrace: [], classes: []) }
         let nValid = numDurationClasses - 1
@@ -565,14 +702,17 @@ enum NoteRefinerDecoding {
         let logP = logSoftmax64(durationLogits, cols: numDurationClasses)
         let pitches = notes.map(\.pitch)
         let onSec = notes.map(\.onset)
-        let soundDur = notes.map { npMaximum(0.01, $0.offset - $0.onset) }
+        let offSec = notes.map(\.offset)
+        let soundDur = (0..<n).map { npMaximum(0.01, offSec[$0] - onSec[$0]) }
         let onsetQ = onsetBeats.map { grid.beatToQuarter($0) }
         let obKey = onsetBeats.map { Int(roundHalfEven($0 * 48.0)) }
 
-        // Same-pitch next onset in quarters.
+        // Same-pitch next onset in quarters and seconds.
         var samePitchGapQ = [Double](repeating: 16.0, count: n)
+        var nextSamePitchSec = [Double](repeating: .infinity, count: n)
         let timeOrder = stableSorted(Array(0..<n)) { obKey[$0] < obKey[$1] }
         var lastPitchQ: [Int: Double] = [:]
+        var lastPitchSec: [Int: Double] = [:]
         var pos = n - 1
         while pos >= 0 {
             var lo = pos
@@ -580,9 +720,33 @@ enum NoteRefinerDecoding {
             for p in lo...pos {
                 let ni = timeOrder[p]
                 if let nxt = lastPitchQ[pitches[ni]], nxt > onsetQ[ni] + 1e-4 { samePitchGapQ[ni] = nxt - onsetQ[ni] }
+                if let nxt = lastPitchSec[pitches[ni]], nxt > onSec[ni] + 1e-4 { nextSamePitchSec[ni] = nxt }
             }
-            for p in lo...pos { lastPitchQ[pitches[timeOrder[p]]] = onsetQ[timeOrder[p]] }
+            for p in lo...pos {
+                let ni = timeOrder[p]
+                lastPitchQ[pitches[ni]] = onsetQ[ni]
+                lastPitchSec[pitches[ni]] = onSec[ni]
+            }
             pos = lo - 1
+        }
+
+        // Pedal-aware effective sounding length for key-release offsets.
+        var effSoundDur = soundDur
+        if !pedals.isEmpty && offsetSemantics < 0.5 {
+            let iv: [(on: Double, off: Double)] = pedals.filter { $0.offset > $0.onset + 1e-3 }
+                .map { (on: $0.onset, off: $0.offset) }
+                .sorted { a, b in a.on != b.on ? a.on < b.on : a.off < b.off }
+            if !iv.isEmpty {
+                let pStarts = iv.map { $0.on }
+                for i in 0..<n {
+                    // The latest pedal starting at or before the release + 40 ms (`searchsorted(..., "right") - 1`).
+                    let pi = searchSortedRight(pStarts, offSec[i] + 0.04) - 1
+                    if pi >= 0 && iv[pi].off > offSec[i] {
+                        let effOff = pyMin(iv[pi].off, nextSamePitchSec[i])
+                        if effOff > offSec[i] { effSoundDur[i] = pyMax(soundDur[i], effOff - onSec[i]) }
+                    }
+                }
+            }
         }
 
         // Next distinct quantised onset on the same staff (quarters and seconds).
@@ -638,7 +802,7 @@ enum NoteRefinerDecoding {
                 }
             }
             let nsQ = nextStaffQ[i], nsS = nextStaffSec[i]
-            let notStaccato = soundDur[i] >= 0.25 * nsS
+            let notStaccato = effSoundDur[i] >= 0.25 * nsS
             if nsQ <= 4.05 && notStaccato {
                 let tol = pyMax(0.02, 0.03 * nsQ)
                 for c in 0..<nValid where abs(durVocab[c] - nsQ) <= tol { sc[c] += 0.32 }
@@ -657,15 +821,16 @@ enum NoteRefinerDecoding {
 
     // MARK: Quantised notes
 
-    /// The `QuantizedNote`s of `predict_piece_model2` before voice assignment and spelling.
-    static func quantizedNotes(notes: [ScorerNote], pedals: [ScorerPedal], grid: BeatGrid, onsets: NoteRefinerOnsets,
-                               staffIDs: [Int], durations: NoteRefinerDurations) -> [QuantizedNote] {
-        notes.enumerated().map { i, nt in
-            let qOnB = onsets.onsetBeats[i]
+    /// The `QuantizedNote`s of `predict_piece_model2` before voice assignment and spelling, on the effective grid.
+    static func quantizedNotes(notes: [ScorerNote], pedals: [ScorerPedal], lead: NoteRefinerLeadShift, staffIDs: [Int],
+                               durations: NoteRefinerDurations) -> [QuantizedNote] {
+        let grid = lead.grid
+        return notes.enumerated().map { i, nt in
+            let qOnB = lead.onsetBeats[i]
             let qDurQ = durations.durationQuarters[i]
             let (meas, bInM, seg) = grid.barAndBeat(qOnB)
             let qpb = pyMax(0.0625, seg.quartersPerBeat)
-            let ternary = onsets.beatIsTernary[Int(qOnB.rounded(.down))] ?? false
+            let ternary = lead.beatIsTernary[Int(qOnB.rounded(.down))] ?? false
             let underPedal = pedals.contains { $0.onset - 0.07 <= nt.offset && nt.offset <= $0.offset + 0.07 }
             return QuantizedNote(
                 id: nt.id, pitch: nt.pitch, onsetSec: nt.onset, offsetSec: nt.offset, velocity: nt.velocity,
@@ -690,12 +855,17 @@ enum NoteRefinerDecoding {
     }
 
     /// Runs this file's and `NoteRefinerFeatures`' part of `predict_piece_model2` in Python order: grid inputs,
-    /// Pass-1 windows, Pass-1 stitching and onset / staff decoding, the global key, Pass-2 windows, Pass-2
-    /// stitching, durations and quantised notes. `notes` / `pedals` in reference order; `pass1(x, mask)` and
-    /// `pass2(x, mask)` run one window; `keySignature(notes)` is `estimate_key_signature`.
-    /// `keyOverrides` (bars, from a correction UI) give the notes in their bars that key instead of the
-    /// global one in the Pass-2 features (a note's bar is its printed measure's). Returns nil for an empty piece.
+    /// Pass-1 windows, Pass-1 stitching, onset decoding, the lead shift (which may prepend beats to `grid`),
+    /// staves, the global key, Pass-2 windows, Pass-2 stitching, durations and quantised notes. Everything after
+    /// the lead shift runs on the effective grid, returned as `grid` of the prediction.
+    /// `notes` / `pedals` in reference order; `pass1(x, mask)` and `pass2(x, mask)` run one window;
+    /// `keySignature(notes)` is `estimate_key_signature`. `hasBeatOrDownbeatLock` is whether the grid holds a user
+    /// beat or downbeat lock (no lead shift then). `keyOverrides` (bars of `grid`, from a correction UI) give the
+    /// notes in their bars that key instead of the global one in the Pass-2 features (a note's bar is its printed
+    /// measure's on the effective grid; the bars are first moved by `shiftedKeyOverrides`, and the moved ones are
+    /// returned). Returns nil for an empty piece.
     static func predict(notes: [ScorerNote], pedals: [ScorerPedal], grid: BeatGrid, offsetSemantics: Double,
+                        hasBeatOrDownbeatLock: Bool,
                         pass1: ([Float], [Float]) throws -> NoteRefinerPass1Outputs,
                         keySignature: ([ScorerNote]) -> (fifths: Int, mode: String),
                         keyOverrides: [KeySegment] = [],
@@ -710,23 +880,29 @@ enum NoteRefinerDecoding {
         }
         let out1 = try x1.map { try pass1($0.x, $0.mask) }
         let p1 = stitchPass1(starts: starts, outputs: out1, noteCount: n)
-        let onsets = decodeOnsets(notes: notes, beatPos: g.beatPos, onsetLogits: p1.onsetLogits, grid: grid)
-        let staffIDs = decodeStaves(notes: notes, onsetBeats: onsets.onsetBeats, staffLogits: p1.staffLogits)
+        let onsets = decodeOnsets(notes: notes, beatPos: g.beatPos, onsetLogits: p1.onsetLogits, grid: grid,
+                                  allowNegativeLead: !hasBeatOrDownbeatLock)
+        let lead = applyLeadShift(onsets, grid: grid, hasBeatOrDownbeatLock: hasBeatOrDownbeatLock)
+        let effGrid = lead.grid
+        let staffIDs = decodeStaves(notes: notes, onsetBeats: lead.onsetBeats, staffLogits: p1.staffLogits)
         let key = keySignature(notes)
-        let noteKeys = keyOverrides.isEmpty ? nil
-            : Self.noteKeys(onsetBeats: onsets.onsetBeats, grid: grid, keyOverrides: keyOverrides,
+        let effOverrides = shiftedKeyOverrides(keyOverrides, extraBars: lead.extraBars)
+        let noteKeys = effOverrides.isEmpty ? nil
+            : Self.noteKeys(onsetBeats: lead.onsetBeats, grid: effGrid, keyOverrides: effOverrides,
                             global: ScoreKey(fifths: key.fifths, mode: key.mode))
-        let extra = NoteRefinerFeatures.pass2ExtraFeatures(notes, grid: grid, onsetBeats: onsets.onsetBeats, staffIDs: staffIDs,
+        let extra = NoteRefinerFeatures.pass2ExtraFeatures(notes, grid: effGrid, onsetBeats: lead.onsetBeats, staffIDs: staffIDs,
                                                            keyFifths: key.fifths, keyMode: key.mode, noteKeys: noteKeys)
         let out2 = try zip(starts, x1).map { s, w in
             try pass2(NoteRefinerFeatures.pass2Window(pass1X: w.x, extra: extra, start: s), w.mask)
         }
         let p2 = stitchPass2(starts: starts, outputs: out2, noteCount: n)
-        let durations = decodeDurations(notes: notes, grid: grid, onsetBeats: onsets.onsetBeats, staffIDs: staffIDs,
-                                        durationLogits: p2.durationLogits, durationLogQ: p2.durationLogQ, isGrace: onsets.isGrace)
-        let qnotes = quantizedNotes(notes: notes, pedals: pedals, grid: grid, onsets: onsets, staffIDs: staffIDs, durations: durations)
-        return NoteRefinerPrediction(qnotes: qnotes, pass1: p1, pass2: p2, onsets: onsets, staffIDs: staffIDs,
-                                     durations: durations, keyFifths: key.fifths, keyMode: key.mode)
+        let durations = decodeDurations(notes: notes, grid: effGrid, onsetBeats: lead.onsetBeats, staffIDs: staffIDs,
+                                        durationLogits: p2.durationLogits, durationLogQ: p2.durationLogQ, isGrace: onsets.isGrace,
+                                        pedals: pedals, offsetSemantics: offsetSemantics)
+        let qnotes = quantizedNotes(notes: notes, pedals: pedals, lead: lead, staffIDs: staffIDs, durations: durations)
+        return NoteRefinerPrediction(qnotes: qnotes, grid: effGrid, keyOverrides: effOverrides, pass1: p1, pass2: p2,
+                                     onsets: onsets, leadShift: lead, staffIDs: staffIDs, durations: durations,
+                                     keyFifths: key.fifths, keyMode: key.mode)
     }
 
     // MARK: numpy helpers
@@ -757,4 +933,22 @@ enum NoteRefinerDecoding {
 
     /// `np.maximum(a, b)` (first argument wins ties and NaN).
     @inline(__always) private static func npMaximum(_ a: Double, _ b: Double) -> Double { (a >= b || a.isNaN) ? a : b }
+    /// Python's built-in `min(a, b)`.
+    @inline(__always) private static func pyMin(_ a: Double, _ b: Double) -> Double { b < a ? b : a }
+    /// `np.clip(x, lo, hi)` of a scalar.
+    @inline(__always) private static func clip(_ x: Double, _ lo: Double, _ hi: Double) -> Double {
+        if x.isNaN { return x }
+        let y = x > lo ? x : lo
+        return y < hi ? y : hi
+    }
+
+    /// `np.searchsorted(a, v, side="right")`.
+    private static func searchSortedRight(_ a: [Double], _ v: Double) -> Int {
+        var lo = 0, hi = a.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if a[mid] <= v { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
 }

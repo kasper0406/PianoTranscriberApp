@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Per-staff clef segments and section tempo segments for the MusicXML writer, ported from
-//  midi-to-score v0.1.0 `scorer/musicxml.py` (`estimate_clef_segments`, `_parse_clef_segments_metadata`,
+//  midi-to-score v0.3.0 `scorer/musicxml.py` (`estimate_clef_segments`, `_parse_clef_segments_metadata`,
 //  `estimate_tempo_segments`).
 //
 
@@ -129,12 +129,13 @@ extension MusicXMLWriter {
         var emissions: [Int: [(Double, Double)]] = [1: Array(repeating: (0, 0), count: nBars),
                                                      2: Array(repeating: (0, 0), count: nBars)]
         let m1Len = Double(max(1, layout.length(1)))
+        let lanes = lanesByMeasureStaff(records)
         for m in layout.firstMeasure...layout.lastMeasure {
             let bar = max(0, m - 1)
             let denom = m == 0 ? m1Len : Double(max(1, layout.length(m)))
             for staff in [1, 2] {
                 var ivs: [(s: Int, e: Int, pitch: Int, diatonic: Int)] = []
-                for voice in [1, 2] {
+                for voice in lanes[m]?[staff] ?? [] {
                     for rec in records[MSV(measure: m, staff: staff, voice: voice)] ?? [] {
                         for seg in rec.notes {
                             ivs.append((rec.onset, rec.onset + rec.duration, seg.pitch, seg.octave * 7 + stepToDiatonic[seg.step]!))
@@ -220,7 +221,7 @@ extension MusicXMLWriter {
 
     /// `estimate_tempo_segments(grid)`: sustained section tempo changes as half-open 0-based bar ranges
     /// with the beat BPM of each (bar 0 is measure 1; a pickup uses bar 0's tempo). The pipeline calls it
-    /// on the refined grid before the trim shift (only beat spacing matters, so a shift does not change it).
+    /// on Model 2's effective grid before the trim shift (only beat spacing matters, so a shift does not change it).
     static func estimateTempoSegments(_ grid: BeatGrid, minSegmentBars: Int = 4, minRelJump: Double = 0.15,
                                       l2Penalty: Double = 0.060,
                                       metreQPBSegments: [(startBar: Int, endBar: Int, quartersPerBeat: Double)]? = nil) -> [TempoSegment] {

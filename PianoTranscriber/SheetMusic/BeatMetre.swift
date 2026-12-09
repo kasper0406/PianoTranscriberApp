@@ -2,11 +2,11 @@
 //  BeatMetre.swift
 //  PianoTranscriber
 //
-//  BeatMetreTransformer glue, ported from midi-to-score v0.1.0 `scorer/m2/beat_metre_nnx.py`
-//  (`extract_beat_sync_features`, `predict_beat_metre`, `refine_grid_with_beat_metre`) and
-//  `scorer/m2/eval_m2.py` (`_compute_bm_candidate_score`). The network itself runs in Core ML;
-//  the caller passes a closure that runs one 1024-beat window. Arithmetic follows numpy's dtypes
-//  and summation order so the results are bit-identical to the Python reference.
+//  BeatMetreTransformer glue, ported from midi-to-score v0.3.0 `scorer/m2/beat_metre_nnx.py`
+//  (`extract_beat_sync_features`, `predict_beat_metre`, `_extract_beat_ts_change_peaks`,
+//  `refine_grid_with_beat_metre`). The network itself runs in Core ML; the caller passes a closure
+//  that runs one 1024-beat window. Arithmetic follows numpy's dtypes and summation order so the
+//  results are bit-identical to the Python reference.
 //
 
 import Foundation
@@ -23,6 +23,33 @@ struct BeatMetreM1Inputs: Sendable {
     var groupingLogits: [Float]
     /// `written_ts_logits` `[T_tok, 18]` row-major.
     var writtenTSLogits: [Float]
+    /// `ts_change_probs` `[T_tok]`.
+    var tsChangeProbs: [Float]
+}
+
+/// Tunables of `refine_grid_with_beat_metre` (`runtime_config.json` key `beat_metre_refiner`).
+struct BeatMetreRefinerConfig: Sendable, Decodable, Equatable {
+    var metreChangeCost: Double
+    var writtenTSChangeCost: Double
+    var minDwellBars: Int
+    var boundaryBonus: Double
+    var strongBoundaryThresh: Double
+    var writtenTSMinDwellBars: Int
+    var groupingWeight: Double
+    var downbeatWeight: Double
+    var bmWTSWeight: Double
+
+    enum CodingKeys: String, CodingKey {
+        case metreChangeCost = "metre_change_cost"
+        case writtenTSChangeCost = "written_ts_change_cost"
+        case minDwellBars = "min_dwell_bars"
+        case boundaryBonus = "boundary_bonus"
+        case strongBoundaryThresh = "strong_boundary_thresh"
+        case writtenTSMinDwellBars = "written_ts_min_dwell_bars"
+        case groupingWeight = "grouping_weight"
+        case downbeatWeight = "downbeat_weight"
+        case bmWTSWeight = "bm_wts_weight"
+    }
 }
 
 /// Raw outputs of one BeatMetre network window (`[1024]`, `[1024, 10]`, `[1024, 18]`, `[1024, 3]`, row-major).
@@ -73,6 +100,12 @@ enum BeatMetre {
     @inline(__always) private static func clip(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(max(v, lo), hi) }
     /// Python's built-in `min(a, b)`.
     @inline(__always) private static func pyMin(_ a: Double, _ b: Double) -> Double { b < a ? b : a }
+
+    /// Frames per Model 1 token: `max(1, int(round(n_f / n_t))) if n_f > 0 else M1_STRIDE`.
+    private static func tokenStride(frames nF: Int, tokens nT: Int) -> Int {
+        guard nF > 0, nT > 0 else { return ScorerVocab.m1Stride }
+        return max(1, Int(roundHalfEven(Double(nF) / Double(nT))))
+    }
 
     /// `np.searchsorted(sorted, v, side="left")`.
     private static func searchSortedLeft(_ sorted: [Double], _ v: Double) -> Int {
@@ -353,7 +386,7 @@ enum BeatMetre {
             lastRoot = bassRootPC[i]
         }
 
-        // Model 1 pooled summaries (channels 32...47).
+        // Model 1 pooled summaries (channels 32...47, `_fill_m1_summary_features`).
         if let m1 {
             for i in 0..<nB { feats[i, 32] = 1 }
             let nF = m1.frameCount
@@ -372,7 +405,7 @@ enum BeatMetre {
                 }
             }
             let nT = m1.tokenCount
-            let stride = Double(ScorerVocab.m1Stride)
+            let stride = Double(tokenStride(frames: nF, tokens: nT))
             func tokenRange(_ i: Int) -> (Int, Int) {
                 let tLo = max(0, min(nT - 1, Int((b[i] * ScorerVocab.frameRateHz / stride).rounded(.down))))
                 let tHi = max(tLo + 1, min(nT, Int(((b[i] + ibis[i]) * ScorerVocab.frameRateHz / stride).rounded(.up))))
@@ -488,16 +521,36 @@ enum BeatMetre {
 
     // MARK: - Refinement
 
-    /// `refine_grid_with_beat_metre(grid, bm_preds, m1_preds=m1)` with its default weights: exact bar-phase
-    /// Viterbi over pulse groupings, then a bar-level written-TS Viterbi per grouping run.
+    /// `_extract_beat_ts_change_peaks(beats_sec, m1_preds)`: per-beat max of Model 1 `ts_change_probs`
+    /// within ±0.20 s (0.02 everywhere without them).
+    static func beatTSChangePeaks(beatsSec: [Double], m1: BeatMetreM1Inputs?) -> [Double] {
+        let nB = beatsSec.count
+        guard let m1, !m1.tsChangeProbs.isEmpty else { return [Double](repeating: 0.02, count: nB) }
+        let chg = m1.tsChangeProbs
+        let nTok = chg.count
+        let tokHop = Double(tokenStride(frames: m1.frameCount, tokens: nTok)) / ScorerVocab.frameRateHz
+        let rad = max(2, Int(roundHalfEven(0.20 / pyMax(1e-4, tokHop))))
+        return beatsSec.map { bt in
+            let c = Int(roundHalfEven(bt / tokHop))
+            let lo = max(0, c - rad), hi = min(nTok, c + rad + 1)
+            guard hi > lo else { return 0.01 }
+            var m = Double(chg[lo])
+            for k in lo..<hi where Double(chg[k]) > m { m = Double(chg[k]) }
+            return clip(m, 0.0, 1.0)
+        }
+    }
+
+    /// `refine_grid_with_beat_metre(grid, bm_preds, m1_preds=m1, **config)`: the best of three bar/metre
+    /// hypotheses under one objective (constant metre, the incoming grid, a dwell- and
+    /// `ts_change`-boundary-gated bar-phase Viterbi), then a dwell-gated bar-level written-TS Viterbi
+    /// per grouping run.
     static func refineGrid(_ grid: BeatGrid, predictions bm: BeatMetrePredictions, m1: BeatMetreM1Inputs?,
-                           metreChangeCost: Double = 35.0, writtenTSChangeCost: Double = 18.0,
-                           groupingWeight: Double = 1.0, downbeatWeight: Double = 1.2,
-                           bmWTSWeight: Double = 0.75) -> BeatGrid {
+                           config cfg: BeatMetreRefinerConfig) -> BeatGrid {
         let beats = grid.beatsSec
         let nB = beats.count
         if nB < 2 || bm.downbeatLogits.count != nB { return grid }
         let nGrp = numGroupings, nW = numWrittenTS
+        let bpbOf = ScorerVocab.pulseGroupingBeatsPerBar
 
         var logDb = [Double](repeating: 0, count: nB), logNotDb = [Double](repeating: 0, count: nB)
         for i in 0..<nB {
@@ -507,69 +560,196 @@ enum BeatMetre {
         }
         let grpLp = logSoftmax(bm.groupingLogits, cols: nGrp)
 
-        // Flat state list (grouping, phase).
+        // Per-beat Model 1 ts_change peak and the boundary-gated metre switch cost.
+        let tsChg = beatTSChangePeaks(beatsSec: beats, m1: m1)
+        let effSwitchCost = tsChg.map { max(6.0, cfg.metreChangeCost - cfg.boundaryBonus * log(max($0, 0.01) / 0.05)) }
+
+        // Flat (grouping, phase) state table.
         var states: [(g: Int, ph: Int)] = []
         var stateIndex: [Int: [Int]] = [:]
-        var endOfBar: [Int] = []
+        var dbState: [Int: Int] = [:], eobState: [Int: Int] = [:]
         for g in dpGroupings {
-            let bpb = ScorerVocab.pulseGroupingBeatsPerBar[g]
+            let bpb = bpbOf[g]
             var idx: [Int] = []
             for ph in 0..<bpb {
+                if ph == 0 { dbState[g] = states.count }
+                if ph == bpb - 1 { eobState[g] = states.count }
                 idx.append(states.count)
-                if ph == bpb - 1 { endOfBar.append(states.count) }
                 states.append((g, ph))
             }
             stateIndex[g] = idx
         }
         let nS = states.count
-        var dp = [Double](repeating: -1e18, count: nB * nS)
-        var bp = [Int](repeating: 0, count: nB * nS)
-
-        func emission(_ i: Int, _ s: (g: Int, ph: Int)) -> Double {
-            groupingWeight * grpLp[i * nGrp + s.g] + downbeatWeight * (s.ph == 0 ? logDb[i] : logNotDb[i])
-        }
-        for (si, s) in states.enumerated() { dp[si] = emission(0, s) }
-        for i in 1..<nB {
-            let prev = (i - 1) * nS
-            var bestEobSc = -1e18, bestEobS = 0
-            for ps in endOfBar where dp[prev + ps] > bestEobSc {
-                bestEobSc = dp[prev + ps]
-                bestEobS = ps
+        var em = [Double](repeating: 0, count: nB * nS)
+        for (si, s) in states.enumerated() {
+            for i in 0..<nB {
+                em[i * nS + si] = cfg.groupingWeight * grpLp[i * nGrp + s.g]
+                    + cfg.downbeatWeight * (s.ph == 0 ? logDb[i] : logNotDb[i])
             }
-            for (si, s) in states.enumerated() {
-                let bpb = ScorerVocab.pulseGroupingBeatsPerBar[s.g]
-                let em = emission(i, s)
-                let prevSame = stateIndex[s.g]![(s.ph - 1 + bpb) % bpb]
-                var bestPrevSc = dp[prev + prevSame], bestPrev = prevSame
-                if s.ph == 0 {
-                    let cand = bestEobSc - metreChangeCost
-                    if cand > bestPrevSc {
-                        bestPrevSc = cand
-                        bestPrev = bestEobS
+        }
+
+        // 1. Best constant metre (grouping, phase of beat 0) over the whole piece.
+        var constSc = -1e18, constG = dpGroupings[0], constPh0 = 0
+        var tmp = [Double](repeating: 0, count: nB)
+        for g in dpGroupings {
+            let bpb = bpbOf[g]
+            for i in 0..<nB { tmp[i] = cfg.groupingWeight * grpLp[i * nGrp + g] }
+            let gSum = numpyPairwiseSum(tmp)
+            for ph0 in 0..<bpb {
+                for i in 0..<nB { tmp[i] = cfg.downbeatWeight * ((i + ph0) % bpb == 0 ? logDb[i] : logNotDb[i]) }
+                let sc = gSum + numpyPairwiseSum(tmp)
+                if sc > constSc {
+                    constSc = sc
+                    constG = g
+                    constPh0 = ph0
+                }
+            }
+        }
+        let constBpb = bpbOf[constG]
+        var constDbs = (0..<nB).filter { ($0 + constPh0) % constBpb == 0 }
+        if constDbs.isEmpty { constDbs = [0] }
+        let constBarGroupings = [Int](repeating: constG, count: constDbs.count)
+
+        // 2. The incoming grid under the same objective.
+        var incValid = false, incSc = -1e18
+        var incDbs: [Int] = [], incBarGroupings: [Int] = []
+        if !grid.downbeatIndices.isEmpty && !grid.metreSegments.isEmpty {
+            let raw = Set(grid.downbeatIndices.filter { 0 <= $0 && $0 < nB }).sorted()
+            if !raw.isEmpty {
+                incValid = true
+                incDbs = raw
+                let dbSet = Set(raw)
+                let incG = (0..<nB).map { max(0, min(nGrp - 1, grid.segment(atBeat: $0).pulseGroupingID)) }
+                incSc = 0.0
+                var prevDb = -1
+                for i in 0..<nB {
+                    let isDb = dbSet.contains(i)
+                    incSc += cfg.groupingWeight * grpLp[i * nGrp + incG[i]] + cfg.downbeatWeight * (isDb ? logDb[i] : logNotDb[i])
+                    if i > 0 && incG[i] != incG[i - 1] { incSc -= effSwitchCost[i] }
+                    if isDb {
+                        if prevDb >= 0 && i - prevDb != bpbOf[incG[prevDb]] { incSc -= 9.0 }
+                        prevDb = i
                     }
                 }
-                dp[i * nS + si] = bestPrevSc + em
-                bp[i * nS + si] = bestPrev
+                incBarGroupings = incDbs.map { incG[$0] }
             }
         }
-        var path = [Int](repeating: 0, count: nB)
-        path[nB - 1] = argmax(dp[((nB - 1) * nS)..<(nB * nS)])
-        for i in stride(from: nB - 2, through: 0, by: -1) { path[i] = bp[(i + 1) * nS + path[i + 1]] }
 
-        var downbeats: [Int] = [], barGroupings: [Int] = []
-        for (i, si) in path.enumerated() where states[si].ph == 0 {
-            downbeats.append(i)
-            barGroupings.append(states[si].g)
+        // 3. Dwell- and boundary-gated bar-phase Viterbi over (state, dwell bars 0...dwellCap).
+        // Dwell 0: pickup before the first bar; 1...dwellCap: bars completed in the current grouping.
+        let dwellCap = max(1, cfg.minDwellBars)
+        let nD = dwellCap + 1
+        var dpPrev = [Double](repeating: -1e18, count: nS * nD)
+        var dpCur = dpPrev
+        var bp = [Int32](repeating: 0, count: nB * nS * nD)
+        for (si, s) in states.enumerated() { dpPrev[si * nD + (s.ph == 0 ? 1 : 0)] = em[si] }
+        let nonDbPairs: [(s: Int, prev: Int)] = states.indices.compactMap { si in
+            states[si].ph > 0 ? (si, stateIndex[states[si].g]![states[si].ph - 1]) : nil
         }
-        if downbeats.isEmpty {
-            downbeats = [0]
-            barGroupings = [states[path[0]].g]
+        for i in 1..<nB {
+            for k in dpCur.indices { dpCur[k] = -1e18 }
+            let row = i * nS * nD
+            // (a) Within-bar continuation keeps the dwell count.
+            for (si, ps) in nonDbPairs {
+                let e = em[i * nS + si]
+                for d in 0..<nD {
+                    dpCur[si * nD + d] = dpPrev[ps * nD + d] + e
+                    bp[row + si * nD + d] = Int32(ps * nD + d)
+                }
+            }
+            // (b) Next bar in the same grouping: dwell + 1, saturating at dwellCap.
+            for g in dpGroupings {
+                let dbS = dbState[g]!, eobS = eobState[g]!
+                let e = em[i * nS + dbS]
+                if dwellCap >= 2 {
+                    for d in 1..<dwellCap {
+                        dpCur[dbS * nD + d] = dpPrev[eobS * nD + d - 1] + e
+                        bp[row + dbS * nD + d] = Int32(eobS * nD + d - 1)
+                    }
+                }
+                let sDm1 = dpPrev[eobS * nD + dwellCap - 1], sD = dpPrev[eobS * nD + dwellCap]
+                if sD >= sDm1 {
+                    dpCur[dbS * nD + dwellCap] = sD + e
+                    bp[row + dbS * nD + dwellCap] = Int32(eobS * nD + dwellCap)
+                } else {
+                    dpCur[dbS * nD + dwellCap] = sDm1 + e
+                    bp[row + dbS * nD + dwellCap] = Int32(eobS * nD + dwellCap - 1)
+                }
+            }
+            // (c) Grouping switch at a bar line into dwell 1 (any dwell on a strong ts_change peak,
+            // else only after a full dwell and with room for another one).
+            let strong = tsChg[i] >= cfg.strongBoundaryThresh
+            let sw = effSwitchCost[i]
+            let remBeats = nB - i
+            for gNew in dpGroupings {
+                if !strong && remBeats < dwellCap * bpbOf[gNew] { continue }
+                let dbS = dbState[gNew]!
+                let e = em[i * nS + dbS]
+                var bestSw = -1e18, bestSwFlat = 0
+                for gPrev in dpGroupings where gPrev != gNew {
+                    let eob = eobState[gPrev]!
+                    var dPrev = dwellCap
+                    if strong {
+                        dPrev = 1
+                        for d in 2..<nD where dpPrev[eob * nD + d] > dpPrev[eob * nD + dPrev] { dPrev = d }
+                    }
+                    let cand = dpPrev[eob * nD + dPrev] - sw
+                    if cand > bestSw {
+                        bestSw = cand
+                        bestSwFlat = eob * nD + dPrev
+                    }
+                }
+                let total = bestSw + e
+                if total > dpCur[dbS * nD + 1] {
+                    dpCur[dbS * nD + 1] = total
+                    bp[row + dbS * nD + 1] = Int32(bestSwFlat)
+                }
+            }
+            swap(&dpPrev, &dpCur)
+        }
+        var bestFlat = 0
+        for k in 1..<(nS * nD) where dpPrev[k] > dpPrev[bestFlat] { bestFlat = k }
+        let dpSc = dpPrev[bestFlat]
+        var dpPath = [Int](repeating: 0, count: nB)
+        var cur = bestFlat
+        for i in stride(from: nB - 1, through: 0, by: -1) {
+            let s = cur / nD
+            dpPath[i] = s
+            if i > 0 { cur = Int(bp[i * nS * nD + s * nD + cur % nD]) }
+        }
+        var dpDbs: [Int] = [], dpBarGroupings: [Int] = []
+        for (i, si) in dpPath.enumerated() where states[si].ph == 0 {
+            dpDbs.append(i)
+            dpBarGroupings.append(states[si].g)
+        }
+        if dpDbs.isEmpty {
+            dpDbs = [0]
+            dpBarGroupings = [states[dpPath[0]].g]
         }
 
-        // Bar-level written-TS Viterbi over compatible signatures per contiguous grouping run.
+        // Winner among constant metre, incoming grid and the gated Viterbi.
+        var bestSc = constSc
+        var downbeats = constDbs, barGroupings = constBarGroupings
+        if incValid && incSc > bestSc + 1e-6 {
+            bestSc = incSc
+            downbeats = incDbs
+            barGroupings = incBarGroupings
+        }
+        if dpSc > bestSc + 1e-6 {
+            bestSc = dpSc
+            downbeats = dpDbs
+            barGroupings = dpBarGroupings
+        }
+
+        // Bar-level written-TS Viterbi over compatible signatures per contiguous grouping run, with a
+        // minimum dwell, ts_change boundary gating and a constant-TS alternative.
         let bmWtsLp = logSoftmax(bm.writtenTSLogits, cols: nW)
         var m1WtsLp: [Double]? = nil
-        if let m1, m1.tokenCount > 0 { m1WtsLp = logSoftmax(m1.writtenTSLogits, cols: nW) }
+        var m1TokStride = ScorerVocab.m1Stride
+        if let m1, !m1.writtenTSLogits.isEmpty {
+            m1WtsLp = logSoftmax(m1.writtenTSLogits, cols: nW)
+            m1TokStride = tokenStride(frames: m1.frameCount, tokens: m1.writtenTSLogits.count / nW)
+        }
 
         let numBars = downbeats.count
         var runs: [(s: Int, e: Int, g: Int)] = []
@@ -581,6 +761,7 @@ enum BeatMetre {
         }
         runs.append((curS, numBars, curG))
 
+        let wCap = max(1, cfg.writtenTSMinDwellBars)
         var segments: [MetreSegment] = []
         for run in runs {
             let compat = ScorerVocab.compatibleWrittenTSIDs(run.g)
@@ -592,51 +773,109 @@ enum BeatMetre {
             }
             let nRun = run.e - run.s, nC = compat.count
             var barLp = [Double](repeating: 0, count: nRun * nC)
+            var barChg = [Double](repeating: 0, count: nRun)
             for bi in 0..<nRun {
                 let bAbs = run.s + bi
                 let iLo = downbeats[bAbs]
                 let iHi = bAbs + 1 < numBars ? downbeats[bAbs + 1] : nB
+                barChg[bi] = tsChg[iLo]
                 var mlp = meanRows(bmWtsLp, cols: nW, iLo, max(iLo + 1, iHi))
                 if let m1Lp = m1WtsLp {
                     let nTok = m1Lp.count / nW
                     let tbS = beats[iLo]
                     let tbE = iHi < nB ? beats[iHi] : beats[nB - 1] + 0.5
-                    let tLo = max(0, min(nTok - 1, Int(roundHalfEven(tbS * ScorerVocab.frameRateHz / Double(ScorerVocab.m1Stride)))))
-                    let tHi = max(tLo + 1, min(nTok, Int(roundHalfEven(tbE * ScorerVocab.frameRateHz / Double(ScorerVocab.m1Stride)))))
+                    let tLo = max(0, min(nTok - 1, Int(roundHalfEven(tbS * ScorerVocab.frameRateHz / Double(m1TokStride)))))
+                    let tHi = max(tLo + 1, min(nTok, Int(roundHalfEven(tbE * ScorerVocab.frameRateHz / Double(m1TokStride)))))
                     let m1Bar = meanRows(m1Lp, cols: nW, tLo, tHi)
-                    for c in 0..<nW { mlp[c] = bmWTSWeight * mlp[c] + (1.0 - bmWTSWeight) * m1Bar[c] }
+                    for c in 0..<nW { mlp[c] = cfg.bmWTSWeight * mlp[c] + (1.0 - cfg.bmWTSWeight) * m1Bar[c] }
                 }
                 for (ci, w) in compat.enumerated() { barLp[bi * nC + ci] = mlp[w] }
             }
 
-            var dpW = [Double](repeating: -1e18, count: nRun * nC)
-            var bpW = [Int](repeating: 0, count: nRun * nC)
-            for ci in 0..<nC { dpW[ci] = barLp[ci] }
-            for bi in 1..<max(1, nRun) {
+            // Constant written TS over the run (`np.sum(bar_lp, axis=0)`, sequential over bars).
+            var constW = [Double](repeating: 0, count: nC)
+            for bi in 0..<nRun { for ci in 0..<nC { constW[ci] += barLp[bi * nC + ci] } }
+            var bestConstCi = 0
+            for ci in 1..<nC where constW[ci] > constW[bestConstCi] { bestConstCi = ci }
+            let bestConstWSc = constW[bestConstCi]
+
+            // Dwell-gated Viterbi over (written TS, dwell index 0...wCap-1).
+            let effWCost = barChg.map { max(4.0, cfg.writtenTSChangeCost - 0.5 * cfg.boundaryBonus * log(max($0, 0.01) / 0.05)) }
+            var wPrev = [Double](repeating: -1e18, count: nC * wCap)
+            var wCur = wPrev
+            var bpW = [Int32](repeating: 0, count: nRun * nC * wCap)
+            for ci in 0..<nC { wPrev[ci * wCap] = barLp[ci] }
+            for bi in Swift.stride(from: 1, to: nRun, by: 1) {
+                for k in wCur.indices { wCur[k] = -1e18 }
+                let row = bi * nC * wCap
+                let strongW = barChg[bi] >= cfg.strongBoundaryThresh
+                let wPen = effWCost[bi]
+                let remBars = nRun - bi
+                // Continue the same written TS.
                 for ci in 0..<nC {
-                    var bestSc = -1e18, bestP = 0
-                    for pi in 0..<nC {
-                        let pen = pi == ci ? 0.0 : writtenTSChangeCost
-                        let cand = dpW[(bi - 1) * nC + pi] + barLp[bi * nC + ci] - pen
-                        if cand > bestSc {
-                            bestSc = cand
-                            bestP = pi
+                    let e = barLp[bi * nC + ci]
+                    if wCap >= 2 {
+                        for d in Swift.stride(from: 1, to: wCap - 1, by: 1) {
+                            wCur[ci * wCap + d] = wPrev[ci * wCap + d - 1] + e
+                            bpW[row + ci * wCap + d] = Int32(ci * wCap + d - 1)
+                        }
+                        let sDm1 = wPrev[ci * wCap + wCap - 2], sD = wPrev[ci * wCap + wCap - 1]
+                        if sD >= sDm1 {
+                            wCur[ci * wCap + wCap - 1] = sD + e
+                            bpW[row + ci * wCap + wCap - 1] = Int32(ci * wCap + wCap - 1)
+                        } else {
+                            wCur[ci * wCap + wCap - 1] = sDm1 + e
+                            bpW[row + ci * wCap + wCap - 1] = Int32(ci * wCap + wCap - 2)
+                        }
+                    } else {
+                        wCur[ci] = wPrev[ci] + e
+                        bpW[row + ci] = Int32(ci)
+                    }
+                }
+                // Switch written TS into dwell index 0.
+                if strongW || remBars >= wCap {
+                    for ci in 0..<nC {
+                        let e = barLp[bi * nC + ci]
+                        var bestSw = -1e18, bestSwFlat = 0
+                        for pi in 0..<nC where pi != ci {
+                            var pDi = wCap - 1
+                            if strongW {
+                                pDi = 0
+                                for d in 1..<wCap where wPrev[pi * wCap + d] > wPrev[pi * wCap + pDi] { pDi = d }
+                            }
+                            let cand = wPrev[pi * wCap + pDi] - wPen
+                            if cand > bestSw {
+                                bestSw = cand
+                                bestSwFlat = pi * wCap + pDi
+                            }
+                        }
+                        let total = bestSw + e
+                        if total > wCur[ci * wCap] {
+                            wCur[ci * wCap] = total
+                            bpW[row + ci * wCap] = Int32(bestSwFlat)
                         }
                     }
-                    dpW[bi * nC + ci] = bestSc
-                    bpW[bi * nC + ci] = bestP
+                }
+                swap(&wPrev, &wCur)
+            }
+            var bestWFlat = 0
+            for k in 1..<(nC * wCap) where wPrev[k] > wPrev[bestWFlat] { bestWFlat = k }
+            var dec = [Int](repeating: bestConstCi, count: nRun)
+            if wPrev[bestWFlat] > bestConstWSc + 1e-6 {
+                var cw = bestWFlat
+                for bi in stride(from: nRun - 1, through: 0, by: -1) {
+                    let ci = cw / wCap
+                    dec[bi] = ci
+                    if bi > 0 { cw = Int(bpW[bi * nC * wCap + ci * wCap + cw % wCap]) }
                 }
             }
-            var dec = [Int](repeating: 0, count: nRun)
-            dec[nRun - 1] = argmax(dpW[((nRun - 1) * nC)..<(nRun * nC)])
-            for bi in stride(from: nRun - 2, through: 0, by: -1) { dec[bi] = bpW[(bi + 1) * nC + dec[bi + 1]] }
 
             var subS = 0
             for bi in 1...nRun where bi == nRun || dec[bi] != dec[subS] {
                 let wIdx = dec[subS]
                 let bestW = compat[wIdx]
                 let subMeans = meanRows(barLp, cols: nC, subS, bi)
-                let bestSc = subMeans[wIdx]
+                let bestScW = subMeans[wIdx]
                 // Python: sorted(((score, ts_id) ...), reverse=True)[0] = max by (score, ts_id).
                 var runnerSc = 0.0, runnerW = -1
                 for j in 0..<nC where j != wIdx {
@@ -648,7 +887,7 @@ enum BeatMetre {
                 segments.append(MetreSegment(startBar: run.s + subS, endBar: run.s + bi, pulseGroupingID: run.g,
                                              writtenTSID: bestW,
                                              quartersPerBeat: ScorerVocab.writtenTSQuartersPerBeat(bestW, grouping: run.g),
-                                             runnerUpTSID: runnerW, tsMargin: bestSc - runnerSc))
+                                             runnerUpTSID: runnerW, tsMargin: bestScW - runnerSc))
                 subS = bi
             }
         }
@@ -670,6 +909,10 @@ enum BeatMetre {
         debug["bm_octave_p_1x"] = pOne
         debug["bm_octave_p_double"] = pDbl
         debug["bm_recommended_octave_scale"] = recScale
+        debug["bm_const_score"] = constSc
+        debug["bm_incoming_score"] = incValid ? incSc : .nan
+        debug["bm_dp_score"] = dpSc
+        debug["bm_num_segments"] = Double(segments.count)
 
         let ibis = (0..<(nB - 1)).map { beats[$0 + 1] - beats[$0] }
         let bpm = 60.0 / pyMax(numpyMedian(ibis), 1e-3)
@@ -678,25 +921,5 @@ enum BeatMetre {
                                dpScore: grid.dpScore, numCandidates: grid.numCandidates)
         refined.debug = debug
         return refined
-    }
-
-    // MARK: - Candidate score
-
-    /// `_compute_bm_candidate_score` (eval_m2.py): mean log P(1x octave) + 0.25 * mean log max grouping prob.
-    static func candidateScore(_ bm: BeatMetrePredictions) -> Double {
-        let n = bm.beatCount
-        var score = 0.0
-        if n > 0 {
-            let lp1 = (0..<n).map { log(clip(Double(bm.octaveProbs[$0 * 3 + 1]), 1e-4, 1.0)) }
-            score += numpyMean(lp1)
-            let nG = numGroupings
-            let lpMax = (0..<n).map { i -> Double in
-                var m = Double(bm.groupingProbs[i * nG])
-                for c in 1..<nG where Double(bm.groupingProbs[i * nG + c]) > m { m = Double(bm.groupingProbs[i * nG + c]) }
-                return log(clip(m, 1e-4, 1.0))
-            }
-            score += 0.25 * numpyMean(lpMax)
-        }
-        return score
     }
 }

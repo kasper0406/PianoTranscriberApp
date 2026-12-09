@@ -2,13 +2,14 @@
 //  ScoreTypes.swift
 //  PianoTranscriber
 //
-//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.1.0
+//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.3.0
 //  (`scorer/types.py`, `scorer/m2/vocab.py`, `scorer/m2/beatgrid_v2.py`).
 //
 
 import Foundation
 
-/// A note as the scorer sees it: sounding (sustain-extended) times in seconds.
+/// A note as the scorer sees it, in seconds: the offset is a key release or a sustain-extended
+/// sounding end, as the input's `NoteOffsets` says.
 struct ScorerNote: Sendable, Equatable {
     var id: String
     var onset: Double
@@ -21,7 +22,8 @@ struct ScorerNote: Sendable, Equatable {
     var duration: Double { max(0, offset - onset) }
 }
 
-/// A sustain-pedal hold interval in seconds; `value` is the normalised pedal depth (1 for the app).
+/// A sustain-pedal hold interval in seconds; `value` is the normalised pedal depth (deepest CC64 / 127;
+/// 1 for an on/off pedal).
 struct ScorerPedal: Sendable, Equatable {
     var onset: Double
     var offset: Double
@@ -418,9 +420,3 @@ struct TempoSegment: Sendable, Equatable {
 
 /// Python's built-in `max(a, b)`: returns `a` unless `b` is strictly greater (so `max(0.0, -0.0)` is `0.0`).
 @inline(__always) func pyMax(_ a: Double, _ b: Double) -> Double { b > a ? b : a }
-
-/// A Model 2 voice-affinity edge from note `i` back to an earlier note `j` (`edge_sum[(i, j)]`).
-struct VoiceEdge: Hashable, Sendable {
-    var i: Int
-    var j: Int
-}

@@ -326,11 +326,12 @@ final class SheetMusicModel {
             .min { abs($0.startBar - bar) < abs($1.startBar - bar) }
     }
 
-    /// Bars of `section` as indices into the document's measures, for tinting.
+    /// Bars of `section` as indices into the document's measures, for tinting (a pickup, index 0,
+    /// with the first section; the grid can have a bar line after the last printed measure).
     func measureIndices(of section: ScoreSection) -> ClosedRange<Int> {
         let first = firstMeasureNumber
         let lo = section.startBar == 0 ? 0 : section.startBar + 1 - first
-        let hi = max(lo, section.endBar - first)
+        let hi = max(lo, min(section.endBar - first, documentMeasureCount - 1))
         return lo...hi
     }
 

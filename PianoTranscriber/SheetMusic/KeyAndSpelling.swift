@@ -2,10 +2,10 @@
 //  KeyAndSpelling.swift
 //  PianoTranscriber
 //
-//  Key signature and key-segment estimation (Temperley profiles), Meredith ps13 and neural pitch
-//  spelling and pedal-line simplification, ported from midi-to-score v0.1.0 `scorer/pitch.py`,
-//  `decode_pitch_spelling_neural` (`scorer/m2/m2_decode.py`), the key-segment spelling step of
-//  `predict_piece_model2` (`scorer/m2/train_model2.py`) and `simplify_pedals` (`scorer/quantize.py`).
+//  Key signature and key-segment estimation (Temperley profiles), Meredith ps13 pitch spelling and
+//  pedal-line simplification, ported from midi-to-score v0.3.0 `scorer/pitch.py`, the key-segment
+//  spelling step of `predict_piece_model2` (`scorer/m2/train_model2.py`, neural spelling off) and
+//  `simplify_pedals` (`scorer/quantize.py`).
 //
 
 import Accelerate
@@ -162,9 +162,11 @@ enum KeyEstimation {
 
     /// Port of `estimate_key_segments`: mid-piece key-signature segments over 0-based half-open bars
     /// (bar 0 is measure 1; a pickup measure 0 folds into bar 0) by a dwell-constrained Viterbi.
+    /// Sections separated by an empty bar and at least `silenceBreakSec` of silence are segmented
+    /// on their own (see `silenceSections`) and joined.
     static func keySegments(_ notes: [QuantizedNote], initialKey: (fifths: Int, mode: String)?, numBars: Int? = nil,
                             minSegmentBars: Int = 8, switchPenalty: Double = 3.2, relModePenalty: Double = 0.25,
-                            globalPriorWeight: Double = 0.03) -> [KeySegment] {
+                            globalPriorWeight: Double = 0.03, silenceBreakSec: Double = 4.5) -> [KeySegment] {
         let initKF = initialKey.map { max(-7, min(7, $0.fifths)) } ?? 0
         let initKM = initialKey?.mode ?? "major"
 
@@ -174,6 +176,26 @@ enum KeyEstimation {
         }
         let maxBar = notes.map { max(0, $0.measure - 1) }.max()!
         let nBars = max(maxBar + 1, numBars ?? 1)
+
+        let sections = silenceSections(notes, numBars: nBars, silenceBreakSec: silenceBreakSec)
+        if sections.count > 1 {
+            var combined: [KeySegment] = []
+            for (secIdx, sec) in sections.enumerated() {
+                let secSegs = keySegments(sec.notes, initialKey: secIdx == 0 ? initialKey : nil,
+                                          numBars: sec.endBar - sec.startBar, minSegmentBars: minSegmentBars,
+                                          switchPenalty: switchPenalty, relModePenalty: relModePenalty,
+                                          globalPriorWeight: secIdx == 0 ? globalPriorWeight : 0.0, silenceBreakSec: 0.0)
+                for s in secSegs {
+                    if let last = combined.last, pythonModulo(last.fifths, 12) == pythonModulo(s.fifths, 12) {
+                        combined[combined.count - 1].endBar = sec.startBar + s.endBar
+                    } else {
+                        combined.append(KeySegment(startBar: sec.startBar + s.startBar, endBar: sec.startBar + s.endBar,
+                                                   fifths: s.fifths, mode: s.mode))
+                    }
+                }
+            }
+            return combined
+        }
 
         var barPC = [Double](repeating: 0, count: nBars * 12)
         var barAttacks = [Int](repeating: 0, count: nBars)
@@ -363,6 +385,43 @@ enum KeyEstimation {
         return resolved
     }
 
+    /// The silence-gap split of `estimate_key_segments` over `numBars` bars: a new section starts at
+    /// each active bar that follows an empty bar and starts at least `silenceBreakSec` after the
+    /// previous active bar's last offset. Each section's notes have their measures rebased to it
+    /// (bar `startBar` becomes measure 1). One section (all notes, unchanged) when nothing splits.
+    static func silenceSections(_ notes: [QuantizedNote], numBars nBars: Int, silenceBreakSec: Double)
+        -> [(startBar: Int, endBar: Int, notes: [QuantizedNote])] {
+        let whole = [(startBar: 0, endBar: nBars, notes: notes)]
+        guard silenceBreakSec > 0.0 && nBars >= 3 else { return whole }
+        func bar(_ nt: QuantizedNote) -> Int { max(0, min(nBars - 1, nt.measure - 1)) }
+        var barMinOn: [Int: Double] = [:]
+        var barMaxOff: [Int: Double] = [:]
+        for nt in notes {
+            let b = bar(nt)
+            if barMinOn[b] == nil || nt.onsetSec < barMinOn[b]! { barMinOn[b] = nt.onsetSec }
+            if barMaxOff[b] == nil || nt.offsetSec > barMaxOff[b]! { barMaxOff[b] = nt.offsetSec }
+        }
+        let activeBars = barMinOn.keys.sorted()
+        var splitBars: [Int] = []
+        for i in activeBars.indices.dropFirst() {
+            let bPrev = activeBars[i - 1], bCur = activeBars[i]
+            if bCur > bPrev + 1 && (barMinOn[bCur]! - barMaxOff[bPrev]!) >= silenceBreakSec { splitBars.append(bCur) }
+        }
+        guard !splitBars.isEmpty else { return whole }
+        let bounds = [0] + splitBars + [nBars]
+        return (0..<(bounds.count - 1)).map { s in
+            let sB = bounds[s], eB = bounds[s + 1]
+            let secNotes: [QuantizedNote] = notes.compactMap { nt in
+                let b = bar(nt)
+                guard sB <= b && b < eB else { return nil }
+                var rebased = nt
+                rebased.measure = (b - sB) + 1
+                return rebased
+            }
+            return (sB, eB, secNotes)
+        }
+    }
+
     /// Port of `key_fifths_for_notes`: the key-signature fifths of each note's measure.
     static func keyFifthsForNotes(_ notes: [QuantizedNote], segments: [KeySegment], defaultFifths: Int = 0,
                                   bars: [Int]? = nil) -> [Int] {
@@ -483,96 +542,45 @@ enum PitchSpeller {
         return (0..<n).map { spelling(pitch: pitches[$0], morph: morphs[$0]) }
     }
 
-    // MARK: Neural spelling (`decode_pitch_spelling_neural`)
-
-    /// `spelling_step_to_alter_octave` (`scorer/m2/vocab.py`).
-    static func spellingStepToAlterOctave(pitch: Int, stepID: Int) -> PitchSpelling {
-        let sid = pythonModulo(stepID, 7)
-        let natPC = morphToNaturalPC[sid]
-        let diff = pythonModulo(pythonModulo(pitch, 12) - natPC + 6, 12) - 6
-        let octave = floorDiv(pitch - diff - natPC, 12) - 1
-        return PitchSpelling(step: morphToStep[sid], alter: diff, octave: octave)
-    }
-
-    /// `_VALID_SPELLING_MASK`: `[pitchClass][stepID]` is true when `|alter| <= 2`.
-    private static let validSpellingMask: [[Bool]] = (0..<12).map { pc in
-        (0..<ScorerVocab.numSpellingSteps).map { abs(spellingStepToAlterOctave(pitch: 60 + pc, stepID: $0).alter) <= 2 }
-    }
-
-    /// Port of `decode_pitch_spelling_neural`: argmax of the `n x 7` row-major spelling logits over
-    /// the steps with `|alter| <= 2`, or ps13 in `keyFifths` without logits.
-    static func decodeNeural(_ pitches: [Int], spellingLogits: [Double]?, keyFifths: Int = 0) -> [PitchSpelling] {
-        let n = pitches.count
-        if n == 0 { return [] }
-        guard let logits = spellingLogits else { return spell(pitches, keyFifths: keyFifths) }
-        let w = ScorerVocab.numSpellingSteps
-        precondition(logits.count == n * w)
-        return pitches.enumerated().map { i, p in
-            let valid = validSpellingMask[pythonModulo(p, 12)]
-            let masked = (0..<w).map { valid[$0] ? logits[i * w + $0] : -1e9 }
-            // `np.argmax`: the first NaN if any, else the first maximum.
-            var best = masked.firstIndex { $0.isNaN } ?? 0
-            if !masked[best].isNaN {
-                for s in 1..<w where masked[s] > masked[best] { best = s }
-            }
-            return spellingStepToAlterOctave(pitch: p, stepID: best)
-        }
-    }
-
-    /// The key-segment spelling step of `predict_piece_model2`, run after voice assignment: estimates
-    /// key segments from `estimate_key_segments(qnotes, initial_key=(kf, km))`, adds the +0.75 local-key
-    /// tie-break to a copy of the stitched spelling logits (`n x 7` row-major float64) for notes whose
-    /// segment key differs from the global `keyFifths` when there is more than one segment, decodes
-    /// the spellings with the opening key and writes step/alter/octave into `qnotes`.
-    /// Returns the segments, the opening key (the score's key), the per-note key fifths (only with
-    /// more than one segment) and the effective logits.
+    /// The key-segment spelling step of `predict_piece_model2` (neural spelling off), run after voice
+    /// assignment: `estimate_key_segments(qnotes, initial_key=(kf, km))`, then ps13 spelling in the
+    /// opening segment's key, with each note's segment key (`key_fifths_for_notes`) when there is
+    /// more than one segment. Writes step/alter/octave into `qnotes`. Returns the segments, the
+    /// opening key (the score's key) and the per-note key fifths (nil with a single segment).
     ///
-    /// `keyOverrides` (bars, from a correction UI) replace the estimated segments over their bars
-    /// before spelling, and their notes get the local-key tie-break whenever their key differs
-    /// from `keyFifths`. A pinned key is the user's word, so in its bars the notes that belong to
-    /// the key (its scale, plus the raised leading tone in minor) take the key's spelling; other
-    /// notes keep the model's spelling. Without overrides this is exactly the reference step.
-    static func spellWithKeySegments(_ qnotes: inout [QuantizedNote], stitchedSpellingLogits: [Double],
-                                     keyFifths kf: Int, keyMode km: String, keyOverrides: [KeySegment] = [],
-                                     printedMeasures: MusicXMLWriter.PrintedMeasures? = nil)
-        -> (segments: [KeySegment], openFifths: Int, openMode: String, noteKeyFifths: [Int]?, effectiveLogits: [Double]) {
+    /// `keyOverrides` (bars, from a correction UI) replace the estimated segments over their bars.
+    /// With overrides every note gets its key from the segments by its printed measure
+    /// (`printedMeasures`, as the key signature is placed), so ps13 spells the pinned bars in their
+    /// pinned key; and as a pinned key is the user's word, the notes there that belong to the key
+    /// (its scale, plus the raised leading tone in minor) take the key's spelling. Without overrides
+    /// this is exactly the reference step.
+    static func spellWithKeySegments(_ qnotes: inout [QuantizedNote], keyFifths kf: Int, keyMode km: String,
+                                     keyOverrides: [KeySegment] = [], printedMeasures: MusicXMLWriter.PrintedMeasures? = nil)
+        -> (segments: [KeySegment], openFifths: Int, openMode: String, noteKeyFifths: [Int]?) {
         let segments = KeyEstimation.applying(keyOverrides, to: KeyEstimation.keySegments(qnotes, initialKey: (kf, km)))
         let openKF = segments.first?.fifths ?? kf
         let openKM = segments.first?.mode ?? km
-        var logits = stitchedSpellingLogits
-        var noteKFs: [Int]?
-        if segments.count > 1 || !keyOverrides.isEmpty {
-            // With overrides a note's bar is its printed measure's (`printedMeasures`), as the key
-            // signature is placed; without, the reference's measure.
-            let printedBars = keyOverrides.isEmpty ? nil : printedMeasures.map { p in qnotes.map { p.bar(atQuarter: $0.onsetQuarter) } }
-            let kfs = KeyEstimation.keyFifthsForNotes(qnotes, segments: segments, defaultFifths: openKF, bars: printedBars)
-            noteKFs = kfs
-            var stepTables: [Int: [Int]] = [:]
-            for (idx, qn) in qnotes.enumerated() where kfs[idx] != kf {
-                let tbl = stepTables[kfs[idx]] ?? keySignaturePCToMorph(kfs[idx])
-                stepTables[kfs[idx]] = tbl
-                logits[idx * ScorerVocab.numSpellingSteps + tbl[pythonModulo(qn.pitch, 12)]] += 0.75
-            }
+        // With overrides a note's bar is its printed measure's; without, the reference's measure.
+        let printedBars = keyOverrides.isEmpty ? nil : printedMeasures.map { p in qnotes.map { p.bar(atQuarter: $0.onsetQuarter) } }
+        let noteKFs = segments.count > 1 || !keyOverrides.isEmpty
+            ? KeyEstimation.keyFifthsForNotes(qnotes, segments: segments, defaultFifths: openKF, bars: printedBars) : nil
+        var spellings = spell(qnotes.map(\.pitch), keyFifths: openKF, noteKeyFifths: noteKFs)
+        if !keyOverrides.isEmpty {
             for (idx, qn) in qnotes.enumerated() {
                 let b0 = printedBars?[idx] ?? max(0, qn.measure - 1)
                 guard let pinned = keyOverrides.last(where: { $0.startBar <= b0 && b0 < $0.endBar }),
                       let morph = inKeyMorphs(fifths: pinned.fifths, mode: pinned.mode)[pythonModulo(qn.pitch, 12)]
                 else { continue }
-                logits[idx * ScorerVocab.numSpellingSteps + morph] += userKeySpellingBonus
+                spellings[idx] = spelling(pitch: qn.pitch, morph: morph)
             }
         }
-        let spellings = decodeNeural(qnotes.map(\.pitch), spellingLogits: logits, keyFifths: openKF)
         for i in qnotes.indices {
             qnotes[i].step = spellings[i].step
             qnotes[i].alter = spellings[i].alter
             qnotes[i].octave = spellings[i].octave
         }
-        return (segments, openKF, openKM, noteKFs, logits)
+        return (segments, openKF, openKM, noteKFs)
     }
-
-    /// Large enough to outweigh any spelling logit gap the model produces (gaps of up to about 17
-    /// were seen when a key far from the music is pinned).
-    static let userKeySpellingBonus = 1000.0
 
     /// Spelling step (morph) of each pitch class that belongs to the key: the seven scale degrees
     /// of the key signature and, for a minor key, the raised leading tone.
@@ -583,16 +591,12 @@ enum PitchSpeller {
         for tpc in tpcs { out[pythonModulo(7 * tpc, 12)] = pythonModulo(4 * tpc, 7) }
         return out
     }
-
-    /// Python `a // b` for ints.
-    private static func floorDiv(_ a: Int, _ b: Int) -> Int {
-        let q = a / b
-        return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q
-    }
 }
 
 enum PedalLines {
-    /// Merges short pedal gaps, drops blips and quantises pedal lines to half beats.
+    /// Port of `simplify_pedals`: merges short pedal gaps, drops blips (under `minDurationSec`, or
+    /// under a quarter beat before or after snapping), snaps pedal lines to half beats and merges
+    /// snapped lines that touch or overlap.
     static func simplify(_ pedals: [ScorerPedal], grid: BeatGrid, minDurationSec: Double = 0.08,
                          mergeGapSec: Double = 0.12) -> [PedalLine] {
         let ordered = stableSorted(pedals.filter { $0.offset > $0.onset }) { a, b in
@@ -603,20 +607,37 @@ enum PedalLines {
         for p in ordered.dropFirst() {
             let prev = merged[merged.count - 1]
             if p.onset - prev.off <= mergeGapSec {
-                merged[merged.count - 1] = (prev.on, max(prev.off, p.offset))
+                merged[merged.count - 1] = (prev.on, pyMax(prev.off, p.offset))
             } else {
                 merged.append((p.onset, p.offset))
             }
         }
+        var snapped: [(on: Double, off: Double)] = []
+        for (onS, offS) in merged {
+            if offS - onS < minDurationSec { continue }
+            let rawOnB = grid.secondsToBeat(onS)
+            let rawOffB = grid.secondsToBeat(offS)
+            if rawOffB - rawOnB < 0.25 { continue }
+            let onB = pyMax(0.0, roundHalfEven(rawOnB * 2.0) / 2.0)
+            let offB = roundHalfEven(rawOffB * 2.0) / 2.0
+            if offB - onB < 0.25 { continue }
+            snapped.append((onB, offB))
+        }
+        snapped = stableSorted(snapped) { a, b in a.on < b.on || (a.on == b.on && a.off < b.off) }
+        var normBeats: [(on: Double, off: Double)] = []
+        for (onB, offB) in snapped {
+            if let last = normBeats.last, onB <= last.off + 1e-6 {
+                normBeats[normBeats.count - 1] = (last.on, pyMax(last.off, offB))
+            } else {
+                normBeats.append((onB, offB))
+            }
+        }
         var lines: [PedalLine] = []
-        for (on, off) in merged {
-            if off - on < minDurationSec { continue }
-            var onB = roundHalfEven(grid.secondsToBeat(on) * 2.0) / 2.0
-            var offB = roundHalfEven(grid.secondsToBeat(off) * 2.0) / 2.0
-            onB = pyMax(0.0, onB)
-            if offB <= onB { offB = onB + 0.5 }
-            lines.append(PedalLine(onsetBeat: onB, offsetBeat: offB,
-                                   onsetQuarter: grid.beatToQuarter(onB), offsetQuarter: grid.beatToQuarter(offB)))
+        for (onB, offB) in normBeats {
+            let onQ = grid.beatToQuarter(onB)
+            let offQ = grid.beatToQuarter(offB)
+            if offQ <= onQ + 1e-6 { continue }
+            lines.append(PedalLine(onsetBeat: onB, offsetBeat: offB, onsetQuarter: onQ, offsetQuarter: offQ))
         }
         return lines
     }

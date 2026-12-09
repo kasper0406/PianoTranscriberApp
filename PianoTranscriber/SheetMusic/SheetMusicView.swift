@@ -27,10 +27,11 @@ struct SheetMusicView: View {
     @State private var renderedRevision = -1
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// `storedCorrections` is what the library holds for the transcription; `saveCorrections` is
-    /// called with the corrections after each change that was scored successfully (if it throws,
-    /// the change is undone).
-    init(transcription: Transcription, title: String, storedCorrections: Data? = nil,
+    /// `noteOffsets` is what the transcription's note offsets mean (see
+    /// `SheetMusicPipeline.noteOffsets(transcriptionModel:)`). `storedCorrections` is what the library
+    /// holds for the transcription; `saveCorrections` is called with the corrections after each change
+    /// that was scored successfully (if it throws, the change is undone).
+    init(transcription: Transcription, noteOffsets: NoteOffsets, title: String, storedCorrections: Data? = nil,
          saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in }) {
         self.transcription = transcription
         self.title = title
@@ -38,7 +39,8 @@ struct SheetMusicView: View {
             #if DEBUG
             try await DebugLaunchOptions.delaySheetMusicScoring()
             #endif
-            return try await SheetMusicEngine.shared.sheet(for: transcription, title: title, corrections: corrections, progress: progress)
+            return try await SheetMusicEngine.shared.sheet(for: transcription, noteOffsets: noteOffsets, title: title,
+                                                          corrections: corrections, progress: progress)
         }, save: saveCorrections))
     }
 
@@ -236,7 +238,8 @@ struct SheetMusicView: View {
                 }
             }
         case .note(let quarter, let pitch):
-            title = "Note in bar \(measure)"
+            // A pickup (measure 0) belongs to bar 0 and the first section; it has no bar line of its own.
+            title = measure == 0 ? "Note in the pickup" : "Note in bar \(measure)"
             if let note = model.noteOnset(measure: measure, quarter: quarter, pitch: pitch), !note.startsBar {
                 actions.append(.init(label: "Bar starts here") { model.barStarts(atSeconds: note.seconds) })
             }

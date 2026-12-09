@@ -2,10 +2,11 @@
 //  BeatTrackerFeatures.swift
 //  PianoTranscriber
 //
-//  Model 1 (beat tracker) input encoding, ported from midi-to-score v0.1.0 `scorer/m2/features.py`
+//  Model 1 (beat tracker) input encoding, ported from midi-to-score v0.3.0 `scorer/m2/features.py`
 //  (`encode_piece_frames`, `_compute_stream_ioi_and_bt`, `extract_global_context_frames`,
 //  `slice_model1_window`, `slice_model1_global_window`). Arithmetic follows numpy's dtypes
 //  (float32 vs float64) and summation order so the features are bit-identical to the reference.
+//  (`features.py` is unchanged since v0.1.0.)
 //
 
 import Foundation

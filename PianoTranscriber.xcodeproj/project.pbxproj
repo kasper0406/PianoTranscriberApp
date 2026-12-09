@@ -74,7 +74,7 @@
 		C0DEC0DE000000000000006A /* SheetMusicScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000069 /* SheetMusicScorer.swift */; };
 		C0DEC0DE000000000000006C /* MidiToScore_BeatTracker.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006B /* MidiToScore_BeatTracker.mlpackage */; };
 		C0DEC0DE000000000000006E /* MidiToScore_NoteRefinerPass1.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006D /* MidiToScore_NoteRefinerPass1.mlpackage */; };
-		C0DEC0DE0000000000000070 /* MidiToScoreConfig.json in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006F /* MidiToScoreConfig.json */; };
+		C0DEC0DE0000000000000070 /* MidiToScoreRuntimeConfig.json in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006F /* MidiToScoreRuntimeConfig.json */; };
 		C0DEC0DE0000000000000072 /* SheetMusic in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000071 /* SheetMusic */; };
 		C0DEC0DE0000000000000075 /* ScorerReconciler.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */; };
 		C0DEC0DE0000000000000077 /* SheetMusicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000076 /* SheetMusicTests.swift */; };
@@ -184,7 +184,7 @@
 		C0DEC0DE0000000000000069 /* SheetMusicScorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicScorer.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000006B /* MidiToScore_BeatTracker.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_BeatTracker.mlpackage; sourceTree = "<group>"; };
 		C0DEC0DE000000000000006D /* MidiToScore_NoteRefinerPass1.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_NoteRefinerPass1.mlpackage; sourceTree = "<group>"; };
-		C0DEC0DE000000000000006F /* MidiToScoreConfig.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = MidiToScoreConfig.json; sourceTree = "<group>"; };
+		C0DEC0DE000000000000006F /* MidiToScoreRuntimeConfig.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = MidiToScoreRuntimeConfig.json; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000071 /* SheetMusic */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SheetMusic; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000073 /* ScorerReconciler.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ScorerReconciler.h; path = model_utils/Headers/ScorerReconciler.h; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ScorerReconciler.xcframework; path = model_utils/ScorerReconciler.xcframework; sourceTree = "<group>"; };
@@ -316,7 +316,7 @@
 				C0DEC0DE0000000000000080 /* MidiToScore_NoteRefinerPass2.mlpackage */,
 				C0DEC0DE000000000000007E /* MidiToScore_BeatMetre.mlpackage */,
 				C0DEC0DE0000000000000071 /* SheetMusic */,
-				C0DEC0DE000000000000006F /* MidiToScoreConfig.json */,
+				C0DEC0DE000000000000006F /* MidiToScoreRuntimeConfig.json */,
 				C0DEC0DE000000000000006D /* MidiToScore_NoteRefinerPass1.mlpackage */,
 				C0DEC0DE000000000000006B /* MidiToScore_BeatTracker.mlpackage */,
 				74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */,
@@ -522,7 +522,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0DEC0DE0000000000000072 /* SheetMusic in Resources */,
-				C0DEC0DE0000000000000070 /* MidiToScoreConfig.json in Resources */,
+				C0DEC0DE0000000000000070 /* MidiToScoreRuntimeConfig.json in Resources */,
 				7414BDC52BF50755003E242C /* Preview Assets.xcassets in Resources */,
 				74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */,
 				7414BDC22BF50755003E242C /* Assets.xcassets in Resources */,

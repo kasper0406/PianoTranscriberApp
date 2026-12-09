@@ -76,8 +76,9 @@ struct PlayerView: View {
         .renameAlert(for: $renaming, library: library)
         .navigationDestination(isPresented: $showsSheetMusic) {
             if let transcription {
-                SheetMusicView(transcription: transcription, title: record.title,
-                               storedCorrections: record.scoreCorrections) { corrections in
+                SheetMusicView(transcription: transcription,
+                               noteOffsets: SheetMusicPipeline.noteOffsets(transcriptionModel: record.modelIdentifier),
+                               title: record.title, storedCorrections: record.scoreCorrections) { corrections in
                     try library.saveScoreCorrections(corrections, for: record)
                 }
             }
