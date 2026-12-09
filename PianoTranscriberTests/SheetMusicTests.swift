@@ -1620,6 +1620,7 @@ final class SheetMusicTests: XCTestCase {
         print("[SheetMusic] fixture PDF A4: pages=\(pdf.pageCount) bytes=\(pdf.data.count)")
         XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
         XCTAssertEqual(document.pageCount, pdf.pageCount)
+        XCTAssertEqual(pdf.pageCount, 1, "page count changed")
         XCTAssertGreaterThan(pdf.data.count, 20_000, "suspiciously small")
         XCTAssertEqual(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String, fx.title)
         for index in 0..<document.pageCount {

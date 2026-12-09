@@ -412,7 +412,9 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
                        autoClefs: [Int: [MusicXMLWriter.ClefSegment]]) -> [ScoreSection] {
         let grid = result.grid
         let lines = grid.downbeatsSec
-        let totalBars = max(1, MusicXMLWriter.buildLayout(result).lastMeasure, lines.count)
+        // Bars up to the last printed measure (measure m from 1 is bar m - 1): the grid usually has
+        // one more bar line, after the last measure, that starts no bar.
+        let totalBars = max(1, MusicXMLWriter.buildLayout(result).lastMeasure)
         let tsRuns = grid.measureTimeSignatures
         let keyRuns = result.keySegments
 

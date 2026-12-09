@@ -300,14 +300,15 @@ final class SheetMusicModel {
 
     /// The onset (recording seconds) of the note drawn at `quarter` (quarter notes from the start of
     /// the score) in `measure` with MIDI pitch `pitch`, if one is close. Only a note of that pitch
-    /// is taken, and none when it is a grace note (a bar doesn't start on one).
-    func noteOnset(measure: Int, quarter: Double, pitch: Int?) -> (seconds: Double, startsBar: Bool)? {
-        guard let notes = sheet?.result.notes else { return nil }
+    /// is taken, and none for a grace note (a bar doesn't start on one): a tapped grace note gives
+    /// nothing, and a tapped principal note is never matched to a grace note drawn beside it.
+    func noteOnset(measure: Int, quarter: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
+        guard !grace, let notes = sheet?.result.notes else { return nil }
         let candidates = notes.filter { n in
-            abs(n.onsetQuarter - quarter) < 0.26 && (pitch.map { n.pitch == $0 } ?? !n.isGrace)
+            !n.isGrace && abs(n.onsetQuarter - quarter) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
         }
         let best = candidates.min { abs($0.onsetQuarter - quarter) < abs($1.onsetQuarter - quarter) }
-        guard let best, !best.isGrace, let sheet else { return nil }
+        guard let best, let sheet else { return nil }
         // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
         // can be played well before its bar line.
         let startsBar = sheet.result.grid.downbeatsSec.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }

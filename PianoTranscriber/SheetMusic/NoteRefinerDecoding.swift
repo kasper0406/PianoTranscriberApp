@@ -90,7 +90,7 @@ struct NoteRefinerPrediction: Sendable {
     var qnotes: [QuantizedNote]
     /// The effective grid (`diag["effective_grid"]`): every later stage and the score use it.
     var grid: BeatGrid
-    /// The caller's key overrides with their bars moved onto `grid` (see `shiftedKeyOverrides`).
+    /// The caller's key overrides in bars of `grid` (the effective grid).
     var keyOverrides: [KeySegment]
     var pass1: NoteRefinerPass1Stitched
     var pass2: NoteRefinerPass2Stitched
@@ -432,18 +432,6 @@ enum NoteRefinerDecoding {
         for (b, ternary) in onsets.beatIsTernary { modes[b + leadShift] = ternary }
         return NoteRefinerLeadShift(leadShift: leadShift, extraBars: extraBars, grid: eff,
                                     onsetBeats: raw.map { npMaximum(0.0, $0 + shift) }, beatIsTernary: modes)
-    }
-
-    /// Key overrides (bars of the grid given to `predict`) moved onto the effective grid: bars after the first
-    /// move by the bars the lead shift prepended; an override from bar 0 also covers the prepended bars.
-    static func shiftedKeyOverrides(_ overrides: [KeySegment], extraBars: Int) -> [KeySegment] {
-        guard extraBars > 0 else { return overrides }
-        return overrides.map { o in
-            var s = o
-            if o.startBar > 0 { s.startBar += extraBars }
-            if o.endBar != Int.max { s.endBar += extraBars }
-            return s
-        }
     }
 
     /// `_hand_span_penalty`.
@@ -860,15 +848,16 @@ enum NoteRefinerDecoding {
     /// the lead shift runs on the effective grid, returned as `grid` of the prediction.
     /// `notes` / `pedals` in reference order; `pass1(x, mask)` and `pass2(x, mask)` run one window;
     /// `keySignature(notes)` is `estimate_key_signature`. `hasBeatOrDownbeatLock` is whether the grid holds a user
-    /// beat or downbeat lock (no lead shift then). `keyOverrides` (bars of `grid`, from a correction UI) give the
-    /// notes in their bars that key instead of the global one in the Pass-2 features (a note's bar is its printed
-    /// measure's on the effective grid; the bars are first moved by `shiftedKeyOverrides`, and the moved ones are
-    /// returned). Returns nil for an empty piece.
+    /// beat or downbeat lock (no lead shift then). `keyOverrides(grid)` gives the user's keys (from a correction UI)
+    /// in bars of a grid; it is called with the effective grid, so keys pinned over recording times cover the bars
+    /// the lead shift adds. Notes in those bars take that key instead of the global one in the Pass-2 features (a
+    /// note's bar is its printed measure's on the effective grid), and the bars are returned. Returns nil for an
+    /// empty piece.
     static func predict(notes: [ScorerNote], pedals: [ScorerPedal], grid: BeatGrid, offsetSemantics: Double,
                         hasBeatOrDownbeatLock: Bool,
                         pass1: ([Float], [Float]) throws -> NoteRefinerPass1Outputs,
                         keySignature: ([ScorerNote]) -> (fifths: Int, mode: String),
-                        keyOverrides: [KeySegment] = [],
+                        keyOverrides: (BeatGrid) -> [KeySegment] = { _ in [] },
                         pass2: ([Float], [Float]) throws -> NoteRefinerPass2Outputs) rethrows -> NoteRefinerPrediction? {
         let n = notes.count
         guard n > 0 else { return nil }
@@ -886,7 +875,7 @@ enum NoteRefinerDecoding {
         let effGrid = lead.grid
         let staffIDs = decodeStaves(notes: notes, onsetBeats: lead.onsetBeats, staffLogits: p1.staffLogits)
         let key = keySignature(notes)
-        let effOverrides = shiftedKeyOverrides(keyOverrides, extraBars: lead.extraBars)
+        let effOverrides = keyOverrides(effGrid)
         let noteKeys = effOverrides.isEmpty ? nil
             : Self.noteKeys(onsetBeats: lead.onsetBeats, grid: effGrid, keyOverrides: effOverrides,
                             global: ScoreKey(fifths: key.fifths, mode: key.mode))

@@ -237,10 +237,10 @@ struct SheetMusicView: View {
                     })
                 }
             }
-        case .note(let quarter, let pitch):
+        case .note(let quarter, let pitch, let grace):
             // A pickup (measure 0) belongs to bar 0 and the first section; it has no bar line of its own.
             title = measure == 0 ? "Note in the pickup" : "Note in bar \(measure)"
-            if let note = model.noteOnset(measure: measure, quarter: quarter, pitch: pitch), !note.startsBar {
+            if let note = model.noteOnset(measure: measure, quarter: quarter, pitch: pitch, grace: grace), !note.startsBar {
                 actions.append(.init(label: "Bar starts here") { model.barStarts(atSeconds: note.seconds) })
             }
         case .measure:
@@ -291,8 +291,9 @@ struct ScoreTap: Equatable {
     enum Kind: Equatable {
         /// The bar line where the measure at `measureIndex` starts.
         case barLine
-        /// A note drawn at `quarter` (quarter notes from the start of the score); `pitch` is MIDI.
-        case note(quarter: Double, pitch: Int?)
+        /// A note drawn at `quarter` (quarter notes from the start of the score); `pitch` is MIDI,
+        /// `grace` whether it is drawn as a grace note.
+        case note(quarter: Double, pitch: Int?, grace: Bool = false)
         /// Somewhere in a measure, away from bar lines and notes.
         case measure
     }
@@ -331,7 +332,12 @@ struct ScoreTap: Equatable {
                       number == number.rounded(), (0...127).contains(number) else { return nil }
                 pitch = Int(number)
             }
-            self.kind = .note(quarter: quarter, pitch: pitch)
+            if let value = body["grace"], !(value is NSNull) {
+                guard let flag = value as? Bool else { return nil }
+                self.kind = .note(quarter: quarter, pitch: pitch, grace: flag)
+            } else {
+                self.kind = .note(quarter: quarter, pitch: pitch)
+            }
         default: return nil
         }
     }

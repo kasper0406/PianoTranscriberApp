@@ -290,9 +290,6 @@ enum SheetMusicPipeline {
         }
         trace?.refinedGrid = grid
 
-        // User keys over the bars nearest their times (trimmed frame), for Pass 2 and the spelling.
-        let keyBars = ScoreCorrections.keySegments(keyOverrides, grid: grid, trimOffsetSec: work.trimOffsetSec)
-
         // Model 2: Pass 1 (onsets, staves) and Pass 2 (durations, voices) over 512-note windows. It may
         // put beats before the grid for notes ahead of its first beat (the lead shift): from here on
         // everything runs on its effective grid.
@@ -318,7 +315,9 @@ enum SheetMusicPipeline {
                 return try runner.noteRefinerPass1(x: x, mask: mask)
             },
             keySignature: { KeyEstimation.estimate($0) },
-            keyOverrides: keyBars,
+            // User keys over the bars nearest their times (trimmed frame) on Model 2's effective grid,
+            // for Pass 2 and the spelling.
+            keyOverrides: { ScoreCorrections.keySegments(keyOverrides, grid: $0, trimOffsetSec: work.trimOffsetSec) },
             pass2: { x, mask in
                 try Task.checkCancellation()
                 defer { m2Step() }

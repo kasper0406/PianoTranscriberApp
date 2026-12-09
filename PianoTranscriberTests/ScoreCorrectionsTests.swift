@@ -679,7 +679,10 @@ final class ScoreCorrectionsTests: XCTestCase {
                           beatInMeasure: 0, staff: 1, underPedal: false, isGrace: grace)
         }
         result.notes = [note("grace", pitch: 62, quarter: 5, sec: 3.45, grace: true),
-                        note("main", pitch: 60, quarter: 5.125, sec: 3.6, grace: false)]
+                        note("main", pitch: 60, quarter: 5.125, sec: 3.6, grace: false),
+                        // A grace note of the same pitch drawn just before its principal note.
+                        note("grace2", pitch: 67, quarter: 7, sec: 4.9, grace: true),
+                        note("main2", pitch: 67, quarter: 7, sec: 5.0, grace: false)]
         let scored = result
         let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
         await model.load()
@@ -687,6 +690,9 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertNil(model.noteOnset(measure: 2, quarter: 5, pitch: 64), "no note of that pitch")
         XCTAssertEqual(model.noteOnset(measure: 2, quarter: 5.125, pitch: 60)?.seconds, 3.6)
         XCTAssertEqual(model.noteOnset(measure: 2, quarter: 5.125, pitch: nil)?.seconds, 3.6)
+        // Codex review: the tap says which of the two it was; a principal note is never the grace note.
+        XCTAssertEqual(model.noteOnset(measure: 2, quarter: 7, pitch: 67)?.seconds, 5.0)
+        XCTAssertNil(model.noteOnset(measure: 2, quarter: 7, pitch: 67, grace: true), "a tapped grace note starts no bar")
     }
 
     /// Review 3, finding 7: splits and moves are offered only at printed bar lines: on the
@@ -794,6 +800,10 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(tap(["kind": "note", "measureIndex": 9, "quarter": 12.5, "pitch": 60])?.kind, .note(quarter: 12.5, pitch: 60))
         XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0, "pitch": NSNull()])?.kind, .note(quarter: 0, pitch: nil))
         XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0])?.kind, .note(quarter: 0, pitch: nil))
+        XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0, "pitch": 60, "grace": true])?.kind,
+                       .note(quarter: 0, pitch: 60, grace: true))
+        XCTAssertEqual(tap(["kind": "note", "measureIndex": 0, "quarter": 0, "pitch": 60, "grace": false])?.kind, .note(quarter: 0, pitch: 60))
+        XCTAssertNil(tap(["kind": "note", "measureIndex": 0, "quarter": 0, "grace": "yes"]))
         XCTAssertEqual(tap(["kind": "measure", "measureIndex": 0])?.kind, .measure)
         XCTAssertEqual(tap(["kind": "barLine", "measureIndex": 3, "revision": 12])?.revision, 12)
         XCTAssertNil(tap(["kind": "barLine", "measureIndex": 3])?.revision, "a tap without a drawing revision is never taken")
@@ -1148,6 +1158,10 @@ final class ScoreCorrectionsTests: XCTestCase {
             XCTAssertEqual(model.sectionIndex(containingBar: 0), 0, name)
             XCTAssertEqual(model.measureIndices(of: first).lowerBound, 0, "\(name): the pickup is tinted with the first section")
             XCTAssertEqual(model.measureIndices(of: model.sections.last!).upperBound, layout.lastMeasure, "\(name): up to the last measure")
+            // The strip ends at the last printed measure, not at the grid's closing bar line.
+            XCTAssertEqual(grid.downbeatsSec.count, layout.lastMeasure + 1, "\(name): the case this covers")
+            XCTAssertEqual(model.sections.last?.lastMeasure, layout.lastMeasure, name)
+            XCTAssertEqual(model.sections.last?.endBar, layout.lastMeasure, name)
             let pickupNotes = result.notes.filter { $0.measure == 0 }
             XCTAssertFalse(pickupNotes.isEmpty, name)
             XCTAssertTrue(pickupNotes.allSatisfy { $0.onsetSec < grid.downbeatsSec[0] + SheetMusicModel.sameOnsetSeconds }, name)

@@ -271,6 +271,7 @@
                   distance, index: b.index,
                   quarter: source.getAbsoluteTimestamp().RealValue * 4,
                   pitch: source.Pitch ? source.Pitch.getHalfTone() + 12 : null,
+                  grace: source.IsGraceNote === true,
                 };
               }
             }
@@ -291,7 +292,7 @@
     if (line && (!note || line.distance <= note.distance + 4)) {
       message = { kind: "barLine", measureIndex: line.index };
     } else if (note) {
-      message = { kind: "note", measureIndex: note.index, quarter: note.quarter, pitch: note.pitch };
+      message = { kind: "note", measureIndex: note.index, quarter: note.quarter, pitch: note.pitch, grace: note.grace };
     } else {
       const inside = boxes.find((b) => b && x >= b.left && x <= b.right && y >= b.top - 2 * tapRadius && y <= b.bottom + 2 * tapRadius);
       if (inside) message = { kind: "measure", measureIndex: inside.index };
