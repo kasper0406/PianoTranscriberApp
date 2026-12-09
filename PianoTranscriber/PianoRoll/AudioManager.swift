@@ -411,11 +411,9 @@ final class AudioManager: PlaybackEngine {
         guard let sequencer else { return }
         let wasPlaying = sequencer.isPlaying
         sequencer.currentPositionInSeconds = max(0, time)
-        // Notes sounding at the old position would otherwise never receive their note-off.
-        silencePiano()
-        if wasPlaying {
-            applyPedalState(at: time)
-        }
+        // Notes sounding at the old position would otherwise never receive their note-off. The
+        // new position's pedal goes in the same request, so no buffer plays between the two.
+        pianoUnit.allOff(thenSustain: wasPlaying ? pedalPosition(at: time) : nil)
 
         let wasPlayerPlaying = player.isPlaying
         scheduleOriginalAudio(from: time)
@@ -451,8 +449,11 @@ final class AudioManager: PlaybackEngine {
     }
 
     private func applyPedalState(at time: TimeInterval) {
-        let isDown = pedals.contains { $0.contains(time) }
-        pianoUnit.setSustain(isDown ? 1 : 0)
+        pianoUnit.setSustain(pedalPosition(at: time))
+    }
+
+    private func pedalPosition(at time: TimeInterval) -> Float {
+        pedals.contains { $0.contains(time) } ? 1 : 0
     }
 
     // MARK: - Piano load

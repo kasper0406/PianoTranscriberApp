@@ -140,11 +140,12 @@ final class ModelledPianoTests: XCTestCase {
     }
 
     /// Events are placed by frame, not by buffer: the same performance rendered in buffers of
-    /// another size is the same audio, sample for sample. Frame 445 is in the engine block
-    /// 384-511, which a 441-frame buffer has already rendered when the event arrives.
+    /// another size is the same audio, sample for sample. Frame 385 takes effect at 512, the next
+    /// engine block: a 441-frame buffer carries it over to the next one, a 100-frame buffer
+    /// through two.
     func testOutputDoesNotDependOnTheBufferSize() throws {
         let events = [
-            UnitDriver.Event(frame: 445, bytes: (0x90, 72, 60)),
+            UnitDriver.Event(frame: 385, bytes: (0x90, 72, 60)),
             UnitDriver.pedal(0.03, down: true),
             UnitDriver.noteOn(0.05, 60), UnitDriver.noteOn(0.211, 64, 70), UnitDriver.noteOff(0.4, 60),
             UnitDriver.noteOff(0.45, 64), UnitDriver.pedal(0.6, down: false),
@@ -166,22 +167,51 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertEqual(a.right, c.right)
     }
 
-    /// More events in one buffer than the unit hands the engine at once (256): split, and still
-    /// placed as one batch would be.
+    /// More events in one buffer than the unit hands the engine at once (256): split at a block
+    /// start, so none is lost or moved. 212 pedal moves (ending up), then all 88 keys.
     func testABufferWithManyEventsIsSplitWithoutMovingThem() throws {
-        var events = (0..<300).map { UnitDriver.Event(frame: 65, bytes: (0xB0, 64, $0 % 2 == 0 ? 0 : 127)) }
-        events += [UnitDriver.Event(frame: 65, bytes: (0x90, 60, 90)), UnitDriver.Event(frame: 300, bytes: (0x90, 67, 90))]
+        var events = (0..<212).map { UnitDriver.Event(frame: 65, bytes: (0xB0, 64, $0 % 2 == 0 ? 127 : 0)) }
+        events += (21...108).map { UnitDriver.Event(frame: 65, bytes: (0x90, UInt8($0), 70)) }
         var outputs: [[Float]] = []
         for bufferFrames in [512, 441, 200] {
             let driver = try UnitDriver()
             defer { driver.finish() }
             outputs.append(driver.render(frames: 4_800, bufferFrames: bufferFrames, events: events).left)
+            XCTAssertEqual(driver.unit.takeLoad().peakVoices, 88, "every key is struck")
         }
         XCTAssertEqual(outputs[0], outputs[1])
         XCTAssertEqual(outputs[0], outputs[2])
         let onset = try XCTUnwrap(outputs[0].firstIndex { abs($0) > 1e-4 })
         XCTAssertGreaterThanOrEqual(onset, 128, "frame 65 takes effect at the next engine block")
         XCTAssertLessThan(onset, 256)
+    }
+
+    /// More events to carry over than fit (256): they go to the engine early but in order, so a
+    /// key's note-off still follows its note-on and nothing is left held.
+    func testCarryOverflowKeepsTheOrder() throws {
+        let keys = (0..<150).map { UInt8(21 + $0 % 88) }
+        let events = keys.map { UnitDriver.Event(frame: 440, bytes: (0x90, $0, 80)) }
+            + keys.map { UnitDriver.Event(frame: 440, bytes: (0x80, $0, 0)) }
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let audio = driver.render(frames: frames(4), bufferFrames: 441, events: events)
+        let struck = rms(audio.left[frames(0.05)..<frames(0.3)])
+        XCTAssertGreaterThan(struck, 0.002)
+        XCTAssertLessThan(rms(audio.left[frames(3.5)...]), struck / 1000, "no key is left held")
+    }
+
+    /// A pedal move carried over from the last buffer is older than a pedal restored after it.
+    func testARestoredPedalOverridesACarriedPedalMove() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        // Frame 99 takes effect at 128: carried over from a 100-frame buffer.
+        _ = driver.render(frames: 100, bufferFrames: 100, events: [UnitDriver.Event(frame: 99, bytes: (0xB0, 64, 127))])
+        driver.unit.setSustain(0)
+        let start = Double(driver.frame) / rate
+        let audio = driver.render(frames: frames(2), events: [UnitDriver.noteOn(start + 0.05, 60), UnitDriver.noteOff(start + 0.3, 60)])
+        let struck = rms(audio.left[frames(0.1)..<frames(0.3)])
+        XCTAssertGreaterThan(struck, 0.002)
+        XCTAssertLessThan(rms(audio.left[frames(1.5)...]), struck / 100, "the pedal is up: the note is damped")
     }
 
     func testPedalSustainsReleasedNotesAndLiftingItDamps() throws {

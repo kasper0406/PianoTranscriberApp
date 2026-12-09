@@ -323,9 +323,11 @@ final class ModelledPianoUnit: AUAudioUnit {
 
     /// Releases the pedal and silences every string, before the next buffer's MIDI: what pause,
     /// seek and a new piece need. `PE_EVENT_ALL_OFF` is MIDI's all sound off (CC 120) with the
-    /// pedals up as well; the pedal of the position played from is then set by `setSustain`.
-    func allOff() {
-        state.pointee.request.store(RenderState.allOffBit, ordering: .releasing)
+    /// pedals up as well; `sustain` is the pedal of the position played from, restored right
+    /// after in the same request (nil: leave it up until `setSustain`).
+    func allOff(thenSustain sustain: Float? = nil) {
+        let pedal = sustain.map { RenderState.sustainBit | UInt64(min(max($0, 0), 1).bitPattern) } ?? 0
+        state.pointee.request.store(RenderState.allOffBit | pedal, ordering: .releasing)
     }
 
     /// Puts the sustain pedal at `position` (0 up ... 1 down) before the next buffer's MIDI,
@@ -430,6 +432,13 @@ final class ModelledPianoUnit: AUAudioUnit {
         }
         if request & RenderState.sustainBit != 0 {
             pe_set_pedals_silent(engine, Float(bitPattern: UInt32(truncatingIfNeeded: request)), 0, 0)
+            // Pedal moves carried over from the last buffer are older than this position's pedal.
+            var kept = 0
+            for index in 0..<state.pointee.pendingCount where state.pointee.pendingEvents[index].event.kind != PE_EVENT_SUSTAIN.rawValue {
+                state.pointee.pendingEvents[kept] = state.pointee.pendingEvents[index]
+                kept += 1
+            }
+            state.pointee.pendingCount = kept
         }
 
         // The buffer's MIDI goes to the engine with frame offsets in one call. Each event is moved
@@ -464,7 +473,9 @@ final class ModelledPianoUnit: AUAudioUnit {
             cursor = UnsafePointer(head.next)
         }
         batch.finish(state: state, engine: engine, left: left, right: right)
-        state.pointee.blockPhase = (phase + frameCount) % block
+        // A silence the engine applied at the buffer's end (see `EventBatch.add`) starts its next
+        // block there.
+        state.pointee.blockPhase = batch.silencedAtEnd ? 0 : (phase + frameCount) % block
 
         let voices = pe_active_voices(engine)
         let ticks = mach_absolute_time() &- start
@@ -493,18 +504,38 @@ final class ModelledPianoUnit: AUAudioUnit {
         let frameCount: AUAudioFrameCount
         var rendered: AUAudioFrameCount = 0
         var count = 0
+        /// An all-sound-off went to the engine at the buffer's end rather than at a block start.
+        var silencedAtEnd = false
 
         /// Adds `event` at frame `offset` of the buffer, which is the start of an engine block;
-        /// past the buffer's end it is carried over to the next buffer.
+        /// past the buffer's end it is carried over to the next buffer. If the carry-over list is
+        /// full, everything in it and the event go to the engine at the buffer's end instead, in
+        /// order (up to a block early, never reordered).
         @inline(__always)
         mutating func add(_ event: pe_event_t, at offset: AUAudioFrameCount, state: UnsafeMutablePointer<RenderState>,
                           engine: OpaquePointer, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
-            if offset > frameCount, state.pointee.pendingCount < RenderState.eventCapacity {
-                state.pointee.pendingEvents[state.pointee.pendingCount] = pe_timed_event_t(frame_offset: offset - frameCount, event: event)
-                state.pointee.pendingCount += 1
-                return
+            if offset > frameCount {
+                if state.pointee.pendingCount < RenderState.eventCapacity {
+                    state.pointee.pendingEvents[state.pointee.pendingCount] = pe_timed_event_t(frame_offset: offset - frameCount, event: event)
+                    state.pointee.pendingCount += 1
+                    return
+                }
+                let pending = state.pointee.pendingCount
+                state.pointee.pendingCount = 0
+                for index in 0..<pending {
+                    append(state.pointee.pendingEvents[index].event, at: frameCount, state: state, engine: engine, left: left, right: right)
+                }
             }
-            let offset = max(min(offset, frameCount), rendered)
+            append(event, at: min(offset, frameCount), state: state, engine: engine, left: left, right: right)
+        }
+
+        @inline(__always)
+        private mutating func append(_ event: pe_event_t, at offset: AUAudioFrameCount, state: UnsafeMutablePointer<RenderState>,
+                                     engine: OpaquePointer, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
+            if offset == frameCount, event.kind == PE_EVENT_ALL_SOUND_OFF.rawValue {
+                silencedAtEnd = true
+            }
+            let offset = max(offset, rendered)
             if count == RenderState.eventCapacity {
                 pe_render_events(engine, left + Int(rendered), right + Int(rendered), offset - rendered, state.pointee.timedEvents, count)
                 rendered = offset
