@@ -121,16 +121,16 @@ final class ModelledPianoTests: XCTestCase {
             UnitDriver.noteOn(0.1, 60), UnitDriver.noteOff(1.9, 60),
         ])
         XCTAssertEqual(audio.left.count, 120_000)
-        // The event applies at the start of the engine's 128-frame block that contains it.
-        let block = 4_800 / 128 * 128
+        // The event (frame 4800) applies at the next start of the engine's 128-frame block.
+        let block = 38 * 128
         // Silent before the strike, sounding after it, on both channels.
         XCTAssertLessThan(rms(audio.left[0..<block]), 1e-6)
         XCTAssertGreaterThan(rms(audio.left[9_600..<57_600]), 0.003)
         XCTAssertGreaterThan(rms(audio.right[9_600..<57_600]), 0.003)
-        // The strike lands where the event is: in its engine block, plus the hammer's flight.
+        // The strike sounds within that block (the hammer is thrown at its start).
         let onset = try XCTUnwrap(audio.left.firstIndex { abs($0) > 1e-4 })
         XCTAssertGreaterThanOrEqual(onset, block)
-        XCTAssertLessThan(onset, block + 128 + 960)
+        XCTAssertLessThan(onset, block + 128)
 
         // One second from 0.3 s: the fundamental of C4 within a hertz of 261.63.
         let mono = zip(audio.left, audio.right).map { ($0 + $1) / 2 }
@@ -140,9 +140,11 @@ final class ModelledPianoTests: XCTestCase {
     }
 
     /// Events are placed by frame, not by buffer: the same performance rendered in buffers of
-    /// another size is the same audio, sample for sample.
+    /// another size is the same audio, sample for sample. Frame 445 is in the engine block
+    /// 384-511, which a 441-frame buffer has already rendered when the event arrives.
     func testOutputDoesNotDependOnTheBufferSize() throws {
         let events = [
+            UnitDriver.Event(frame: 445, bytes: (0x90, 72, 60)),
             UnitDriver.pedal(0.03, down: true),
             UnitDriver.noteOn(0.05, 60), UnitDriver.noteOn(0.211, 64, 70), UnitDriver.noteOff(0.4, 60),
             UnitDriver.noteOff(0.45, 64), UnitDriver.pedal(0.6, down: false),
@@ -151,11 +153,35 @@ final class ModelledPianoTests: XCTestCase {
         defer { first.finish() }
         let second = try UnitDriver()
         defer { second.finish() }
+        let third = try UnitDriver()
+        defer { third.finish() }
         let a = first.render(frames: frames(1), bufferFrames: 512, events: events)
         let b = second.render(frames: frames(1), bufferFrames: 441, events: events)
+        // Shorter than an engine block: events are carried over more than one buffer.
+        let c = third.render(frames: frames(1), bufferFrames: 100, events: events)
         XCTAssertGreaterThan(rms(a.left[...]), 0.001)
         XCTAssertEqual(a.left, b.left)
         XCTAssertEqual(a.right, b.right)
+        XCTAssertEqual(a.left, c.left)
+        XCTAssertEqual(a.right, c.right)
+    }
+
+    /// More events in one buffer than the unit hands the engine at once (256): split, and still
+    /// placed as one batch would be.
+    func testABufferWithManyEventsIsSplitWithoutMovingThem() throws {
+        var events = (0..<300).map { UnitDriver.Event(frame: 65, bytes: (0xB0, 64, $0 % 2 == 0 ? 0 : 127)) }
+        events += [UnitDriver.Event(frame: 65, bytes: (0x90, 60, 90)), UnitDriver.Event(frame: 300, bytes: (0x90, 67, 90))]
+        var outputs: [[Float]] = []
+        for bufferFrames in [512, 441, 200] {
+            let driver = try UnitDriver()
+            defer { driver.finish() }
+            outputs.append(driver.render(frames: 4_800, bufferFrames: bufferFrames, events: events).left)
+        }
+        XCTAssertEqual(outputs[0], outputs[1])
+        XCTAssertEqual(outputs[0], outputs[2])
+        let onset = try XCTUnwrap(outputs[0].firstIndex { abs($0) > 1e-4 })
+        XCTAssertGreaterThanOrEqual(onset, 128, "frame 65 takes effect at the next engine block")
+        XCTAssertLessThan(onset, 256)
     }
 
     func testPedalSustainsReleasedNotesAndLiftingItDamps() throws {
@@ -235,22 +261,31 @@ final class ModelledPianoTests: XCTestCase {
             UnitDriver.Event(frame: frames(0.5), bytes: (0xB0, 120, 0)),
             UnitDriver.noteOn(1.0, 60), UnitDriver.noteOff(1.2, 60),
         ])
-        XCTAssertGreaterThan(rms(audio.left[frames(0.3)..<frames(0.5) - 128]), 0.002)
-        XCTAssertEqual(rms(audio.left[frames(0.5) + 128..<frames(1.0) - 128]), 0, "silent from CC 120's engine block")
+        // Frame 24000 is in the engine block 23936-24063: silence from 24064 exactly.
+        let boundary = 188 * 128
+        XCTAssertGreaterThan(rms(audio.left[frames(0.3)..<boundary]), 0.002)
+        XCTAssertGreaterThan(abs(audio.left[boundary - 1]) + abs(audio.right[boundary - 1]), 0)
+        XCTAssertEqual(rms(audio.left[boundary..<frames(1.0) - 128]), 0, "silent from CC 120's engine block")
         XCTAssertGreaterThan(rms(audio.left[frames(2.0)...]), 0.001, "the pedal still holds a released note")
     }
 
-    /// CC 123 (all notes off) releases held keys: with the pedal up their dampers fall.
+    /// CC 123 (all notes off) releases held keys and leaves the pedal: with it up their dampers
+    /// fall, with it down they ring on (where an all-sound-off would have silenced them).
     func testAllNotesOffReleasesHeldKeys() throws {
-        let driver = try UnitDriver()
-        defer { driver.finish() }
-        let audio = driver.render(frames: frames(2.5), events: [
-            UnitDriver.noteOn(0.05, 48), UnitDriver.noteOn(0.05, 64),
-            UnitDriver.Event(frame: frames(0.5), bytes: (0xB0, 123, 0)),
-        ])
-        let held = rms(audio.left[frames(0.3)..<frames(0.5)])
-        XCTAssertGreaterThan(held, 0.002)
-        XCTAssertLessThan(rms(audio.left[frames(2.0)...]), held / 100, "the dampers fall")
+        func render(pedal: Bool) throws -> (held: Double, after: Double) {
+            let driver = try UnitDriver()
+            defer { driver.finish() }
+            let audio = driver.render(frames: frames(2.5), events: (pedal ? [UnitDriver.pedal(0.0, down: true)] : []) + [
+                UnitDriver.noteOn(0.05, 48), UnitDriver.noteOn(0.05, 64),
+                UnitDriver.Event(frame: frames(0.5), bytes: (0xB0, 123, 0)),
+            ])
+            return (rms(audio.left[frames(0.3)..<frames(0.5)]), rms(audio.left[frames(2.0)...]))
+        }
+        let up = try render(pedal: false)
+        XCTAssertGreaterThan(up.held, 0.002)
+        XCTAssertLessThan(up.after, up.held / 100, "the dampers fall")
+        let down = try render(pedal: true)
+        XCTAssertGreaterThan(down.after, down.held / 10, "the pedal keeps the released keys ringing")
     }
 
     // MARK: - The reference piece
@@ -291,18 +326,37 @@ final class ModelledPianoTests: XCTestCase {
                      load.overruns, load.peakVoices))
     }
 
-    /// The events the sequencer would send for `piece`: notes and merged pedals, in time order.
-    private func sequencerEvents(_ piece: Piece) -> [UnitDriver.Event] {
+    /// What the sequencer plays for `piece`: the channel events of the Standard MIDI File the app
+    /// loads into it (tick rounding, note clamping and same-tick order included), at `rate`; and
+    /// whether the pedal is down at 0, which `AudioManager.play()` sets before starting.
+    private func sequencerEvents(_ piece: Piece, rate: Double = ModelledPianoUnit.sampleRate) -> (events: [UnitDriver.Event], pedalDown: Bool) {
+        let timeBase = MidiTimeBase()
+        let bytes = [UInt8](StandardMidiFile.data(notes: piece.notes, pedals: piece.pedals, timeBase: timeBase))
+        var index = 22 // MThd (14 bytes), then "MTrk" and the track length
+        var tick = 0
         var events: [UnitDriver.Event] = []
-        for note in piece.notes {
-            events.append(UnitDriver.noteOn(note.onset, UInt8(note.key), UInt8(note.velocity)))
-            events.append(UnitDriver.noteOff(note.offset, UInt8(note.key)))
+        func quantity() -> Int {
+            var value = 0
+            while true {
+                let byte = bytes[index]
+                index += 1
+                value = value << 7 | Int(byte & 0x7F)
+                if byte & 0x80 == 0 { return value }
+            }
         }
-        for pedal in StandardMidiFile.mergedPedals(piece.pedals) {
-            events.append(UnitDriver.pedal(pedal.onset, down: true))
-            events.append(UnitDriver.pedal(pedal.offset, down: false))
+        while index < bytes.count {
+            tick += quantity()
+            if bytes[index] == 0xFF {
+                index += 2
+                index += quantity()
+            } else {
+                let seconds = timeBase.seconds(fromBeats: Double(tick) / Double(timeBase.ticksPerQuarterNote))
+                events.append(UnitDriver.Event(frame: Int((seconds * rate).rounded()),
+                                               bytes: (bytes[index], bytes[index + 1], bytes[index + 2])))
+                index += 3
+            }
         }
-        return events.sorted { $0.frame < $1.frame }
+        return (events, piece.pedals.contains { $0.contains(0) })
     }
 
     /// The first 20 s of the reference piece, and the same played loud (every velocity +40,
@@ -346,12 +400,13 @@ final class ModelledPianoTests: XCTestCase {
         let outputDirectory = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         for (name, piece) in try auditionPassages() {
-            let events = sequencerEvents(piece)
+            let (events, pedalDown) = sequencerEvents(piece)
             let length = frames(piece.duration + 3)
             func render(level: Float?) throws -> (left: [Float], right: [Float]) {
                 let driver = try UnitDriver()
                 defer { driver.finish() }
                 if let level { driver.unit.setOutputLevel(level) }
+                driver.unit.setSustain(pedalDown ? 1 : 0)
                 return driver.render(frames: length, bufferFrames: 512, events: events)
             }
             let app = try render(level: nil)
@@ -388,7 +443,8 @@ final class ModelledPianoTests: XCTestCase {
             try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
             try engine.start()
             try sampler.loadInstrument(at: URL(fileURLWithPath: soundFont))
-            let events = sequencerEvents(piece).map { (frame: Int(Double($0.frame) / rate * samplerRate), bytes: $0.bytes) }
+            let (events, pedalDown) = sequencerEvents(piece, rate: samplerRate)
+            sampler.sendController(StandardMidiFile.sustainController, withValue: pedalDown ? 127 : 0, onChannel: 0)
             let length = Int((piece.duration + 3) * samplerRate)
             let slice = 32
             let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: AVAudioFrameCount(slice))!
@@ -421,9 +477,10 @@ final class ModelledPianoTests: XCTestCase {
     /// bounds what a phone can do.
     func testLoadOnTheReferencePiece() throws {
         let piece = try referencePiece()
-        let events = sequencerEvents(piece)
+        let (events, pedalDown) = sequencerEvents(piece)
         let driver = try UnitDriver()
         defer { driver.finish() }
+        driver.unit.setSustain(pedalDown ? 1 : 0)
         _ = driver.unit.takeLoad()
         _ = driver.render(frames: frames(piece.duration), bufferFrames: 512, events: events)
         let load = driver.unit.takeLoad()

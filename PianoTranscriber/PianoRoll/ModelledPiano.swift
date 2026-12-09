@@ -16,10 +16,13 @@
 //    store. An engine replaced by a later build is retired and destroyed with the unit, never under a render.
 //  - `pe_render_events`, `pe_event`, `pe_set_pedals_silent` and `pe_active_voices` are
 //    audio-thread calls. The render block captures one raw pointer (`RenderState`) and touches
-//    no Swift object: no allocation, no lock, no retain/release, no logging.
-//  - The render block hands a buffer's MIDI to `pe_render_events` with each event's frame offset
-//    (ABI 4), and the engine schedules it on its own 48 kHz timeline: at the start of the
-//    128-frame engine block that contains the event, the grid the offline renderer uses.
+//    no Swift object: no allocation, no lock, no logging. (The bridge from the Swift closure to
+//    the AU's render block still retains and releases the closure's context on every call; a
+//    render block written in C or Objective-C would not.)
+//  - The render block hands a buffer's MIDI to `pe_render_events` with frame offsets (ABI 4).
+//    The engine applies events at the starts of its 128-frame blocks; the render block tracks
+//    where that grid falls and moves each event to the next block start, so an event takes
+//    effect at most 2.7 ms after its frame and the output does not depend on the buffer size.
 //  - `pe_reset` must not race a render, so silencing from the main thread (pause, seek) is a
 //    request the render block picks up: it sends `PE_EVENT_ALL_OFF` before the block's own events,
 //    and restores a requested pedal position with `pe_set_pedals_silent` (no pedal noise: it is
@@ -70,10 +73,10 @@ struct ModelledPianoLoad: Sendable {
 private struct RenderState: ~Copyable {
     /// The engine the render block plays; nil until the first build has finished.
     let engine = Atomic<OpaquePointer?>(nil)
-    /// Main thread → audio thread: silence everything before this block's events.
-    let allOffRequested = Atomic<Bool>(false)
-    /// Main thread → audio thread: a sustain pedal position (Float bits), or `noSustain`.
-    let sustainRequest = Atomic<UInt32>(RenderState.noSustain)
+    /// Main thread → audio thread, applied before the next buffer's events: `allOffBit` (silence
+    /// everything, pedals up), then `sustainBit` with a pedal position in the low 32 bits (Float
+    /// bits). One word, so a seek's all-off and the pedal restored after it are taken together.
+    let request = Atomic<UInt64>(0)
 
     // Load, accumulated by the audio thread and taken (reset) by the main thread.
     let buffers = Atomic<UInt64>(0)
@@ -89,13 +92,23 @@ private struct RenderState: ~Copyable {
     var scratchRight: UnsafeMutablePointer<Float>?
     var scratchFrames: AUAudioFrameCount = 0
 
-    /// One render call's events for `pe_render_events`; written only by the audio thread.
+    // Audio thread only.
+    /// One render call's events for `pe_render_events`.
     let timedEvents = UnsafeMutablePointer<pe_timed_event_t>.allocate(capacity: RenderState.eventCapacity)
+    /// Where the next buffer starts within the engine's 128-frame block, and the engine that
+    /// holds for (a newly published engine starts on a block boundary).
+    var blockPhase: AUAudioFrameCount = 0
+    var phaseEngine: OpaquePointer?
+    /// Events whose engine block starts after the last buffer, at offsets into the next one.
+    let pendingEvents = UnsafeMutablePointer<pe_timed_event_t>.allocate(capacity: RenderState.eventCapacity)
+    var pendingCount = 0
 
-    /// A NaN payload no pedal position uses.
-    static let noSustain: UInt32 = 0x7FC0_DEAD
+    static let allOffBit: UInt64 = 1 << 32
+    static let sustainBit: UInt64 = 1 << 33
     /// Events handed to the engine in one call; a buffer with more is rendered in pieces.
     static let eventCapacity = 256
+    /// The engine's block (`DECISIONS.md` 55 in piano-emulator): events take effect at its starts.
+    static let engineBlock: AUAudioFrameCount = 128
 }
 
 /// The render state and the engines, owned jointly by the unit and a build in progress, so
@@ -121,6 +134,7 @@ private final class RenderResources: @unchecked Sendable {
         state.pointee.scratchLeft?.deallocate()
         state.pointee.scratchRight?.deallocate()
         state.pointee.timedEvents.deallocate()
+        state.pointee.pendingEvents.deallocate()
         state.deinitialize(count: 1)
         state.deallocate()
     }
@@ -210,10 +224,10 @@ final class ModelledPianoUnit: AUAudioUnit {
     static let defaultReleaseVelocity: UInt32 = 64
 
     /// The engine is calibrated for the loudest thing a pianist can do; transcriptions sit far
-    /// below that, so they play this much louder. On piano-emulator 3210a4e's salamander-c5 this
-    /// is the most that leaves the safety limiter idle (peak -1.0 dBFS) on a loud passage (the
-    /// reference piece with every velocity +40); it plays 3.6-5.1 LU below the sampler the app
-    /// used before (and 0.7-1.5 LU above the previous engine at +12 dB).
+    /// below that, so they play this much louder. On piano-emulator 3210a4e's salamander-c5 a
+    /// loud passage (the reference piece with every velocity +40) peaks at -1.65 dBFS here, so
+    /// the safety limiter (-1 dBFS) stays idle; it would act from +9.65 dB. This plays 3.6-5.2 LU
+    /// below the sampler the app used before, and 0.6-1.3 LU above the previous engine at +12 dB.
     static let outputLevelDB: Float = 9
     /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
     /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
@@ -311,14 +325,21 @@ final class ModelledPianoUnit: AUAudioUnit {
     /// seek and a new piece need. `PE_EVENT_ALL_OFF` is MIDI's all sound off (CC 120) with the
     /// pedals up as well; the pedal of the position played from is then set by `setSustain`.
     func allOff() {
-        state.pointee.sustainRequest.store(RenderState.noSustain, ordering: .relaxed)
-        state.pointee.allOffRequested.store(true, ordering: .releasing)
+        state.pointee.request.store(RenderState.allOffBit, ordering: .releasing)
     }
 
     /// Puts the sustain pedal at `position` (0 up ... 1 down) before the next buffer's MIDI,
-    /// silently: the pedal state of a position played from, not a pedal being pressed.
+    /// silently: the pedal state of a position played from, not a pedal being pressed. A pending
+    /// all-off is kept and applied first.
     func setSustain(_ position: Float) {
-        state.pointee.sustainRequest.store(min(max(position, 0), 1).bitPattern, ordering: .releasing)
+        let sustain = RenderState.sustainBit | UInt64(min(max(position, 0), 1).bitPattern)
+        var current = state.pointee.request.load(ordering: .relaxed)
+        while true {
+            let (exchanged, original) = state.pointee.request.compareExchange(
+                expected: current, desired: current & RenderState.allOffBit | sustain, ordering: .releasing)
+            if exchanged { return }
+            current = original
+        }
     }
 
     /// Sets the built engine's master output level, in dB ahead of its limiter, in place of
@@ -392,40 +413,58 @@ final class ModelledPianoUnit: AUAudioUnit {
 
         // Requests from the main thread come before this buffer's MIDI: a seek silences the old
         // position, restores the pedal of the new one, and then the sequencer plays it.
-        if state.pointee.allOffRequested.exchange(false, ordering: .acquiring) {
-            pe_event(engine, pe_event_t(kind: PE_EVENT_ALL_OFF.rawValue, key: 0, vel: 0, value: 0))
+        let block = RenderState.engineBlock
+        if engine != state.pointee.phaseEngine {
+            // A new engine starts on a block boundary, and nothing carried over belongs to it.
+            state.pointee.phaseEngine = engine
+            state.pointee.blockPhase = 0
+            state.pointee.pendingCount = 0
         }
-        let sustain = state.pointee.sustainRequest.exchange(RenderState.noSustain, ordering: .acquiring)
-        if sustain != RenderState.noSustain {
-            pe_set_pedals_silent(engine, Float(bitPattern: sustain), 0, 0)
+        let request = state.pointee.request.exchange(0, ordering: .acquiring)
+        if request & RenderState.allOffBit != 0 {
+            pe_event(engine, pe_event_t(kind: PE_EVENT_ALL_OFF.rawValue, key: 0, vel: 0, value: 0))
+            // A hard silence empties the engine's block: its next one starts here. Events carried
+            // over from the last buffer came before the all-off.
+            state.pointee.blockPhase = 0
+            state.pointee.pendingCount = 0
+        }
+        if request & RenderState.sustainBit != 0 {
+            pe_set_pedals_silent(engine, Float(bitPattern: UInt32(truncatingIfNeeded: request)), 0, 0)
         }
 
-        // The buffer's MIDI goes to the engine with each event's offset in one call. The event
-        // list is in time order (the AU contract); one with more events than fit is rendered up
-        // to the event that does not fit, and the rest continue from there.
-        let timed = state.pointee.timedEvents
+        // The buffer's MIDI goes to the engine with frame offsets in one call. Each event is moved
+        // to the next start of an engine block (where the engine would apply it anyway, unless
+        // the block is already rendered), so it takes effect at most 2.7 ms after its frame and
+        // the output does not depend on the buffer size. An event whose block start lies past the
+        // buffer is carried over to the next one. The event list is in time order (the AU
+        // contract); a buffer with more events than fit is rendered up to the block start of the
+        // event that does not fit, and the rest continue from there.
+        let phase = state.pointee.blockPhase
+        var batch = EventBatch(frameCount: frameCount)
+        // Carried events come first: they are at the first block start of this buffer.
+        let carried = state.pointee.pendingCount
+        state.pointee.pendingCount = 0
+        for index in 0..<carried {
+            let event = state.pointee.pendingEvents[index]
+            batch.add(event.event, at: event.frame_offset, state: state, engine: engine, left: left, right: right)
+        }
         let now = AUEventSampleTime(timestamp.pointee.mSampleTime)
-        var rendered: AUAudioFrameCount = 0
-        var count = 0
         var cursor = events
         while let event = cursor {
             let head = event.pointee.head
             if head.eventType == .MIDI {
                 let midi = event.pointee.MIDI
                 if let translated = translate(status: midi.data.0, midi.data.1, midi.length >= 3 ? midi.data.2 : 0) {
-                    let offset = max(AUAudioFrameCount(min(max(head.eventSampleTime - now, 0), AUEventSampleTime(frameCount))), rendered)
-                    if count == RenderState.eventCapacity {
-                        pe_render_events(engine, left + Int(rendered), right + Int(rendered), offset - rendered, timed, count)
-                        rendered = offset
-                        count = 0
-                    }
-                    timed[count] = pe_timed_event_t(frame_offset: offset - rendered, event: translated)
-                    count += 1
+                    let frame = AUAudioFrameCount(min(max(head.eventSampleTime - now, 0), AUEventSampleTime(frameCount)))
+                    let into = (phase + frame) % block
+                    batch.add(translated, at: into == 0 ? frame : frame + block - into,
+                              state: state, engine: engine, left: left, right: right)
                 }
             }
             cursor = UnsafePointer(head.next)
         }
-        pe_render_events(engine, left + Int(rendered), right + Int(rendered), frameCount - rendered, timed, count)
+        batch.finish(state: state, engine: engine, left: left, right: right)
+        state.pointee.blockPhase = (phase + frameCount) % block
 
         let voices = pe_active_voices(engine)
         let ticks = mach_absolute_time() &- start
@@ -447,6 +486,42 @@ final class ModelledPianoUnit: AUAudioUnit {
             state.pointee.bufferFrames.store(frameCount, ordering: .relaxed)
         }
         return noErr
+    }
+
+    /// The events of one render call on their way to `pe_render_events` (`RenderState.timedEvents`).
+    private struct EventBatch {
+        let frameCount: AUAudioFrameCount
+        var rendered: AUAudioFrameCount = 0
+        var count = 0
+
+        /// Adds `event` at frame `offset` of the buffer, which is the start of an engine block;
+        /// past the buffer's end it is carried over to the next buffer.
+        @inline(__always)
+        mutating func add(_ event: pe_event_t, at offset: AUAudioFrameCount, state: UnsafeMutablePointer<RenderState>,
+                          engine: OpaquePointer, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
+            if offset > frameCount, state.pointee.pendingCount < RenderState.eventCapacity {
+                state.pointee.pendingEvents[state.pointee.pendingCount] = pe_timed_event_t(frame_offset: offset - frameCount, event: event)
+                state.pointee.pendingCount += 1
+                return
+            }
+            let offset = max(min(offset, frameCount), rendered)
+            if count == RenderState.eventCapacity {
+                pe_render_events(engine, left + Int(rendered), right + Int(rendered), offset - rendered, state.pointee.timedEvents, count)
+                rendered = offset
+                count = 0
+            }
+            state.pointee.timedEvents[count] = pe_timed_event_t(frame_offset: offset - rendered, event: event)
+            count += 1
+        }
+
+        /// Renders the rest of the buffer with the events not yet rendered.
+        @inline(__always)
+        mutating func finish(state: UnsafeMutablePointer<RenderState>, engine: OpaquePointer,
+                             left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
+            pe_render_events(engine, left + Int(rendered), right + Int(rendered), frameCount - rendered, state.pointee.timedEvents, count)
+            rendered = frameCount
+            count = 0
+        }
     }
 
     /// The engine event for one MIDI 1.0 channel message: note on and off, CC 64 (sustain,
