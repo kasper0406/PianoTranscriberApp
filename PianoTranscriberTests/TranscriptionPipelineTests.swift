@@ -191,7 +191,11 @@ final class TranscriptionPipelineTests: XCTestCase {
                 var remaining = Int(seconds * 44_100)
                 while remaining > 0 {
                     let frames = AVAudioFrameCount(min(remaining, 4_096))
-                    XCTAssertEqual(try engine.renderOffline(frames, to: buffer), .success)
+                    let status = try engine.renderOffline(frames, to: buffer)
+                    guard status == .success, buffer.frameLength > 0 else {
+                        XCTFail("offline render made no progress (status \(status.rawValue))")
+                        return samples
+                    }
                     samples.append(contentsOf: UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
                     remaining -= Int(buffer.frameLength)
                 }

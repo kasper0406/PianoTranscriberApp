@@ -159,6 +159,12 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(TranscriptionEvents(notes: [], pedals: [], noteEnd: .soundEnd).formatVersion, 1)
         XCTAssertEqual(TranscriptionEvents(notes: [], pedals: []).formatVersion, TranscriptionEvents.currentFormatVersion)
         XCTAssertEqual(try TranscriptionEvents.decode(try TranscriptionEvents(notes: notes, pedals: pedals, noteEnd: .soundEnd).encoded()).noteEnd, .soundEnd)
+
+        // A version this build does not know is refused rather than given a guessed meaning.
+        for unknown in [0, TranscriptionEvents.currentFormatVersion + 1] {
+            let data = try encoder.encode(LegacyEvents(formatVersion: unknown, notes: legacyNotes, pedals: pedals))
+            XCTAssertThrowsError(try TranscriptionEvents.decode(data), "format version \(unknown)")
+        }
     }
 
     func testImportWithTheRealModelPersistsTheTranscriptionExactly() async throws {

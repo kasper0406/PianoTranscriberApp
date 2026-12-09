@@ -276,7 +276,10 @@ struct RollModel: Sendable {
         for (index, note) in sorted.enumerated() {
             let offset = max(note.offset, note.onset)
             var release = offset
-            if let pedal = Self.pedal(in: pedals, downAt: offset) {
+            // A key release only rings on under a pedal that was already down: the MIDI file puts a
+            // note-off before a CC64 on the same tick, so a (re-)pedal starting exactly at the key
+            // release does not catch the note. Earlier records keep their computation unchanged.
+            if let pedal = Self.pedal(in: pedals, downAt: offset), noteEnd == .soundEnd || pedal.onset < offset {
                 release = max(offset, min(pedal.offset, note.onset + 4.5 * Self.decayTime(key: note.key)))
             }
             notes.append(RollNote(onset: note.onset, offset: offset, key: note.key,

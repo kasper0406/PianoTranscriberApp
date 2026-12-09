@@ -156,7 +156,8 @@ final class PianoTranscriberTests: XCTestCase {
             try audioManager.stage(Transcription(audioFileUrl: silence, notes: notes, pedals: pedals))
             let recorder = TapRecorder()
             let sampler = audioManager.sampler
-            sampler.installTap(onBus: 0, bufferSize: 1024, format: sampler.outputFormat(forBus: 0)) { buffer, _ in
+            // @Sendable: the tap runs on an audio thread, so it must not inherit the test's main actor.
+            sampler.installTap(onBus: 0, bufferSize: 1024, format: sampler.outputFormat(forBus: 0)) { @Sendable buffer, _ in
                 recorder.append(buffer)
             }
             defer { sampler.removeTap(onBus: 0) }
@@ -181,6 +182,7 @@ final class PianoTranscriberTests: XCTestCase {
         print(String(format: "[playback] sampler RMS 0.5-0.9 s after the key release: pedal held %.5f (%d samples), no pedal %.5f (%d samples)",
                      sustained.rms, sustained.count, released.rms, released.count))
         XCTAssertGreaterThan(sustained.count, 4_410)
+        XCTAssertGreaterThan(released.count, 4_410)
         XCTAssertGreaterThan(sustained.rms, 0.005, "the pedal must keep the released note sounding")
         XCTAssertGreaterThan(sustained.rms, 4 * released.rms)
     }

@@ -103,8 +103,14 @@ struct TranscriptionEvents: Codable, Equatable, Sendable {
         return try encoder.encode(self)
     }
 
+    /// Throws for a version this build does not know, rather than guess what its offsets mean.
     static func decode(_ data: Data) throws -> TranscriptionEvents {
-        try PropertyListDecoder().decode(TranscriptionEvents.self, from: data)
+        let events = try PropertyListDecoder().decode(TranscriptionEvents.self, from: data)
+        guard (1...currentFormatVersion).contains(events.formatVersion) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [CodingKeys.formatVersion],
+                                                    debugDescription: "Unsupported events format version \(events.formatVersion)"))
+        }
+        return events
     }
 
     /// Decodes off the main actor; long recordings can hold tens of thousands of notes.
