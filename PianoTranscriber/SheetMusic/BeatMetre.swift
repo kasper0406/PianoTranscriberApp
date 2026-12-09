@@ -101,7 +101,7 @@ enum BeatMetre {
 
     // MARK: - Helpers
 
-    @inline(__always) private static func clip(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(max(v, lo), hi) }
+    @inline(__always) private static func clip(_ v: Double, _ lo: Double, _ hi: Double) -> Double { numpyClip(v, lo, hi) }
     /// Python's built-in `min(a, b)`.
     @inline(__always) private static func pyMin(_ a: Double, _ b: Double) -> Double { b < a ? b : a }
 
@@ -668,7 +668,7 @@ enum BeatMetre {
     private static func m1SubbeatAndIBIFeatures(_ feats: inout FloatMatrix, beatsSec b: [Double], ibis: [Double],
                                                 m1: BeatMetreM1Inputs) {
         let nB = b.count, fps = ScorerVocab.frameRateHz
-        @inline(__always) func clip01(_ v: Float) -> Float { min(max(v, 0), 1) }
+        @inline(__always) func clip01(_ v: Float) -> Float { numpyClip(v, 0, 1) }
         let sb = m1.subbeatProbs
         let nSB = sb.count
         if nSB > 0 {

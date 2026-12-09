@@ -1053,11 +1053,7 @@ enum NoteRefinerDecoding {
     /// Python's built-in `min(a, b)`.
     @inline(__always) private static func pyMin(_ a: Double, _ b: Double) -> Double { b < a ? b : a }
     /// `np.clip(x, lo, hi)` of a scalar.
-    @inline(__always) private static func clip(_ x: Double, _ lo: Double, _ hi: Double) -> Double {
-        if x.isNaN { return x }
-        let y = x > lo ? x : lo
-        return y < hi ? y : hi
-    }
+    @inline(__always) private static func clip(_ x: Double, _ lo: Double, _ hi: Double) -> Double { numpyClip(x, lo, hi) }
 
     /// `np.searchsorted(a, v, side="right")`.
     private static func searchSortedRight(_ a: [Double], _ v: Double) -> Int {

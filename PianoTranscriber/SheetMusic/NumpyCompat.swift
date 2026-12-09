@@ -70,6 +70,14 @@ func pythonSum(_ values: [Double]) -> Double {
     return total
 }
 
+/// `np.clip(x, lo, hi)` of a value (and Python's `min(max(x, lo), hi)`): `x` itself when it is not
+/// outside the bounds, so a -0.0 at a +0.0 bound stays -0.0 (numpy 2.x, every size and dtype); NaN
+/// propagates.
+@inline(__always)
+func numpyClip<T: FloatingPoint>(_ x: T, _ lo: T, _ hi: T) -> T {
+    x < lo ? lo : (x > hi ? hi : x)
+}
+
 /// `np.median` of a float64 array.
 func numpyMedian(_ values: [Double]) -> Double {
     let sorted = values.sorted()

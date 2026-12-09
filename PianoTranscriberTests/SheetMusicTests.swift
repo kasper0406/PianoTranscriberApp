@@ -316,7 +316,8 @@ private struct SheetMusicFixture {
     }
 }
 
-/// Element-wise comparison summary of two float arrays (NaN equals NaN).
+/// Element-wise comparison summary of two float arrays (NaN equals NaN; -0.0 does not equal 0.0, as numpy
+/// keeps the sign of a zero through `clip` and the models see it).
 private struct Diff: CustomStringConvertible {
     var count = 0
     var mismatches = 0
@@ -326,7 +327,7 @@ private struct Diff: CustomStringConvertible {
     init<T: BinaryFloatingPoint>(_ a: [T], _ b: [T]) {
         lengthsDiffer = a.count != b.count
         count = min(a.count, b.count)
-        for i in 0..<count where !(a[i] == b[i] || (a[i].isNaN && b[i].isNaN)) {
+        for i in 0..<count where !((a[i] == b[i] && a[i].sign == b[i].sign) || (a[i].isNaN && b[i].isNaN)) {
             mismatches += 1
             maxAbs = max(maxAbs, abs(Double(a[i]) - Double(b[i])))
         }

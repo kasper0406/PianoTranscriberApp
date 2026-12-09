@@ -345,12 +345,7 @@ enum NoteRefinerFeatures {
         var chordRk = [Double](repeating: 0.5, count: n)
         var isTop = [Double](repeating: 1, count: n)
         var isBot = [Double](repeating: 1, count: n)
-        // `np.clip`: min(max(x, lo), hi) with `a > b ? a : b` (NaN propagates).
-        func clip(_ x: Double, _ lo: Double, _ hi: Double) -> Double {
-            if x.isNaN { return x }
-            let y = x > lo ? x : lo
-            return y < hi ? y : hi
-        }
+        func clip(_ x: Double, _ lo: Double, _ hi: Double) -> Double { numpyClip(x, lo, hi) }
 
         for sID in 0...1 {
             // `np.lexsort((pitch, key))` over the staff's notes in index order.

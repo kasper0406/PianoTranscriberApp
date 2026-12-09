@@ -20,8 +20,8 @@ enum BeatTrackerFeatures {
         return max(1, Int(roundHalfEven(Double(center) * ScorerVocab.frameRateHz)))
     }
 
-    @inline(__always) private static func clip(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(hi, max(lo, v)) }
-    @inline(__always) private static func clip(_ v: Float, _ lo: Float, _ hi: Float) -> Float { min(hi, max(lo, v)) }
+    @inline(__always) private static func clip(_ v: Double, _ lo: Double, _ hi: Double) -> Double { numpyClip(v, lo, hi) }
+    @inline(__always) private static func clip(_ v: Float, _ lo: Float, _ hi: Float) -> Float { numpyClip(v, lo, hi) }
     /// `np.maximum(a, b)` (no NaNs here): `a` unless `b` is larger.
     @inline(__always) private static func npMax(_ a: Float, _ b: Float) -> Float { a >= b ? a : b }
 
