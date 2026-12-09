@@ -10,44 +10,14 @@ import os
 import UIKit
 import WebKit
 
-/// Paper for PDF export.
-enum PaperSize: String, Sendable, CaseIterable {
-    case a4
-    case letter
-
+/// The paper of every exported PDF: A4 portrait, whatever the device's region.
+enum PDFPaper {
     /// Page size in PDF points.
-    var points: CGSize {
-        switch self {
-        case .a4: CGSize(width: 595.28, height: 841.89)
-        case .letter: CGSize(width: 612, height: 792)
-        }
-    }
-
+    static let points = CGSize(width: 595.28, height: 841.89)
     /// The renderer's page format name.
-    var pageFormat: String {
-        switch self {
-        case .a4: "A4_P"
-        case .letter: "Letter_P"
-        }
-    }
-
+    static let pageFormat = "A4_P"
     /// Page width in CSS pixels (96 per inch; a PDF point is 1/72 inch).
-    var cssWidth: CGFloat { (points.width * 96 / 72).rounded() }
-
-    /// Regions that use US Letter; everywhere else uses A4.
-    private static let letterRegions: Set<String> = ["US", "CA", "MX", "PH", "CL", "CO", "VE", "PR", "GT", "CR", "PA",
-                                                      "DO", "SV", "NI", "HN", "BZ"]
-
-    /// In DEBUG builds `-PTPaperSize a4|letter` overrides the locale's paper.
-    static func preferred(for locale: Locale = .current) -> PaperSize {
-        #if DEBUG
-        if let override = UserDefaults.standard.string(forKey: "PTPaperSize").flatMap(PaperSize.init(rawValue:)) {
-            return override
-        }
-        #endif
-        if let region = locale.region?.identifier, letterRegions.contains(region) { return .letter }
-        return locale.measurementSystem == .us ? .letter : .a4
-    }
+    static var cssWidth: CGFloat { (points.width * 96 / 72).rounded() }
 }
 
 struct ScorePDF: Sendable {
@@ -89,9 +59,9 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
 
     private var navigation: CheckedContinuation<Void, Error>?
 
-    static func pdf(document: String, title: String, paper: PaperSize = .preferred()) async throws -> ScorePDF {
+    static func pdf(document: String, title: String) async throws -> ScorePDF {
         do {
-            return try await ScorePDFRenderer().render(document: document, title: title, paper: paper)
+            return try await ScorePDFRenderer().render(document: document, title: title)
         } catch let error as ScorePDFError where error.isFinal {
             throw error
         } catch is CancellationError {
@@ -101,17 +71,18 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
             logger.error("PDF export failed, retrying: \(error.localizedDescription, privacy: .public)")
             // As for the on-screen view: a process launched the instant another died can die too.
             try await Task.sleep(for: .seconds(1))
-            return try await ScorePDFRenderer().render(document: document, title: title, paper: paper)
+            return try await ScorePDFRenderer().render(document: document, title: title)
         }
     }
 
-    private func render(document: String, title: String, paper: PaperSize) async throws -> ScorePDF {
+    private func render(document: String, title: String) async throws -> ScorePDF {
         let started = ContinuousClock.now
-        let webView = try await loadPage(width: paper.cssWidth, height: paper.cssWidth * paper.points.height / paper.points.width)
+        let webView = try await loadPage(width: PDFPaper.cssWidth,
+                                         height: PDFPaper.cssWidth * PDFPaper.points.height / PDFPaper.points.width)
         defer { webView.navigationDelegate = nil }
         try Task.checkCancellation()
         let result = try await webView.callAsyncJavaScript(
-            "return await renderPages(xml, format);", arguments: ["xml": document, "format": paper.pageFormat],
+            "return await renderPages(xml, format);", arguments: ["xml": document, "format": PDFPaper.pageFormat],
             contentWorld: .page)
         guard let rects = (result as? [[Double]])?.compactMap(Self.rect(_:)), !rects.isEmpty else {
             throw ScorePDFError.noPages
@@ -128,9 +99,9 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
             }
             pages.append(page)
         }
-        let data = Self.compose(pages, title: title, paper: paper)
+        let data = Self.compose(pages, title: title)
         let elapsed = ContinuousClock.now - started
-        Self.logger.notice("PDF: pages=\(pages.count) bytes=\(data.count) paper=\(paper.rawValue, privacy: .public) seconds=\(Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18, format: .fixed(precision: 3))")
+        Self.logger.notice("PDF: pages=\(pages.count) bytes=\(data.count) paper=A4 seconds=\(Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18, format: .fixed(precision: 3))")
         return ScorePDF(data: data, pageCount: pages.count)
     }
 
@@ -194,8 +165,8 @@ final class ScorePDFRenderer: NSObject, WKNavigationDelegate {
 
     /// Draws each captured page across the paper's width (the capture has the paper's aspect ratio)
     /// and numbers the pages at the bottom centre.
-    private static func compose(_ pages: [CGPDFPage], title: String, paper: PaperSize) -> Data {
-        let bounds = CGRect(origin: .zero, size: paper.points)
+    private static func compose(_ pages: [CGPDFPage], title: String) -> Data {
+        let bounds = CGRect(origin: .zero, size: PDFPaper.points)
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [
             kCGPDFContextTitle as String: title,
@@ -244,8 +215,8 @@ struct SheetMusicPDFExport: Transferable, Sendable {
         MidiExport.fileName(title: title, fileExtension: ".pdf")
     }
 
-    func pdf(paper: PaperSize = .preferred()) async throws -> ScorePDF {
-        try await ScorePDFCache.shared.pdf(document: document, title: title, paper: paper)
+    func pdf() async throws -> ScorePDF {
+        try await ScorePDFCache.shared.pdf(document: document, title: title)
     }
 
     /// Writes the PDF to its own folder under `temporaryDirectory` and returns its URL.
@@ -272,17 +243,16 @@ final class ScorePDFCache {
     private struct Key: Equatable {
         let document: String
         let title: String
-        let paper: PaperSize
     }
 
     private var key: Key?
     private var task: Task<ScorePDF, Error>?
 
-    func pdf(document: String, title: String, paper: PaperSize) async throws -> ScorePDF {
-        let requested = Key(document: document, title: title, paper: paper)
+    func pdf(document: String, title: String) async throws -> ScorePDF {
+        let requested = Key(document: document, title: title)
         if requested != key || task == nil {
             key = requested
-            task = Task { try await ScorePDFRenderer.pdf(document: document, title: title, paper: paper) }
+            task = Task { try await ScorePDFRenderer.pdf(document: document, title: title) }
         }
         let current = task!
         do {
