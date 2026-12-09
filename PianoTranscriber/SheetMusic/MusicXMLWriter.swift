@@ -415,6 +415,20 @@ enum MusicXMLWriter {
         /// `phase_offset_for`.
         func phaseOffset(for m: Int) -> Int { m == 0 ? pickupPhaseDiv : 0 }
 
+        /// How far measure `m` is drawn from where its notes are in the result, in quarter notes:
+        /// the document lays measures end to end from 0 (a pickup trimmed to its first note, a
+        /// silent one dropped), while `starts` keeps the result's positions. Add it to a position in
+        /// the document to get the result's `onsetQuarter`; nil for a measure the layout lacks.
+        func resultOffsetQuarters(measure m: Int) -> Double? {
+            guard m >= firstMeasure, m <= lastMeasure, let start = starts[m] else { return nil }
+            var drawnStart = 0
+            for k in firstMeasure..<m {
+                guard let s = starts[k], let e = ends[k] else { return nil }
+                drawnStart += e - s
+            }
+            return Double(start - drawnStart) / Double(MusicXMLWriter.divisionsPerQuarter)
+        }
+
         /// `div_to_measure_rel`.
         func measureAndOffset(_ d: Int) -> (measure: Int, offset: Int) {
             let dc = max(starts[firstMeasure]!, min(totalDivs, d))

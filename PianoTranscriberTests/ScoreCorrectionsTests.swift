@@ -668,6 +668,41 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(model.sections.map(\.startBar), [0, 4, 6])
     }
 
+    /// The page reports a tapped note's position in the document, which starts at a pickup's first
+    /// note (midi-to-score v0.4.1 trims the pickup): "Bar starts here" finds the note where the
+    /// result has it, not a quarter or so off.
+    @MainActor
+    func testBarStartsHereFindsTheTappedNoteAfterATrimmedPickup() async {
+        // A two-beat pickup whose first note is on its second beat: the document drops the first.
+        var result = syntheticResult()
+        let beats = [0.0, 0.5] + result.grid.beatsSec
+        result.grid = BeatGrid(beatsSec: beats, downbeatIndices: result.grid.downbeatIndices.map { $0 + 2 },
+                               metreSegments: result.grid.metreSegments)
+        result.pickupQuarters = 2
+        func note(_ id: String, pitch: Int, quarter: Double, measure: Int) -> QuantizedNote {
+            let sec = beats[Int(quarter)]
+            return QuantizedNote(id: id, pitch: pitch, onsetSec: sec, offsetSec: sec + 0.4, velocity: 64, onsetBeat: quarter,
+                                 durationBeat: 1, onsetQuarter: quarter, durationQuarter: 1, measure: measure,
+                                 beatInMeasure: 0, staff: 1, underPedal: false, isGrace: false)
+        }
+        result.notes = result.notes.map { var n = $0; n.onsetQuarter += 2; n.onsetBeat += 2; return n }
+            + [note("pickup", pitch: 70, quarter: 1, measure: 0), note("bar1", pitch: 72, quarter: 4, measure: 1)]
+        let layout = MusicXMLWriter.buildLayout(result)
+        XCTAssertEqual(layout.firstMeasure, 0)
+        XCTAssertEqual(layout.starts[0], MusicXMLWriter.divs(1), "the pickup is drawn from its first note")
+        XCTAssertEqual(layout.resultOffsetQuarters(measure: 0), 1)
+        XCTAssertEqual(layout.resultOffsetQuarters(measure: 1), 1)
+
+        let scored = result
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
+        await model.load()
+        // Drawn at document quarters 0 (the pickup's note) and 3 (bar 1's second beat).
+        XCTAssertEqual(model.noteOnset(measure: 0, quarter: 0, pitch: 70)?.seconds, beats[1])
+        XCTAssertEqual(model.noteOnset(measure: 1, quarter: 3, pitch: 72)?.seconds, beats[4])
+        XCTAssertEqual(model.noteOnset(measure: 1, quarter: 3, pitch: 72)?.startsBar, false)
+        XCTAssertNil(model.noteOnset(measure: 1, quarter: 4, pitch: 72), "where the result has it is not where it is drawn")
+    }
+
     /// Review 3, finding 9: "Bar starts here" takes the tapped note, never one of another pitch,
     /// and nothing for a grace note.
     @MainActor
@@ -1179,8 +1214,14 @@ final class ScoreCorrectionsTests: XCTestCase {
             }
 
             // A pickup note's onset can be marked as a bar start (the tap names it a note in the pickup).
+            // The page reports where the note is drawn: the document starts at the (trimmed) pickup.
             let note = try XCTUnwrap(pickupNotes.first { !$0.isGrace })
-            let onset = try XCTUnwrap(model.noteOnset(measure: 0, quarter: note.onsetQuarter, pitch: note.pitch), name)
+            let drawn = note.onsetQuarter - Double(layout.starts[layout.firstMeasure]!) / Double(MusicXMLWriter.divisionsPerQuarter)
+            if name == "lead_in_4_4" {
+                XCTAssertEqual(drawn, 0, "the pickup is trimmed to its first note, drawn first")
+                XCTAssertGreaterThan(note.onsetQuarter, 0.26, "a lookup by the result's quarter would miss it")
+            }
+            let onset = try XCTUnwrap(model.noteOnset(measure: 0, quarter: drawn, pitch: note.pitch), name)
             XCTAssertEqual(onset.seconds, note.onsetSec)
             XCTAssertFalse(onset.startsBar, name)
         }
@@ -1239,7 +1280,10 @@ final class ScoreCorrectionsTests: XCTestCase {
         let target = try XCTUnwrap(auto.notes.first { n in
             n.measure == 4 && !n.isGrace && !auto.grid.downbeatsSec.contains { abs($0 - n.onsetSec) < 0.2 }
         })
-        let onset = try XCTUnwrap(model.noteOnset(measure: 4, quarter: target.onsetQuarter, pitch: target.pitch))
+        // Tapped where it is drawn: the document starts at the trimmed pickup.
+        let layout = MusicXMLWriter.buildLayout(keyed.result)
+        let drawn = target.onsetQuarter - Double(layout.starts[layout.firstMeasure]!) / Double(MusicXMLWriter.divisionsPerQuarter)
+        let onset = try XCTUnwrap(model.noteOnset(measure: 4, quarter: drawn, pitch: target.pitch))
         XCTAssertFalse(onset.startsBar)
         model.barStarts(atSeconds: onset.seconds)
         await model.waitForUpdate()

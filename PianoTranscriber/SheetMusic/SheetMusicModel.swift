@@ -299,16 +299,20 @@ final class SheetMusicModel {
     }
 
     /// The onset (recording seconds) of the note drawn at `quarter` (quarter notes from the start of
-    /// the score) in `measure` with MIDI pitch `pitch`, if one is close. Only a note of that pitch
-    /// is taken, and none for a grace note (a bar doesn't start on one): a tapped grace note gives
-    /// nothing, and a tapped principal note is never matched to a grace note drawn beside it.
+    /// the document, as the page measures them) in `measure` with MIDI pitch `pitch`, if one is
+    /// close. Only a note of that pitch is taken, and none for a grace note (a bar doesn't start on
+    /// one): a tapped grace note gives nothing, and a tapped principal note is never matched to a
+    /// grace note drawn beside it.
     func noteOnset(measure: Int, quarter: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
-        guard !grace, let notes = sheet?.result.notes else { return nil }
-        let candidates = notes.filter { n in
-            !n.isGrace && abs(n.onsetQuarter - quarter) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
+        guard !grace, let sheet else { return nil }
+        // The document can start later than the result (a pickup trimmed to its first note, a
+        // silent one dropped): find the note where the result has it.
+        guard let offset = MusicXMLWriter.buildLayout(sheet.result).resultOffsetQuarters(measure: measure) else { return nil }
+        let target = quarter + offset
+        let candidates = sheet.result.notes.filter { n in
+            !n.isGrace && abs(n.onsetQuarter - target) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
         }
-        let best = candidates.min { abs($0.onsetQuarter - quarter) < abs($1.onsetQuarter - quarter) }
-        guard let best, let sheet else { return nil }
+        guard let best = candidates.min(by: { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }) else { return nil }
         // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
         // can be played well before its bar line.
         let startsBar = sheet.result.grid.downbeatsSec.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
