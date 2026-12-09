@@ -2,7 +2,7 @@
 //  Reconciler.swift
 //  PianoTranscriber
 //
-//  Swift wrapper around the midi-to-score v0.3.0 Rust semi-Markov reconciler (C ABI v4,
+//  Swift wrapper around the midi-to-score v0.4.1 Rust semi-Markov reconciler (C ABI v5,
 //  model_utils/ScorerReconciler.xcframework) plus the Python-side bar-level written time
 //  signature Viterbi, beat-grid construction and opening-beat prepend (`scorer/m2/reconciler.py`).
 //
@@ -46,7 +46,7 @@ enum ReconcilerError: LocalizedError, Equatable {
 }
 
 enum Reconciler {
-    static let requiredABIVersion: UInt32 = 4
+    static let requiredABIVersion: UInt32 = 5
 
     static func checkABIVersion() throws {
         let version = scorer_reconcile_abi_version()
@@ -102,9 +102,10 @@ enum Reconciler {
     }
 
     /// The DP keywords `reconcile_beats_semi_markov` passes to the Rust DP: the tempo band and
-    /// `max_ibi_delta_bins` clamped to the IBI bins as in Python. Always passed explicitly, since the
-    /// Rust defaults are not the calibrated values.
-    static func dpConfig(_ rc: ScorerCalibration.Reconciler) throws -> ScorerReconcileConfigV4 {
+    /// `max_ibi_delta_bins` clamped to the IBI bins as in Python, and the v0.4 duration
+    /// normalisation, missed-beat and tempo-anchor keywords (the drift bins at least 1, as the Python
+    /// binding clamps them). Always passed explicitly, since the Rust defaults are not the calibrated values.
+    static func dpConfig(_ rc: ScorerCalibration.Reconciler) throws -> ScorerReconcileConfigV5 {
         let maxBin = ScorerVocab.numIBIBins - 1
         let tbMin = min(max(0, rc.tempo_band_min_bin), maxBin)
         let tbMax = min(max(0, rc.tempo_band_max_bin), maxBin)
@@ -114,7 +115,7 @@ enum Reconciler {
             guard let u = UInt32(exactly: v) else { throw ReconcilerError.invalidArguments }
             return u
         }
-        return ScorerReconcileConfigV4(
+        let v4 = ScorerReconcileConfigV4(
             max_candidates_per_5min: try count(rc.max_candidates_per_5min),
             candidate_block_size: try count(rc.candidate_block_size),
             beam_width: try count(rc.beam_width),
@@ -135,9 +136,17 @@ enum Reconciler {
             rubato_extra_cost: rc.rubato_extra_cost,
             subbeat_weight: rc.subbeat_weight
         )
+        return ScorerReconcileConfigV5(
+            v4: v4,
+            duration_normalize: rc.duration_normalize ? 1 : 0,
+            missed_beat_weight: rc.missed_beat_weight,
+            anchor_tempo: rc.anchor_tempo ? 1 : 0,
+            anchor_max_drift_bins: try count(max(1, rc.anchor_max_drift_bins)),
+            anchor_barline_drift_bins: try count(max(1, rc.anchor_barline_drift_bins))
+        )
     }
 
-    /// Runs the Rust DP (`scorer_reconcile_v4`) over the stitched emissions, with `subbeat_probs`.
+    /// Runs the Rust DP (`scorer_reconcile_v5`) over the stitched emissions, with `subbeat_probs`.
     static func runDP(_ em: BeatEmissions, calibration: ScorerCalibration, locks: [ReconcilerLock]) throws -> DPResult {
         try checkABIVersion()
         var cfg = try dpConfig(calibration.reconciler)
@@ -156,7 +165,7 @@ enum Reconciler {
                             em.phaseSC.withUnsafeBufferPointer { ph in
                                 em.subbeatProbs.withUnsafeBufferPointer { sb in
                                     cLocks.withUnsafeBufferPointer { lk in
-                                        scorer_reconcile_v4(ev.baseAddress, ibi.baseAddress, sub.baseAddress, grp.baseAddress,
+                                        scorer_reconcile_v5(ev.baseAddress, ibi.baseAddress, sub.baseAddress, grp.baseAddress,
                                                             chg.baseAddress, ph.baseAddress, sb.baseAddress,
                                                             UInt(em.frames), UInt(em.tokens), nil,
                                                             lk.isEmpty ? nil : lk.baseAddress, UInt(lk.count), &cfg)
