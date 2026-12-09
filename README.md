@@ -15,7 +15,7 @@ Everything runs on the device. Nothing is sent to a server.
 ## Features
 
 - **Record or import.** Record directly in the app, pick an audio file, or open one from another app such as Files or Voice Memos.
-- **Notes, velocity and pedal.** Each note has its timing and velocity, and sustain pedal presses are transcribed too.
+- **Notes, velocity and pedal.** Each note has its timing and velocity, and sustain pedal presses are transcribed too. A note ends when its key comes up; where the pedal keeps it sounding, the piano roll draws a faint tail and playback and the MIDI export sustain it with the pedal.
 - **Three piano roll designs**, switchable while the music plays:
   - **Waterfall** — notes fall onto a keyboard, bass on the left and treble on the right.
   - **Editor** — a horizontal roll with a time ruler, velocity and pedal lanes, and an overview of the whole piece.
@@ -39,9 +39,19 @@ In the piano rolls, brightness shows velocity. The two hues are a guess at left 
 
 ## The model
 
-The model powering Piano Transcriber is developed in [audio-to-midi](https://github.com/kasper0406/audio-to-midi). It is trained on piano only, so other instruments are not expected to work well. The app bundles a CoreML export of that model (`PianoTranscriber/Resources/Audio2Midi.mlpackage`).
+The model powering Piano Transcriber is developed in [audio-to-midi](https://github.com/kasper0406/audio-to-midi). It is trained on piano only, so other instruments are not expected to work well. The app bundles a CoreML export of that model (`PianoTranscriber/Resources/Audio2Midi.mlpackage`), currently release [v0.5.0](https://github.com/kasper0406/audio-to-midi/releases/tag/v0.5.0): 3.7M parameters, a stereo front end that listens to the left and right channels separately, and 5 s windows of 16 kHz audio in, 50 frames per second out.
 
-Turning the model's output into notes is done by a small Rust library from the same project, [rust-plugins](https://github.com/kasper0406/audio-to-midi/tree/main/rust-plugins). A prebuilt static build is checked in under `model_utils/` as `ModelUtil.xcframework`. To change that logic, rebuild it with `build-ios-lib.sh` in `rust-plugins` and replace the framework and header.
+Besides note onsets, velocities and the sustain pedal, v0.5.0 predicts when each key physically comes up (its finger-release heads, `key_offset` and `key_frame`), apart from how long the note keeps ringing under the pedal. The app decodes those, with the release's calibrated finger-release settings (onset 0.40, key release 0.15, key held 0.30, a one-frame minimum gap, no offset confirmation and no pedal extension of notes): the same result as `infer.py --finger-release --emit-pedal-cc`. Notes therefore end at the key release, and the sustain pedal, played and exported as MIDI CC64, keeps them sounding. Transcriptions saved by earlier versions, whose note lengths already include the ringing under the pedal, are kept, shown and played as they were.
+
+Turning the model's output into notes is done by a small Rust library from the same project, [rust-plugins](https://github.com/kasper0406/audio-to-midi/tree/main/rust-plugins) (C ABI v4). A prebuilt static build is checked in under `model_utils/` as `ModelUtil.xcframework`. To change that logic, rebuild it with `build-ios-lib.sh` in `rust-plugins` and replace the framework's libraries and the headers.
+
+To update the model, export the release checkpoint with the model repository's own `export.py` (it needs `stablehlo-coreml` and `coremltools`; v0.5.0 was exported with stablehlo-coreml 0.1.7 and coremltools 9.0) and replace `Audio2Midi.mlpackage`:
+
+```bash
+python export.py --checkpoint ./audio_to_midi_checkpoints --output Audio2Midi.mlpackage --no-plot
+```
+
+The parity tests in `TranscriptionPipelineTests` run the app's CoreML model and Rust decoder on `PianoTranscriberTests/Fixtures/fixture.wav` and compare the notes and pedal with reference events from the Python pipeline (`reference_events.json`, and `reference_events_mono.json` for the mono sum); regenerate those with the new model when it changes.
 
 ## Building
 
