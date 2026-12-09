@@ -407,12 +407,8 @@ enum VoiceDecoding {
                     }
                 }
 
-                /// `sum(values) / len(values)` (sequential sum).
-                func mean(_ values: [Double]) -> Double {
-                    var s = 0.0
-                    for v in values { s += v }
-                    return s / Double(values.count)
-                }
+                /// `sum(values) / len(values)` with Python's compensated float `sum`.
+                func mean(_ values: [Double]) -> Double { pythonSum(values) / Double(values.count) }
                 func meanPitch(_ pts: [Int]) -> Double { Double(pts.reduce(0, +)) / Double(pts.count) }
 
                 // State-independent per-candidate scores.

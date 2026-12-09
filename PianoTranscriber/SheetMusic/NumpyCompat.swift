@@ -49,6 +49,27 @@ func numpyMean<T: BinaryFloatingPoint>(_ values: [T]) -> T {
     numpyPairwiseSum(values) / T(values.count)
 }
 
+/// Python 3.12's built-in `sum` of Python floats (start 0): the first value as is, then Neumaier's
+/// compensated summation of the rest, the compensation added at the end when it is finite and
+/// non-zero (CPython `builtin_sum_impl`). Not a sequential sum: `sum([1/12, 1/4, 1/2])` is
+/// 0.8333333333333334, sequential addition gives 0.8333333333333333.
+func pythonSum(_ values: [Double]) -> Double {
+    guard var total = values.first else { return 0 }
+    total = 0 + total   // `0 + x`: the int start, as Python adds it
+    var c = 0.0
+    for x in values.dropFirst() {
+        let t = total + x
+        if abs(total) >= abs(x) {
+            c += (total - t) + x
+        } else {
+            c += (x - t) + total
+        }
+        total = t
+    }
+    if c != 0 && c.isFinite { total += c }
+    return total
+}
+
 /// `np.median` of a float64 array.
 func numpyMedian(_ values: [Double]) -> Double {
     let sorted = values.sorted()

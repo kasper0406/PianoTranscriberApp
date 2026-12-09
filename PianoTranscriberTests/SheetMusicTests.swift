@@ -857,9 +857,60 @@ final class SheetMusicTests: XCTestCase {
         }
     }
 
-    /// The lead shift of `predict_piece_model2` on a synthetic grid: no v0.4.1 fixture decodes a note before the
-    /// first beat any more (lead_in_4_4 did with v0.3.0), so beats prepended for leading notes, the extra bar when
-    /// they fill one, the shifted metre segments and onsets are checked here against the Python code's arithmetic.
+    /// Python 3.12's built-in float `sum` (compensated), which the coupled decoder's lane means use: a sequential
+    /// sum differs in the last bit on these lists (reference values from Python 3.12.7, as hex floats), enough to
+    /// cross the decoder's 1.8 duration-ratio threshold.
+    func testPythonSumIsCompensated() {
+        let cases: [([Double], Double)] = [
+            ([0x1.5555555555555p-4, 0x1.0000000000000p-2, 0x1.0000000000000p-1], 0x1.aaaaaaaaaaaabp-1),
+            ([Double](repeating: 0x1.999999999999ap-4, count: 10), 0x1.0000000000000p+0),
+            ([0x1.1c37937e08000p+53, 0x1.0000000000000p+0, -0x1.1c37937e08000p+53], 0x1.0000000000000p+0),
+            ([0x1.0000000000000p-1, 0x1.5555555555555p-2, 0x1.5555555555555p-3, 0x1.0000000000000p-4], 0x1.1000000000000p+0),
+            ([0x1.5555555555555p-3, 0x1.c000000000000p-1, 0x1.8000000000000p-2, 0x1.5555555555555p-3, 0x1.2aaaaaaaaaaaap+2,
+              0x1.0000000000000p-4], 0x1.93fffffffffffp+2),
+            ([0x1.3333333333333p-2, 0x1.5555555555555p-1, 0x1.0000000000000p-1, 0x1.5555555555555p-4, 0x1.3333333333334p-2],
+             0x1.d99999999999ap+0),
+            ([0x1.5555555555555p-4, 0x1.0cccccccccccdp+1, 0x1.999999999999ap-4, 0x1.8000000000000p-1, 0x1.999999999999ap-4,
+              0x1.5555555555555p-4], 0x1.9bbbbbbbbbbbcp+1),
+            ([0x1.0000000000000p-1, 0x1.c000000000000p-2, 0x1.5555555555555p-4, 0x1.c000000000000p+0, 0x1.8000000000000p-3,
+              0x1.0000000000000p+0], 0x1.faaaaaaaaaaabp+1),
+            ([0x1.999999999999ap-4, 0x1.0000000000000p-3, 0x1.0000000000000p-4, 0x1.8000000000000p+1, 0x1.c000000000000p-1,
+              0x1.0cccccccccccdp+1], 0x1.90ccccccccccdp+2),
+            ([0x1.c000000000000p-1, 0x1.0000000000000p-2, 0x1.cccccccccccccp-1, 0x1.5555555555555p-3, 0x1.2aaaaaaaaaaaap+0,
+              0x1.c000000000000p+1], 0x1.b6eeeeeeeeeefp+2),
+        ]
+        for (values, expected) in cases {
+            XCTAssertEqual(pythonSum(values).bitPattern, expected.bitPattern, "\(values)")
+        }
+        XCTAssertEqual(pythonSum([]), 0)
+        // The ratio from the review: a lane of [1/12, 1/4, 1/2] quarters against one of [1/2].
+        XCTAssertEqual(0.5 / (pythonSum([1.0 / 12, 0.25, 0.5]) / 3), 1.7999999999999998)
+    }
+
+    /// A four-note chord whose lanes' mean durations sit at the 1.8 separation threshold: `assign_voices_structured`
+    /// gives voices [3, 2, 2, 1] with Python's compensated `sum`, [2, 1, 1, 1] with a sequential one (both checked in
+    /// the reference Python by replacing `m2_decode.sum`). Voice-head log-probabilities as float32 hex.
+    func testVoiceLaneMeansUsePythonSum() {
+        let pitches = [60, 64, 67, 72], durations = [0.5, 0.5, 0.25, 1.0 / 12]
+        var q = zip(pitches, durations).enumerated().map { i, pd in
+            QuantizedNote(id: "n\(i)", pitch: pd.0, onsetSec: 1, offsetSec: 1 + pd.1, velocity: 64, onsetBeat: 0,
+                          durationBeat: pd.1, onsetQuarter: 0, durationQuarter: pd.1, measure: 1, beatInMeasure: 0,
+                          staff: 1, underPedal: false, isGrace: false)
+        }
+        let vSpec: [Double] = [-0x1.193ea8p+1, -0x1.e27076p-4, -0x1.4618bcp-2, -0x1.32ee3cp+1,
+                               -0x1.4d24f0p+1, -0x1.a5ddfcp+1, -0x1.71f7b4p+1, -0x1.9f323ep-1]
+        let lags = 511
+        var lookback = [Float](repeating: -1e9, count: 4 * lags)
+        let rows: [[Float]] = [[], [-0x1.b46a5ep+0], [-0x1.0be72ep-1, -0x1.3765b0p+0],
+                               [-0x1.810b38p+0, -0x1.71f7b4p+1, -0x1.810b38p+0]]
+        for (i, row) in rows.enumerated() { for (k, v) in row.enumerated() { lookback[i * lags + k] = v } }
+        VoiceDecoding.assignVoicesStructured(&q, vSpec: vSpec, voiceLookbackLogp: lookback)
+        XCTAssertEqual(q.map(\.voice), [3, 2, 2, 1])
+    }
+
+    /// The lead shift of `predict_piece_model2` on a synthetic grid. The lead_in_4_4 fixture records one lead
+    /// shift; beats prepended for leading notes, the extra bar when they fill one, the shifted metre segments and
+    /// onsets are checked here against the Python code's arithmetic for more cases.
     func testLeadShiftPrependsBeats() {
         let segments = [MetreSegment(startBar: 0, endBar: 2, pulseGroupingID: 2, writtenTSID: 0, quartersPerBeat: 1),
                         MetreSegment(startBar: 2, endBar: 3, pulseGroupingID: 1, writtenTSID: 1, quartersPerBeat: 1)]
