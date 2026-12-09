@@ -889,6 +889,23 @@ final class SheetMusicTests: XCTestCase {
         XCTAssertEqual(0.5 / (pythonSum([1.0 / 12, 0.25, 0.5]) / 3), 1.7999999999999998)
     }
 
+    /// Pass-1 pitch rank (column 21) in a cluster of more than 16 notes follows `np.argsort`'s quicksort, which
+    /// does not keep equal pitches in input order: C4 to D♯5 together and a second C♯4 30 ms later rank the later
+    /// C♯4 1/16 and the earlier 2/16 (numpy 2.5.5).
+    func testPass1PitchRankFollowsNumpyArgsort() {
+        var notes = (0..<16).map { ScorerNote(id: "n\($0)", onset: 1.0, offset: 1.5, pitch: 60 + $0, velocity: 64) }
+        notes.append(ScorerNote(id: "n16", onset: 1.03, offset: 1.5, pitch: 61, velocity: 64))
+        let grid = BeatGrid(beatsSec: (0..<8).map { 0.5 * Double($0) }, downbeatIndices: [0, 4],
+                            metreSegments: [MetreSegment(startBar: 0, endBar: 2, pulseGroupingID: 2, writtenTSID: 0, quartersPerBeat: 1)])
+        let w = NoteRefinerFeatures.pass1Window(notes: notes, range: 0..<notes.count, pedals: [],
+                                                grid: NoteRefinerFeatures.gridInputs(notes, grid: grid), offsetSemantics: 0)
+        let d = ScorerVocab.m2Pass1Dim
+        XCTAssertEqual(w.x[1 * d + 21], 0.125, "the earlier C♯4")
+        XCTAssertEqual(w.x[16 * d + 21], 0.0625, "the later C♯4")
+        XCTAssertEqual(w.x[0 * d + 21], 0)
+        XCTAssertEqual(w.x[15 * d + 21], 1)
+    }
+
     /// A four-note chord whose lanes' mean durations sit at the 1.8 separation threshold: `assign_voices_structured`
     /// gives voices [3, 2, 2, 1] with Python's compensated `sum`, [2, 1, 1, 1] with a sequential one (both checked in
     /// the reference Python by replacing `m2_decode.sum`). Voice-head log-probabilities as float32 hex.

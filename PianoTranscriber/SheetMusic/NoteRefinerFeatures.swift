@@ -145,7 +145,12 @@ enum NoteRefinerFeatures {
             while j < n && (Double(onsets[j]) - onI) <= 0.035 { j += 1 }
             let cnt = j - i
             if cnt > 1 {
-                let order = (i..<j).sorted { a, b in pitches[a] < pitches[b] || (pitches[a] == pitches[b] && a < b) }
+                // `np.argsort(pitches[i:j])` (quicksort: equal pitches in a cluster of more than 16 notes
+                // are not kept in input order). Past 32 notes, where numpy's heapsort fallback could
+                // take over, input order (no piano chord in 35 ms has that many notes).
+                let order = cnt <= 32
+                    ? numpyArgsortQuick((i..<j).map { Double(pitches[$0]) }).map { $0 + i }
+                    : (i..<j).sorted { a, b in pitches[a] < pitches[b] || (pitches[a] == pitches[b] && a < b) }
                 for k in i..<j { chordSize[k] = Float(cnt) }
                 for (r, idx) in order.enumerated() { chordRank[idx] = Float(r) / Float(Double(cnt - 1)) }
             }
