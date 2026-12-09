@@ -1419,16 +1419,33 @@ final class SheetMusicTests: XCTestCase {
     func testCoreMLParityCPU() throws { try checkCoreMLParity(.cpuOnly) }
     func testCoreMLParityAll() throws { try checkCoreMLParity(.all) }
 
+    /// A row whose two best reference logits are closer than this is a near-tie: the reference
+    /// itself barely prefers one class, so FP16 rounding may pick the other. Such rows are left out
+    /// of the argmax agreement (they still count towards the largest logit error). The rows FP16
+    /// has been seen to flip had margins of 0.0032 and 0.0055 (staff head, sections_4_4, all
+    /// compute units); 0.05 is ten times that and about the largest single-logit error the
+    /// decisive heads show (0.02 to 0.09). Margins do not stop there, though: some heads decide
+    /// rows by a tenth of a logit (sections_4_4's staff head has 34 of 192 rows below 0.1), so the
+    /// test prints the smallest margin it kept.
+    static let nearTieMargin: Float = 0.05
+    /// At most this share of a fixture's rows on the decisive heads may be near-ties, so the
+    /// agreement still covers nearly every decision. Which rows are near-ties depends only on the
+    /// stored reference, so this checks the fixtures and the threshold, not Core ML.
+    static let maxNearTieShare = 0.02
+
     private func checkCoreMLParity(_ units: MLComputeUnits) throws {
         let models = try CoreMLScoreModels(computeUnits: units, bundle: Bundle(for: SheetMusicEngine.self))
         let label = TranscriptionEngine.describe(units)
         for name in SheetMusicFixture.names {
             let fx = try SheetMusicFixture.load(name)
             var worst: [String: Float] = [:]
-            var argmaxAgree: [String: (Int, Int)] = [:]
+            /// Rows whose argmax agrees, rows compared (near-ties left out), near-ties left out.
+            var argmaxAgree: [String: (agree: Int, total: Int, nearTies: Int)] = [:]
+            /// The smallest reference margin among the rows compared, per head.
+            var smallestMargin: [String: Float] = [:]
             func compare(_ head: String, _ a: [Float], _ b: [Float], width: Int, validRows: [Bool]) {
                 var maxErr: Float = 0
-                var agree = 0, total = 0
+                var agree = 0, total = 0, nearTies = 0
                 for r in 0..<validRows.count where validRows[r] {
                     var ia = 0, ib = 0
                     for k in 0..<width {
@@ -1437,12 +1454,21 @@ final class SheetMusicTests: XCTestCase {
                         if a[i] > a[r * width + ia] { ia = k }
                         if b[i] > b[r * width + ib] { ib = k }
                     }
+                    guard width > 1 else { continue }   // one logit: no argmax to compare
+                    // The reference's margin: its best logit over its runner-up.
+                    let runnerUp = (0..<width).filter { $0 != ib }.map { b[r * width + $0] }.max()!
+                    let margin = b[r * width + ib] - runnerUp
+                    if margin < Self.nearTieMargin {
+                        nearTies += 1
+                        continue
+                    }
+                    smallestMargin[head] = min(smallestMargin[head] ?? .infinity, margin)
                     total += 1
                     if ia == ib { agree += 1 }
                 }
                 worst[head] = max(worst[head] ?? 0, maxErr)
-                let prev = argmaxAgree[head] ?? (0, 0)
-                argmaxAgree[head] = (prev.0 + agree, prev.1 + total)
+                let prev = argmaxAgree[head] ?? (0, 0, 0)
+                argmaxAgree[head] = (prev.agree + agree, prev.total + total, prev.nearTies + nearTies)
             }
             for w in fx.windows("m1") {
                 let out = try models.beatTracker(x: fx.f32(w["x"]), mask: fx.f32(w["valid_mask"]),
@@ -1489,16 +1515,27 @@ final class SheetMusicTests: XCTestCase {
                 compare("voice", out.voiceLogits, ref.voiceLogits, width: ScorerVocab.m2VoiceLogits, validRows: valid)
             }
             let summary = worst.keys.sorted().map { k in
-                let (a, t) = argmaxAgree[k]!
-                return "\(k) max|Δ| \(String(format: "%.4f", worst[k]!)) argmax \(a)/\(t)"
+                let s = argmaxAgree[k]!
+                var text = "\(k) max|Δ| \(String(format: "%.4f", worst[k]!))"
+                if s.total + s.nearTies > 0 {
+                    text += " argmax \(s.agree)/\(s.total) near-ties left out \(s.nearTies)"
+                    if let m = smallestMargin[k] { text += " smallest margin kept \(String(format: "%.4f", m))" }
+                }
+                return text
             }
             print("[SheetMusic] Core ML \(label) \(name): \(summary.joined(separator: "; "))")
             // FP16 weights: logits stay within a few tenths of the FP32 reference; the decisive heads agree.
             for (head, err) in worst { XCTAssertLessThan(err, 0.5, "\(label) \(name) \(head)") }
-            for head in ["event", "onset", "duration", "staff", "spelling"] {
-                let (a, t) = argmaxAgree[head]!
-                XCTAssertGreaterThanOrEqual(Double(a), 0.99 * Double(t), "\(label) \(name) \(head) argmax agreement")
+            let decisive = ["event", "onset", "duration", "staff", "spelling"]
+            for head in decisive {
+                let s = argmaxAgree[head]!
+                XCTAssertGreaterThanOrEqual(Double(s.agree), 0.99 * Double(s.total), "\(label) \(name) \(head) argmax agreement")
             }
+            let nearTies = decisive.reduce(0) { $0 + argmaxAgree[$1]!.nearTies }
+            let rows = decisive.reduce(0) { $0 + argmaxAgree[$1]!.total + argmaxAgree[$1]!.nearTies }
+            print("[SheetMusic] Core ML \(label) \(name): near-ties left out \(nearTies) of \(rows) rows (" +
+                  decisive.map { "\($0) \(argmaxAgree[$0]!.nearTies)" }.joined(separator: ", ") + ")")
+            XCTAssertLessThanOrEqual(Double(nearTies), Self.maxNearTieShare * Double(rows), "\(label) \(name) near-ties left out")
         }
     }
 
