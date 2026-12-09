@@ -147,7 +147,8 @@ enum SheetMusicPipeline {
     }
 
     /// Longest piece the scorer accepts. Frame features take about 150 MB per hour, so this bounds
-    /// memory well above the app's one-hour recording limit.
+    /// memory well above the app's 20-minute recording limit, and still scores transcriptions made
+    /// when the limit was an hour.
     static let maxSeconds = 2.0 * 3600
 
     /// Rejects input the feature encoders cannot index safely: pitches off the 88-key piano,

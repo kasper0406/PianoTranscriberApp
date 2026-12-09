@@ -55,8 +55,10 @@ struct PreparedAudio: Sendable {
 enum AudioLoader {
     /// Frames read from the source file per conversion step; bounds the memory used at the source sample rate.
     static let chunkFrames: AVAudioFrameCount = 32_768
-    /// Longest input accepted (60 minutes); longer files would need several GB at the model rate.
-    static let maximumDuration: TimeInterval = 60 * 60
+    /// Longest input accepted (20 minutes), for recordings and imports alike. Only checked before
+    /// a transcription: transcriptions already in the library open, play and score whatever
+    /// their length.
+    static let maximumDuration: TimeInterval = 20 * 60
 
     static func load(url: URL, sampleRate targetSampleRate: Double, maximumDuration: TimeInterval = AudioLoader.maximumDuration) throws -> PreparedAudio {
         let file: AVAudioFile

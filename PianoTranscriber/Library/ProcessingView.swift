@@ -31,8 +31,13 @@ struct ProcessingView: View {
                             .opacity(isRecording ? 1 : 0)
                             .allowsHitTesting(isRecording)
                             .accessibilityHidden(!isRecording)
-                        TranscribingStatus(stage: presenter.stage, progress: presenter.progress)
-                            .opacity(isRecording ? 0 : 1)
+                        VStack(spacing: 16) {
+                            TranscribingStatus(stage: presenter.stage, progress: presenter.progress)
+                            if recorder.stoppedAtLimit {
+                                LimitReachedNote()
+                            }
+                        }
+                        .opacity(isRecording ? 0 : 1)
                     }
                 }
                 .padding(24)
@@ -111,6 +116,24 @@ struct ProcessingView: View {
         case .idle, .requestingPermission, .permissionDenied:
             importer.cancel()
         }
+    }
+}
+
+/// Why a recording stopped by itself: it reached the length limit. Shown under the transcription
+/// of that recording, which goes ahead with everything up to the limit.
+private struct LimitReachedNote: View {
+    static var message: String {
+        let minutes = Int((AudioLoader.maximumDuration / 60).rounded())
+        return String(localized: "Recording stopped at the \(minutes)-minute limit. Everything up to there is saved and being transcribed.")
+    }
+
+    var body: some View {
+        Label(Self.message, systemImage: "clock.badge.exclamationmark")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .accessibilityIdentifier("recording-limit-reached")
+            .onAppear { AccessibilityNotification.Announcement(Self.message).post() }
     }
 }
 

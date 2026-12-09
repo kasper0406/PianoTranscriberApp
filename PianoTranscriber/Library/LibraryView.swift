@@ -91,6 +91,7 @@ struct LibraryView: View {
         } onDismiss: {
             // Every way the cover goes (or never comes up after all) ends here.
             emptyStateWhileProcessing = nil
+            recorder.acknowledgeLimit()
         }
         .onChange(of: isShowingProcessing) { _, isShowing in
             if isShowing {
