@@ -479,8 +479,11 @@ final class ModelledPianoTests: XCTestCase {
             XCTAssertEqual(app.right, again.right, "\(name): two runs are identical")
             let peak = zip(app.left, app.right).map { max(abs($0), abs($1)) }.max() ?? 0
             XCTAssertLessThanOrEqual(peak, 1, "\(name): no sample past full scale")
-            // -1 dBFS: below it the engine's safety limiter is bit-transparent.
-            XCTAssertLessThanOrEqual(peak, 0.891_251, "\(name): the limiter stays idle at the app's level")
+            // -1 dBFS: below it the engine's safety limiter is bit-transparent. The loud passage
+            // is meant to reach it at the app's level.
+            if name == "reference" {
+                XCTAssertLessThanOrEqual(peak, 0.891_251, "\(name): the limiter stays idle at the app's level")
+            }
             XCTAssertTrue(app.left.allSatisfy(\.isFinite) && app.right.allSatisfy(\.isFinite))
             try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag).wav"), left: app.left, right: app.right, sampleRate: rate)
             let zero = try render(level: 0)

@@ -224,11 +224,12 @@ final class ModelledPianoUnit: AUAudioUnit {
     static let defaultReleaseVelocity: UInt32 = 64
 
     /// The engine is calibrated for the loudest thing a pianist can do; transcriptions sit far
-    /// below that, so they play this much louder. On piano-emulator 3210a4e's salamander-c5 a
-    /// loud passage (the reference piece with every velocity +40) peaks at -1.65 dBFS here, so
-    /// the safety limiter (-1 dBFS) stays idle; it would act from +9.65 dB. This plays 3.6-5.2 LU
-    /// below the sampler the app used before, and 0.6-1.3 LU above the previous engine at +12 dB.
-    static let outputLevelDB: Float = 9
+    /// below that, so they play this much louder: as loud as the sampler the app used before
+    /// (the reference piece measures -23.4 LUFS here, -23.6 on the sampler). On piano-emulator
+    /// 3210a4e's salamander-c5 the reference piece peaks at -5.8 dBFS, under the engine's safety
+    /// limiter (-1 dBFS); the limiter holds back the loudest playing (it acts from +9.65 dB on
+    /// the reference piece with every velocity +40, where the sampler clipped).
+    static let outputLevelDB: Float = 15
     /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
     /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
     /// only if the file is missing.
