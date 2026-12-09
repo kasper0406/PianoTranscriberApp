@@ -24,11 +24,12 @@
  * the library dynamically should compare it against `pe_abi_version` before
  * calling anything else.
  *
- * 3 added `pe_set_output_level` and `pe_output_level`. Nothing that existed
- * at 2 changed meaning, but a header that declares a function the library does
- * not have is exactly the mismatch this number is for (`DECISIONS.md` 533).
+ * 3 added `pe_set_output_level` and `pe_output_level`.
+ * 4 added `PE_EVENT_ALL_NOTES_OFF`, `PE_EVENT_ALL_SOUND_OFF`,
+ * `pe_timed_event_t`, and `pe_render_events` for unified host/engine event
+ * scheduling across 44.1 / 48 / 96 kHz.
  */
-#define PE_ABI_VERSION 3
+#define PE_ABI_VERSION 4
 
 /**
  * The engine's own sample rate, in Hz. A host running at exactly this rate
@@ -123,6 +124,24 @@ enum pe_event_kind
      * instrument's clock — see `pe_reset`.
      */
     PE_EVENT_ALL_OFF = 6,
+    /**
+     * MIDI CC 123 (All Notes Off): release every currently held key while
+     * preserving active sustain, sostenuto, and una corda pedals.
+     */
+    PE_EVENT_ALL_NOTES_OFF = 7,
+    /**
+     * MIDI CC 120 (All Sound Off): immediately silence all sounding audio
+     * while preserving active pedal positions.
+     */
+    PE_EVENT_ALL_SOUND_OFF = 8,
+    /**
+     * Master output level change in dB (`value`), clamped to
+     * `PE_OUTPUT_LEVEL_MIN_DB..=PE_OUTPUT_LEVEL_MAX_DB`. Scheduled on the
+     * engine timeline so mid-block trim automation does not split 48 kHz
+     * engine blocks. Ignored by `pe_post_event` (use `pe_set_output_level`
+     * for out-of-band updates).
+     */
+    PE_EVENT_OUTPUT_LEVEL = 9,
 };
 #ifndef __cplusplus
 typedef uint32_t pe_event_kind;
@@ -210,6 +229,22 @@ typedef struct pe_event_t {
      */
     float value;
 } pe_event_t;
+
+/**
+ * One timestamped host event passed to `pe_render_events`. 20 bytes, 4-byte
+ * aligned, no padding, no pointers.
+ */
+typedef struct pe_timed_event_t {
+    /**
+     * Host-frame offset within the current render call (`0..frames`).
+     * Values `>= frames` are clamped to `frames`.
+     */
+    uint32_t frame_offset;
+    /**
+     * The event to apply at `frame_offset`.
+     */
+    struct pe_event_t event;
+} pe_timed_event_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -345,6 +380,38 @@ void pe_render(struct pe_engine *engine,
                uint32_t frames);
 
 /**
+ * Renders `frames` host-rate frames while scheduling `event_count`
+ * timestamped host events against the engine's 48 kHz timeline before any
+ * resampler output chunk is pulled.
+ *
+ * At 48 kHz this applies events on the engine's exact 128-frame block grid
+ * (`DECISIONS.md` 55), bit-identical to `Engine::process`. At non-48 kHz
+ * rates (`44.1`, `96 kHz`, etc.) every event's `frame_offset` is mapped onto
+ * the 48 kHz source timeline using exact rational arithmetic with causal
+ * render-ahead compensation, preserving event separation without
+ * resampler-chunk collapse and starting offset-zero events immediately on a
+ * fresh engine.
+ *
+ * `events` may be null when `event_count == 0`. Allocation-free, lock-free,
+ * syscall-free.
+ *
+ * **Thread: audio.** Never call concurrently with itself or with any
+ * main-thread entry point.
+ *
+ * # Safety
+ * `engine` must be live; when `frames > 0`, `left` and `right` must be
+ * non-overlapping writable buffers of `frames` floats; when `event_count > 0`
+ * and `events` is non-null, `events` must point to `event_count` readable
+ * `pe_timed_event_t` values that do not overlap `left` or `right`.
+ */
+void pe_render_events(struct pe_engine *engine,
+                      float *left,
+                      float *right,
+                      uint32_t frames,
+                      const struct pe_timed_event_t *events,
+                      size_t event_count);
+
+/**
  * Applies an event immediately, at the start of the next block the engine
  * renders.
  *
@@ -363,6 +430,28 @@ void pe_render(struct pe_engine *engine,
  * `engine` must be live.
  */
 void pe_event(struct pe_engine *engine, struct pe_event_t event);
+
+/**
+ * Silently restores physical pedal positions without triggering pedal-tray
+ * noise, snapping every voice's damper immediately to the restored state.
+ *
+ * Intended for AUv3 / host `reset()` and live preset replacement where held
+ * pedals must be re-synchronized onto a freshly reset or swapped engine
+ * without synthesizing a spurious pedal-down thump.
+ *
+ * `sustain` is clamped to `0.0..=1.0`; `sostenuto` and `una_corda` treat
+ * `>= 0.5` as down. Non-finite values are treated as `0.0` (up).
+ * Allocation-free, lock-free, syscall-free.
+ *
+ * **Thread: audio.**
+ *
+ * # Safety
+ * `engine` must be live.
+ */
+void pe_set_pedals_silent(struct pe_engine *engine,
+                          float sustain,
+                          float sostenuto,
+                          float una_corda);
 
 /**
  * Queues an event for the audio thread through the engine's pre-allocated SPSC

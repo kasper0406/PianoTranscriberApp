@@ -14,13 +14,16 @@
 //  - `pe_create` and `pe_load_preset_toml` allocate and take about 0.12 s each (Mac), so the
 //    engine is built once on a dedicated thread and published to the render block with a release
 //    store. An engine replaced by a later build is retired and destroyed with the unit, never under a render.
-//  - `pe_render`, `pe_event` and `pe_active_voices` are audio-thread calls. The render block
-//    captures one raw pointer (`RenderState`) and touches no Swift object: no allocation, no lock,
-//    no retain/release, no logging.
+//  - `pe_render_events`, `pe_event`, `pe_set_pedals_silent` and `pe_active_voices` are
+//    audio-thread calls. The render block captures one raw pointer (`RenderState`) and touches
+//    no Swift object: no allocation, no lock, no retain/release, no logging.
+//  - The render block hands a buffer's MIDI to `pe_render_events` with each event's frame offset
+//    (ABI 4), and the engine schedules it on its own 48 kHz timeline: at the start of the
+//    128-frame engine block that contains the event, the grid the offline renderer uses.
 //  - `pe_reset` must not race a render, so silencing from the main thread (pause, seek) is a
-//    request the render block picks up: it sends `PE_EVENT_ALL_OFF` before the block's own events.
-//    `pe_post_event` would race the event list instead (its queue drains inside `pe_render`,
-//    after events applied at the top of the block), so it is not used.
+//    request the render block picks up: it sends `PE_EVENT_ALL_OFF` before the block's own events,
+//    and restores a requested pedal position with `pe_set_pedals_silent` (no pedal noise: it is
+//    the state at the new position, not a pedal being pressed). `pe_post_event` is not used.
 //
 
 import AVFoundation
@@ -86,8 +89,13 @@ private struct RenderState: ~Copyable {
     var scratchRight: UnsafeMutablePointer<Float>?
     var scratchFrames: AUAudioFrameCount = 0
 
+    /// One render call's events for `pe_render_events`; written only by the audio thread.
+    let timedEvents = UnsafeMutablePointer<pe_timed_event_t>.allocate(capacity: RenderState.eventCapacity)
+
     /// A NaN payload no pedal position uses.
     static let noSustain: UInt32 = 0x7FC0_DEAD
+    /// Events handed to the engine in one call; a buffer with more is rendered in pieces.
+    static let eventCapacity = 256
 }
 
 /// The render state and the engines, owned jointly by the unit and a build in progress, so
@@ -112,6 +120,7 @@ private final class RenderResources: @unchecked Sendable {
         retired.forEach { pe_destroy($0) }
         state.pointee.scratchLeft?.deallocate()
         state.pointee.scratchRight?.deallocate()
+        state.pointee.timedEvents.deallocate()
         state.deinitialize(count: 1)
         state.deallocate()
     }
@@ -201,9 +210,11 @@ final class ModelledPianoUnit: AUAudioUnit {
     static let defaultReleaseVelocity: UInt32 = 64
 
     /// The engine is calibrated for the loudest thing a pianist can do; transcriptions sit far
-    /// below that, so they play this much louder (the level piano-emulator measured as leaving
-    /// its limiter idle on moderate playing).
-    static let outputLevelDB: Float = 12
+    /// below that, so they play this much louder. On piano-emulator 3210a4e's salamander-c5 this
+    /// is the most that leaves the safety limiter idle (peak -1.0 dBFS) on a loud passage (the
+    /// reference piece with every velocity +40); it plays 3.6-5.1 LU below the sampler the app
+    /// used before (and 0.7-1.5 LU above the previous engine at +12 dB).
+    static let outputLevelDB: Float = 9
     /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
     /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
     /// only if the file is missing.
@@ -296,15 +307,26 @@ final class ModelledPianoUnit: AUAudioUnit {
 
     var hasEngine: Bool { resources.hasEngine }
 
-    /// Releases the pedal and silences every string, before the next buffer's MIDI.
+    /// Releases the pedal and silences every string, before the next buffer's MIDI: what pause,
+    /// seek and a new piece need. `PE_EVENT_ALL_OFF` is MIDI's all sound off (CC 120) with the
+    /// pedals up as well; the pedal of the position played from is then set by `setSustain`.
     func allOff() {
         state.pointee.sustainRequest.store(RenderState.noSustain, ordering: .relaxed)
         state.pointee.allOffRequested.store(true, ordering: .releasing)
     }
 
-    /// Sets the sustain pedal (0 up ... 1 down), before the next buffer's MIDI.
+    /// Puts the sustain pedal at `position` (0 up ... 1 down) before the next buffer's MIDI,
+    /// silently: the pedal state of a position played from, not a pedal being pressed.
     func setSustain(_ position: Float) {
         state.pointee.sustainRequest.store(min(max(position, 0), 1).bitPattern, ordering: .releasing)
+    }
+
+    /// Sets the built engine's master output level, in dB ahead of its limiter, in place of
+    /// `outputLevelDB` (a later build starts at `outputLevelDB` again). For measurements.
+    func setOutputLevel(_ db: Float) {
+        if let engine = state.pointee.engine.load(ordering: .acquiring) {
+            _ = pe_set_output_level(engine, db)
+        }
     }
 
     /// The load measured since the last call, which starts a new measurement.
@@ -369,36 +391,41 @@ final class ModelledPianoUnit: AUAudioUnit {
         }
 
         // Requests from the main thread come before this buffer's MIDI: a seek silences the old
-        // position and then the sequencer plays the new one.
+        // position, restores the pedal of the new one, and then the sequencer plays it.
         if state.pointee.allOffRequested.exchange(false, ordering: .acquiring) {
             pe_event(engine, pe_event_t(kind: PE_EVENT_ALL_OFF.rawValue, key: 0, vel: 0, value: 0))
         }
         let sustain = state.pointee.sustainRequest.exchange(RenderState.noSustain, ordering: .acquiring)
         if sustain != RenderState.noSustain {
-            pe_event(engine, pe_event_t(kind: PE_EVENT_SUSTAIN.rawValue, key: 0, vel: 0, value: Float(bitPattern: sustain)))
+            pe_set_pedals_silent(engine, Float(bitPattern: sustain), 0, 0)
         }
 
-        // Each event is applied where it falls in the buffer: the engine renders up to it first,
-        // and the event takes effect at the start of the engine's next 128-frame block.
+        // The buffer's MIDI goes to the engine with each event's offset in one call. The event
+        // list is in time order (the AU contract); one with more events than fit is rendered up
+        // to the event that does not fit, and the rest continue from there.
+        let timed = state.pointee.timedEvents
         let now = AUEventSampleTime(timestamp.pointee.mSampleTime)
         var rendered: AUAudioFrameCount = 0
+        var count = 0
         var cursor = events
         while let event = cursor {
             let head = event.pointee.head
             if head.eventType == .MIDI {
-                let offset = AUAudioFrameCount(min(max(head.eventSampleTime - now, 0), AUEventSampleTime(frameCount)))
-                if offset > rendered {
-                    pe_render(engine, left + Int(rendered), right + Int(rendered), offset - rendered)
-                    rendered = offset
-                }
                 let midi = event.pointee.MIDI
-                apply(status: midi.data.0, midi.data.1, midi.length >= 3 ? midi.data.2 : 0, to: engine)
+                if let translated = translate(status: midi.data.0, midi.data.1, midi.length >= 3 ? midi.data.2 : 0) {
+                    let offset = max(AUAudioFrameCount(min(max(head.eventSampleTime - now, 0), AUEventSampleTime(frameCount))), rendered)
+                    if count == RenderState.eventCapacity {
+                        pe_render_events(engine, left + Int(rendered), right + Int(rendered), offset - rendered, timed, count)
+                        rendered = offset
+                        count = 0
+                    }
+                    timed[count] = pe_timed_event_t(frame_offset: offset - rendered, event: translated)
+                    count += 1
+                }
             }
             cursor = UnsafePointer(head.next)
         }
-        if rendered < frameCount {
-            pe_render(engine, left + Int(rendered), right + Int(rendered), frameCount - rendered)
-        }
+        pe_render_events(engine, left + Int(rendered), right + Int(rendered), frameCount - rendered, timed, count)
 
         let voices = pe_active_voices(engine)
         let ticks = mach_absolute_time() &- start
@@ -422,23 +449,27 @@ final class ModelledPianoUnit: AUAudioUnit {
         return noErr
     }
 
-    /// One MIDI 1.0 channel message: note on and off, CC 64 (sustain), CC 120 and 123 (all off).
+    /// The engine event for one MIDI 1.0 channel message: note on and off, CC 64 (sustain,
+    /// continuous), CC 120 (all sound off: silence, pedals kept) and CC 123 (all notes off: keys
+    /// released, pedals kept). Nil for anything else.
     @inline(__always)
-    private static func apply(status: UInt8, _ data1: UInt8, _ data2: UInt8, to engine: OpaquePointer) {
+    private static func translate(status: UInt8, _ data1: UInt8, _ data2: UInt8) -> pe_event_t? {
         let key = UInt32(data1)
         let value = UInt32(data2)
         switch status & 0xF0 {
         case 0x90 where value > 0:
-            pe_event(engine, pe_event_t(kind: PE_EVENT_NOTE_ON.rawValue, key: key, vel: value, value: 0))
+            return pe_event_t(kind: PE_EVENT_NOTE_ON.rawValue, key: key, vel: value, value: 0)
         case 0x80, 0x90:
-            pe_event(engine, pe_event_t(kind: PE_EVENT_NOTE_OFF.rawValue, key: key,
-                                        vel: value > 0 ? value : defaultReleaseVelocity, value: 0))
+            return pe_event_t(kind: PE_EVENT_NOTE_OFF.rawValue, key: key,
+                              vel: value > 0 ? value : defaultReleaseVelocity, value: 0)
         case 0xB0 where data1 == 64:
-            pe_event(engine, pe_event_t(kind: PE_EVENT_SUSTAIN.rawValue, key: 0, vel: 0, value: Float(value) / 127))
-        case 0xB0 where data1 == 120 || data1 == 123:
-            pe_event(engine, pe_event_t(kind: PE_EVENT_ALL_OFF.rawValue, key: 0, vel: 0, value: 0))
+            return pe_event_t(kind: PE_EVENT_SUSTAIN.rawValue, key: 0, vel: 0, value: Float(value) / 127)
+        case 0xB0 where data1 == 120:
+            return pe_event_t(kind: PE_EVENT_ALL_SOUND_OFF.rawValue, key: 0, vel: 0, value: 0)
+        case 0xB0 where data1 == 123:
+            return pe_event_t(kind: PE_EVENT_ALL_NOTES_OFF.rawValue, key: 0, vel: 0, value: 0)
         default:
-            break
+            return nil
         }
     }
 }

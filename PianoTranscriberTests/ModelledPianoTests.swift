@@ -121,15 +121,16 @@ final class ModelledPianoTests: XCTestCase {
             UnitDriver.noteOn(0.1, 60), UnitDriver.noteOff(1.9, 60),
         ])
         XCTAssertEqual(audio.left.count, 120_000)
+        // The event applies at the start of the engine's 128-frame block that contains it.
+        let block = 4_800 / 128 * 128
         // Silent before the strike, sounding after it, on both channels.
-        XCTAssertLessThan(rms(audio.left[0..<4_800]), 1e-6)
+        XCTAssertLessThan(rms(audio.left[0..<block]), 1e-6)
         XCTAssertGreaterThan(rms(audio.left[9_600..<57_600]), 0.003)
         XCTAssertGreaterThan(rms(audio.right[9_600..<57_600]), 0.003)
-        // The strike lands where the event is: within the engine's 128-frame block, plus the
-        // hammer's flight.
+        // The strike lands where the event is: in its engine block, plus the hammer's flight.
         let onset = try XCTUnwrap(audio.left.firstIndex { abs($0) > 1e-4 })
-        XCTAssertGreaterThanOrEqual(onset, 4_800)
-        XCTAssertLessThan(onset, 4_800 + 128 + 960)
+        XCTAssertGreaterThanOrEqual(onset, block)
+        XCTAssertLessThan(onset, block + 128 + 960)
 
         // One second from 0.3 s: the fundamental of C4 within a hertz of 261.63.
         let mono = zip(audio.left, audio.right).map { ($0 + $1) / 2 }
@@ -196,16 +197,60 @@ final class ModelledPianoTests: XCTestCase {
         let damped = driver.render(frames: frames(1.5), events: [
             UnitDriver.noteOn(start + 0.05, 60), UnitDriver.noteOff(start + 0.3, 60),
         ])
-        // The pedal requested from the main thread holds the next one.
+        // The pedal requested from the main thread holds the next one, and is put down silently.
         driver.unit.setSustain(1)
         let start2 = Double(driver.frame) / rate
         let held = driver.render(frames: frames(1.5), events: [
             UnitDriver.noteOn(start2 + 0.05, 60), UnitDriver.noteOff(start2 + 0.3, 60),
         ])
+        // (What is left is the damped note's tail, below -100 dB; a pedal stamp is ~-60 dB.)
+        XCTAssertLessThan(rms(held.left[..<frames(0.04)]), 1e-5, "restoring the pedal makes no pedal noise")
         let dampedTail = rms(damped.left[frames(1.0)...])
         let heldTail = rms(held.left[frames(1.0)...])
         XCTAssertGreaterThan(heldTail, 0.001)
         XCTAssertLessThan(dampedTail, heldTail / 10)
+    }
+
+    /// A seek drops the note-offs of the old position: all-off must stop keys still held.
+    func testAllOffStopsHeldNotes() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let ringing = driver.render(frames: frames(0.5), events: [
+            UnitDriver.noteOn(0.05, 36, 110), UnitDriver.noteOn(0.05, 60, 110), UnitDriver.noteOn(0.05, 84, 110),
+        ])
+        XCTAssertGreaterThan(rms(ringing.left[frames(0.3)...]), 0.002)
+        driver.unit.allOff()
+        let after = driver.render(frames: frames(2), bufferFrames: 441)
+        let peak = zip(after.left, after.right).map { max(abs($0), abs($1)) }.max() ?? 1
+        XCTAssertEqual(peak, 0, "nothing sounds after all-off, and no key is stuck")
+    }
+
+    /// CC 120 (all sound off) silences at its frame and leaves the pedal where it was.
+    func testAllSoundOffSilencesAndKeepsThePedal() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let audio = driver.render(frames: frames(2.5), events: [
+            UnitDriver.pedal(0.0, down: true),
+            UnitDriver.noteOn(0.05, 48), UnitDriver.noteOn(0.05, 64), UnitDriver.noteOff(0.2, 48), UnitDriver.noteOff(0.2, 64),
+            UnitDriver.Event(frame: frames(0.5), bytes: (0xB0, 120, 0)),
+            UnitDriver.noteOn(1.0, 60), UnitDriver.noteOff(1.2, 60),
+        ])
+        XCTAssertGreaterThan(rms(audio.left[frames(0.3)..<frames(0.5) - 128]), 0.002)
+        XCTAssertEqual(rms(audio.left[frames(0.5) + 128..<frames(1.0) - 128]), 0, "silent from CC 120's engine block")
+        XCTAssertGreaterThan(rms(audio.left[frames(2.0)...]), 0.001, "the pedal still holds a released note")
+    }
+
+    /// CC 123 (all notes off) releases held keys: with the pedal up their dampers fall.
+    func testAllNotesOffReleasesHeldKeys() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let audio = driver.render(frames: frames(2.5), events: [
+            UnitDriver.noteOn(0.05, 48), UnitDriver.noteOn(0.05, 64),
+            UnitDriver.Event(frame: frames(0.5), bytes: (0xB0, 123, 0)),
+        ])
+        let held = rms(audio.left[frames(0.3)..<frames(0.5)])
+        XCTAssertGreaterThan(held, 0.002)
+        XCTAssertLessThan(rms(audio.left[frames(2.0)...]), held / 100, "the dampers fall")
     }
 
     // MARK: - The reference piece
@@ -246,12 +291,8 @@ final class ModelledPianoTests: XCTestCase {
                      load.overruns, load.peakVoices))
     }
 
-    /// Plays the 60 s reference piece through the render block as fast as it goes and prints the
-    /// load the instrumentation measured. On the simulator this is the Mac's CPU, so it only
-    /// bounds what a phone can do.
-    func testLoadOnTheReferencePiece() throws {
-        let piece = try referencePiece()
-        // The events the sequencer would send: notes clamped like the MIDI file, pedals merged.
+    /// The events the sequencer would send for `piece`: notes and merged pedals, in time order.
+    private func sequencerEvents(_ piece: Piece) -> [UnitDriver.Event] {
         var events: [UnitDriver.Event] = []
         for note in piece.notes {
             events.append(UnitDriver.noteOn(note.onset, UInt8(note.key), UInt8(note.velocity)))
@@ -261,8 +302,126 @@ final class ModelledPianoTests: XCTestCase {
             events.append(UnitDriver.pedal(pedal.onset, down: true))
             events.append(UnitDriver.pedal(pedal.offset, down: false))
         }
-        events.sort { $0.frame < $1.frame }
+        return events.sorted { $0.frame < $1.frame }
+    }
 
+    /// The first 20 s of the reference piece, and the same played loud (every velocity +40,
+    /// at most 127): what the output level is measured on.
+    private func auditionPassages() throws -> [(name: String, piece: Piece)] {
+        let reference = try referencePiece()
+        var normal = Piece(duration: 20)
+        normal.notes = reference.notes.filter { $0.onset < 20 }
+        normal.pedals = reference.pedals.filter { $0.onset < 20 }
+        var loud = normal
+        loud.notes = normal.notes.map {
+            TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.key, velocity: min($0.velocity + 40, 127))
+        }
+        return [("reference", normal), ("loud", loud)]
+    }
+
+    private func writeWAV(_ url: URL, left: [Float], right: [Float], sampleRate: Double) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(left.count))!
+        buffer.frameLength = AVAudioFrameCount(left.count)
+        left.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: left.count) }
+        right.withUnsafeBufferPointer { buffer.floatChannelData![1].update(from: $0.baseAddress!, count: right.count) }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        try file.write(from: buffer)
+    }
+
+    /// Renders the audition passages through the render block (the app's playback path) and
+    /// writes them as 32-bit float WAVs to `PT_AUDITION_DIR`, named `<passage>-<PT_AUDITION_TAG>`:
+    /// at the app's output level and at 0 dB (`-trim0`), plus a second run at the app's level
+    /// that must be identical to the first. Only with `TEST_RUNNER_PT_AUDITION_DIR` set.
+    func testAuditionRenders() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let directory = environment["PT_AUDITION_DIR"] else {
+            throw XCTSkip("set TEST_RUNNER_PT_AUDITION_DIR to write the audition renders")
+        }
+        let tag = environment["PT_AUDITION_TAG"] ?? "render"
+        let outputDirectory = URL(fileURLWithPath: directory)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        for (name, piece) in try auditionPassages() {
+            let events = sequencerEvents(piece)
+            let length = frames(piece.duration + 3)
+            func render(level: Float?) throws -> (left: [Float], right: [Float]) {
+                let driver = try UnitDriver()
+                defer { driver.finish() }
+                if let level { driver.unit.setOutputLevel(level) }
+                return driver.render(frames: length, bufferFrames: 512, events: events)
+            }
+            let app = try render(level: nil)
+            let again = try render(level: nil)
+            XCTAssertEqual(app.left, again.left, "\(name): two runs are identical")
+            XCTAssertEqual(app.right, again.right, "\(name): two runs are identical")
+            let peak = zip(app.left, app.right).map { max(abs($0), abs($1)) }.max() ?? 0
+            XCTAssertLessThanOrEqual(peak, 1, "\(name): no sample past full scale")
+            // -1 dBFS: below it the engine's safety limiter is bit-transparent.
+            XCTAssertLessThanOrEqual(peak, 0.891_251, "\(name): the limiter stays idle at the app's level")
+            XCTAssertTrue(app.left.allSatisfy(\.isFinite) && app.right.allSatisfy(\.isFinite))
+            try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag).wav"), left: app.left, right: app.right, sampleRate: rate)
+            let zero = try render(level: 0)
+            try writeWAV(outputDirectory.appendingPathComponent("\(name)-\(tag)-trim0.wav"), left: zero.left, right: zero.right, sampleRate: rate)
+            print(String(format: "[audition] %@ %@: peak %.2f dBFS at the app's level", name, tag, 20 * log10(Double(peak))))
+        }
+    }
+
+    /// The same passages on main's sampler (`AVAudioUnitSampler` with PianoSamples.sf2 into the
+    /// mixer at 44.1 kHz, volume 1), rendered offline with each event at its 32-frame slice, as
+    /// `<passage>-sampler.wav`. Only with `TEST_RUNNER_PT_AUDITION_DIR` and `TEST_RUNNER_PT_SAMPLER_SF2`.
+    func testSamplerAuditionRenders() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let directory = environment["PT_AUDITION_DIR"], let soundFont = environment["PT_SAMPLER_SF2"] else {
+            throw XCTSkip("set TEST_RUNNER_PT_AUDITION_DIR and TEST_RUNNER_PT_SAMPLER_SF2 to render the sampler")
+        }
+        let samplerRate = 44100.0
+        for (name, piece) in try auditionPassages() {
+            let engine = AVAudioEngine()
+            let sampler = AVAudioUnitSampler()
+            engine.attach(sampler)
+            let format = AVAudioFormat(standardFormatWithSampleRate: samplerRate, channels: 2)!
+            engine.connect(sampler, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+            try engine.start()
+            try sampler.loadInstrument(at: URL(fileURLWithPath: soundFont))
+            let events = sequencerEvents(piece).map { (frame: Int(Double($0.frame) / rate * samplerRate), bytes: $0.bytes) }
+            let length = Int((piece.duration + 3) * samplerRate)
+            let slice = 32
+            let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: AVAudioFrameCount(slice))!
+            var left: [Float] = [], right: [Float] = []
+            var next = 0
+            var frame = 0
+            while frame < length {
+                while next < events.count, events[next].frame < frame + slice {
+                    let (status, key, value) = events[next].bytes
+                    switch status & 0xF0 {
+                    case 0x90: sampler.startNote(key, withVelocity: value, onChannel: 0)
+                    case 0x80: sampler.stopNote(key, onChannel: 0)
+                    default: sampler.sendController(key, withValue: value, onChannel: 0)
+                    }
+                    next += 1
+                }
+                let status = try engine.renderOffline(AVAudioFrameCount(slice), to: buffer)
+                XCTAssertEqual(status, .success)
+                left += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+                right += UnsafeBufferPointer(start: buffer.floatChannelData![1], count: Int(buffer.frameLength))
+                frame += slice
+            }
+            engine.stop()
+            try writeWAV(URL(fileURLWithPath: directory).appendingPathComponent("\(name)-sampler.wav"), left: left, right: right, sampleRate: samplerRate)
+        }
+    }
+
+    /// Plays the 60 s reference piece through the render block as fast as it goes and prints the
+    /// load the instrumentation measured. On the simulator this is the Mac's CPU, so it only
+    /// bounds what a phone can do.
+    func testLoadOnTheReferencePiece() throws {
+        let piece = try referencePiece()
+        let events = sequencerEvents(piece)
         let driver = try UnitDriver()
         defer { driver.finish() }
         _ = driver.unit.takeLoad()
