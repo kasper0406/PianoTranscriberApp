@@ -754,9 +754,11 @@ final class EditorDesign: RollDesign {
         rulerContext.clip(to: Path(ruler))
         let times = viewport.visibleTimes
         let bars = frame.bars.flatMap { $0.isEmpty ? nil : $0 }
-        // The seconds fade out as the bars fade in.
+        // Bar numbers first: the seconds fade out as they fade in, and stay when no bar number is
+        // in view (zoomed into a long bar, or past the last bar).
+        let barLabels = bars.map { drawBarNumbers($0, in: rulerContext, ruler: ruler, frame: frame, viewport: viewport, style: style) } ?? 0
         var secondsLabels = rulerContext
-        secondsLabels.opacity = bars == nil ? 1 : 1 - frame.barsOpacity
+        secondsLabels.opacity = barLabels == 0 ? 1 : 1 - frame.barsOpacity
         var majors = Path()
         var minors = Path()
         let font = Font.system(size: min(frame.labelSize, 13), weight: .medium, design: .monospaced)
@@ -776,22 +778,23 @@ final class EditorDesign: RollDesign {
             }
             tick += 1
         }
-        if bars != nil {
-            // Under the bars the seconds ticks step back to the grid colour.
+        if barLabels > 0 {
+            // Beside bar numbers the seconds ticks step back to the grid colour.
             rulerContext.fill(majors, with: .color(tokens.gridStrong.color))
         } else {
             rulerContext.fill(majors, with: .color(tokens.text.color))
         }
         rulerContext.fill(minors, with: .color(tokens.gridStrong.color))
-        if let bars { drawBarNumbers(bars, in: rulerContext, ruler: ruler, frame: frame, viewport: viewport, style: style) }
     }
 
-    /// Bar numbers in the ruler, each beside a tick at its bar line; thinned out when bars are close.
+    /// Bar numbers in the ruler, each beside a tick at its bar line; thinned out when bars are
+    /// close. Returns how many numbers it drew.
     private func drawBarNumbers(_ bars: ScoreBars, in context: GraphicsContext, ruler: CGRect, frame: RollFrame, viewport: EditorViewport,
-                                style: EditorStyle) {
+                                style: EditorStyle) -> Int {
         let times = viewport.visibleTimes
         let first = bars.firstIndex(endingAfter: times.lowerBound)
-        guard first < bars.bars.count else { return }
+        guard first < bars.bars.count else { return 0 }
+        var drawn = 0
         var labels = context
         labels.opacity = frame.barsOpacity
         let fontSize = min(max(9, frame.labelSize), 13)
@@ -809,8 +812,10 @@ final class EditorDesign: RollDesign {
             guard numbered else { return }
             labels.draw(RollBarLines.label(bar, showsTimeSignature: signature, size: fontSize)
                 .foregroundStyle(style.barNumber), at: CGPoint(x: x + 3, y: ruler.minY + 3), anchor: .topLeading)
+            if x + 3 >= ruler.minX, x + 3 < ruler.maxX { drawn += 1 }
         }
         labels.fill(ticks, with: .color(style.barNumber))
+        return drawn
     }
 
     private func drawOverview(in context: inout GraphicsContext, layout: EditorLayout, viewport: EditorViewport, model: RollModel,

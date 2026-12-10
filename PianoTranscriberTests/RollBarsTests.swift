@@ -359,7 +359,7 @@ final class RollBarsTests: XCTestCase {
                 await MainActor.run { saved.beatsLoads += 1 }
                 return await latest()
             },
-            saveBeats: { saved.beats.append($0) })
+            saveBeats: { saved.beats.append($0); return true })
         return session
     }
 
@@ -454,9 +454,14 @@ final class RollBarsTests: XCTestCase {
         let roll = Task { await source.update(request, session: scores) { saved.bars.append($0) } }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(scores.scoringsStarted, 1)
-        roll.cancel()  // the sheet is pushed over the roll
+        // The sheet is pushed over the roll: the roll stops waiting at once, the sheet joins.
+        let opened = Task { try await scores.sheet(title: "Waltz", corrections: ScoreCorrections()) }
+        roll.cancel()
         await roll.value
-        let sheet = try await scores.sheet(title: "Waltz", corrections: ScoreCorrections())
+        XCTAssertTrue(scores.isScoring(title: "Waltz", corrections: ScoreCorrections()),
+                      "the cancelled roll returned while the scoring goes on")
+        XCTAssertNil(source.bars)
+        let sheet = try await opened.value
         XCTAssertEqual(scores.scoringsStarted, 1, "the sheet joined the roll's scoring")
         let again = try await scores.sheet(title: "Waltz", corrections: ScoreCorrections())
         XCTAssertEqual(again.document, sheet.document)

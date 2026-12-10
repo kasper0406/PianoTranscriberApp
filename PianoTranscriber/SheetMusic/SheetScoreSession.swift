@@ -28,8 +28,9 @@ final class SheetScoreSession {
         var eventsData: Data
         /// Reads the saved beat tracker output (`TranscriptionRecord.scorerBeats`), off the main actor.
         var loadBeats: (@Sendable () async -> Data?)?
-        /// Saves beat tracker output (`StoredScorerBeats`, encoded) with the transcription.
-        var saveBeats: (@MainActor (Data) -> Void)?
+        /// Saves beat tracker output (`StoredScorerBeats`, encoded) with the transcription; false
+        /// if it could not be saved.
+        var saveBeats: (@MainActor (Data) -> Bool)?
     }
 
     enum SessionError: Error {
@@ -68,29 +69,37 @@ final class SheetScoreSession {
         return finished.last { $0.key == key }?.sheet
     }
 
+    /// True while scoring for `title` and `corrections` is under way.
+    func isScoring(title: String, corrections: ScoreCorrections) -> Bool {
+        guard let subject, let key = try? Key(subject, title: title, corrections: corrections) else { return false }
+        return jobs[key] != nil
+    }
+
     /// The transcription scored with `corrections`: the sheet already scored for them, or the
-    /// scoring under way for them, or a new scoring at `priority` (a request of higher priority
+    /// scoring under way for them, or a new scoring at `priority` (a caller of higher priority
     /// that joins raises it). `progress` is called on the main actor, at once with the last stage
-    /// reached when joining. Cancelling the caller only stops it waiting.
+    /// reached when joining. A cancelled caller returns at once (`CancellationError`); the
+    /// scoring goes on for the next request.
     func sheet(title: String, corrections: ScoreCorrections, priority: TaskPriority = .userInitiated,
                progress: @escaping @Sendable (SheetMusicProgress) -> Void = { _ in }) async throws -> ScoredSheet {
         guard let subject else { throw SessionError.noTranscription }
         let key = try Key(subject, title: title, corrections: corrections)
         if let hit = finished.last(where: { $0.key == key }) { return hit.sheet }
+        try Task.checkCancellation()
         let job = jobs[key] ?? start(key, subject: subject, title: title, corrections: corrections, priority: priority)
-        nextID += 1
-        let consumer = nextID
-        let jobID = job.id
-        job.consumers.insert(consumer)
-        job.progress[consumer] = progress
+        if priority > job.priority {
+            // Awaiting the task from a task of this priority raises it (and the engine work it awaits).
+            let task = job.task
+            Task.detached(priority: priority) { _ = try? await task.value }
+        }
+        let waiter = Waiter(progress: progress)
+        job.waiters.append(waiter)
         if let last = job.lastProgress { progress(last) }
-        defer { leave(key, job: jobID, consumer: consumer) }
-        let task = job.task
-        // Awaiting the value (not a continuation) lets a more urgent caller raise the task's priority.
         return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: { [weak self] in
-            Task { @MainActor in self?.leave(key, job: jobID, consumer: consumer) }
+            try await withCheckedThrowingContinuation { waiter.install($0) }
+        } onCancel: {
+            // Synchronously: scoring started right after no longer counts this caller.
+            waiter.resume(with: .failure(CancellationError()))
         }
     }
 
@@ -115,15 +124,23 @@ final class SheetScoreSession {
 
     private final class Job {
         let id: Int
+        let priority: TaskPriority
         let task: Task<ScoredSheet, any Error>
-        /// The callers waiting for it.
-        var consumers: Set<Int> = []
-        var progress: [Int: @Sendable (SheetMusicProgress) -> Void] = [:]
+        /// The callers that asked for it (those still waiting have not been resumed).
+        var waiters: [Waiter] = []
         var lastProgress: SheetMusicProgress?
 
-        init(id: Int, task: Task<ScoredSheet, any Error>) {
+        init(id: Int, priority: TaskPriority, task: Task<ScoredSheet, any Error>) {
             self.id = id
+            self.priority = priority
             self.task = task
+        }
+
+        var isAwaited: Bool { waiters.contains { $0.isWaiting } }
+
+        func resumeAll(with result: Result<ScoredSheet, any Error>) {
+            for waiter in waiters { waiter.resume(with: result) }
+            waiters = []
         }
     }
 
@@ -145,10 +162,11 @@ final class SheetScoreSession {
                        priority: TaskPriority) -> Job {
         // Scoring nobody waits for any more makes way. It leaves the table before it is cancelled,
         // so a later request for it starts afresh instead of joining a cancelled task.
-        for (other, job) in jobs where job.consumers.isEmpty {
+        for (other, job) in jobs where !job.isAwaited {
             jobs[other] = nil
             running.remove(job.id)
             job.task.cancel()
+            job.resumeAll(with: .failure(CancellationError()))
         }
         nextID += 1
         let id = nextID
@@ -165,11 +183,11 @@ final class SheetScoreSession {
                 await self?.finish(key, job: id, outcome: outcome)
                 return outcome.sheet
             } catch {
-                await self?.fail(key, job: id)
+                await self?.fail(key, job: id, error: error)
                 throw error
             }
         }
-        let job = Job(id: id, task: task)
+        let job = Job(id: id, priority: priority, task: task)
         jobs[key] = job
         running.insert(id, task)
         return job
@@ -178,37 +196,37 @@ final class SheetScoreSession {
     private func publish(_ stage: SheetMusicProgress, key: Key, job id: Int) {
         guard let job = jobs[key], job.id == id else { return }
         job.lastProgress = stage
-        for callback in job.progress.values { callback(stage) }
+        for waiter in job.waiters where waiter.isWaiting { waiter.progress(stage) }
     }
 
-    /// A caller stops waiting (it got the sheet, failed or was cancelled); at most once each.
-    private func leave(_ key: Key, job id: Int, consumer: Int) {
-        guard let job = jobs[key], job.id == id else { return }
-        job.consumers.remove(consumer)
-        job.progress[consumer] = nil
-    }
-
+    /// Only the job in the table commits: one superseded (cancelled, or dropped with its subject)
+    /// that finished anyway changes nothing.
     private func finish(_ key: Key, job id: Int, outcome: Work.Outcome) {
-        if jobs[key]?.id == id { jobs[key] = nil }
+        guard let job = jobs[key], job.id == id else { return }
+        jobs[key] = nil
         running.remove(id)
-        guard let subject, subject.transcription.id == key.transcription, subject.noteOffsets == key.offsets else { return }
         finished.removeAll { $0.key == key }
         finished.append((key, outcome.sheet))
         if finished.count > Self.finishedCapacity { finished.removeFirst(finished.count - Self.finishedCapacity) }
         if let found = outcome.savedBeats { savedBeats = found }
-        if let data = outcome.beatsToSave, let save = subject.saveBeats {
-            save(data)
+        if let data = outcome.beatsToSave, let save = subject?.saveBeats, save(data) {
             savedBeats = .known(outcome.beatsKey)
         }
+        job.resumeAll(with: .success(outcome.sheet))
     }
 
-    private func fail(_ key: Key, job id: Int) {
-        if jobs[key]?.id == id { jobs[key] = nil }
+    private func fail(_ key: Key, job id: Int, error: any Error) {
+        guard let job = jobs[key], job.id == id else { return }
+        jobs[key] = nil
         running.remove(id)
+        job.resumeAll(with: .failure(error))
     }
 
     private func reset() {
-        for job in jobs.values { job.task.cancel() }
+        for job in jobs.values {
+            job.task.cancel()
+            job.resumeAll(with: .failure(CancellationError()))
+        }
         jobs = [:]
         running.cancelAll()
         finished = []
@@ -264,6 +282,43 @@ final class SheetScoreSession {
             }
             return Outcome(sheet: outcome.sheet, beatsKey: beatsKey, savedBeats: found, beatsToSave: toSave)
         }
+    }
+}
+
+/// A caller waiting for a job: resumed exactly once, by the job's end, the session dropping the
+/// job, or the caller's cancellation (from any thread, so a job started right after a cancellation
+/// sees the caller gone).
+private final class Waiter: Sendable {
+    let progress: @Sendable (SheetMusicProgress) -> Void
+    private let state = OSAllocatedUnfairLock<(continuation: CheckedContinuation<ScoredSheet, any Error>?,
+                                               result: Result<ScoredSheet, any Error>?, done: Bool)>(
+        uncheckedState: (nil, nil, false))
+
+    init(progress: @escaping @Sendable (SheetMusicProgress) -> Void) {
+        self.progress = progress
+    }
+
+    var isWaiting: Bool { state.withLock { !$0.done } }
+
+    /// The continuation to resume; resumed at once if the outcome came first.
+    func install(_ continuation: CheckedContinuation<ScoredSheet, any Error>) {
+        let early = state.withLockUnchecked { s -> Result<ScoredSheet, any Error>? in
+            if let result = s.result { return result }
+            s.continuation = continuation
+            return nil
+        }
+        if let early { continuation.resume(with: early) }
+    }
+
+    func resume(with result: Result<ScoredSheet, any Error>) {
+        let continuation = state.withLockUnchecked { s -> CheckedContinuation<ScoredSheet, any Error>?? in
+            guard !s.done else { return nil }
+            s.done = true
+            s.result = result
+            defer { s.continuation = nil }
+            return .some(s.continuation)
+        }
+        if case .some(.some(let continuation)) = continuation { continuation.resume(with: result) }
     }
 }
 

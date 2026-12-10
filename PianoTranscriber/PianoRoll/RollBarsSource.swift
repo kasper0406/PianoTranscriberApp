@@ -75,7 +75,9 @@ final class RollBarsSource {
             return
         }
         hide()
-        guard failedKey != keys.bars else { return }
+        // A request that failed is not retried until something changes, unless the sheet is
+        // scoring it again now: then the roll waits for that.
+        guard failedKey != keys.bars || session.isScoring(title: request.title, corrections: keys.corrections) else { return }
         isScoring = true
         defer { if generation == self.generation { isScoring = false } }
         do {

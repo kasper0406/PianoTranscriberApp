@@ -182,7 +182,7 @@ struct PlayerView: View {
             scores.subject = SheetScoreSession.Subject(
                 transcription: loaded, noteOffsets: SheetMusicPipeline.noteOffsets(for: loaded.noteEnd), eventsData: events,
                 loadBeats: library.scorerBeatsLoader(for: record),
-                saveBeats: { try? library.saveScorerBeats($0, for: record) })
+                saveBeats: { (try? library.saveScorerBeats($0, for: record)) != nil })
             transcription = loaded
             loadedEvents = events
             #if DEBUG
