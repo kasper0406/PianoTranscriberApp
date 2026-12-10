@@ -1606,9 +1606,13 @@ final class ScoreCorrectionsTests: XCTestCase {
 
         // A tap on a note drawn under the bracket finds it (the page reports sounding pitches; the
         // bracket only moves where the note is drawn).
+        // The brackets are planned with the pinned clefs, as the document is written.
         let corrected = try XCTUnwrap(model.sheet)
-        let plan = MusicXMLWriter.plan(corrected.result)
-        let bracket = try XCTUnwrap(plan.ottava.first { $0.staff == 1 }, "the bracket survives the corrections")
+        let clefs = try XCTUnwrap(corrected.corrections.clefSegments(sections: corrected.sections, autoClefs: corrected.autoClefs))
+        let plan = MusicXMLWriter.plan(corrected.result, clefSegments: clefs)
+        let bracket = try XCTUnwrap(plan.ottava.first { $0.staff == 1 && $0.shiftType == "down" }, "the 8va survives the corrections")
+        XCTAssertEqual(try XCTUnwrap(model.document).components(separatedBy: "<octave-shift type=\"stop\"").count - 1, plan.ottava.count,
+                       "the document draws the planned brackets")
         let drawn = corrected.drawn
         let layout = MusicXMLWriter.buildLayout(drawn)
         func position(_ n: QuantizedNote) -> (measure: Int, offset: Int) { layout.measureAndOffset(MusicXMLWriter.divs(n.onsetQuarter)) }
@@ -1648,7 +1652,36 @@ final class ScoreCorrectionsTests: XCTestCase {
         for n in roll {
             XCTAssertEqual(model.noteOnset(measure: 2, quarter: 4, pitch: n.pitch)?.seconds, n.onsetSec, n.id)
         }
+        // Each note keeps its played time, so "already starts a bar" (within 80 ms of the bar line) holds
+        // for the first three notes of the roll and not for the last, 90 ms late.
+        XCTAssertEqual(roll.map { model.noteOnset(measure: 2, quarter: 4, pitch: $0.pitch)?.startsBar }, [true, true, true, false])
         XCTAssertTrue(MusicXMLWriter.document(for: result).contains("<arpeggiate"))
+    }
+
+    /// A rolled chord at the very end, its notes quantised a 32nd apart and two quarters long, reaches
+    /// into a second bar; drawn on its first note it ends at the bar line, and the document has one
+    /// measure. The sections cover the bars drawn, not the bars before the roll was snapped.
+    @MainActor
+    func testSectionsEndWithTheDrawnBarsAfterAFinalRoll() async throws {
+        var result = syntheticResult(bars: 4)
+        let roll = [48, 55, 60, 64].enumerated().map { i, p in
+            let quarter = 2 + 0.125 * Double(i), sec = 2.0 + 0.03 * Double(i)
+            return QuantizedNote(id: "r\(i)", pitch: p, onsetSec: sec, offsetSec: sec + 1.0, velocity: 70, onsetBeat: quarter,
+                                 durationBeat: 2, onsetQuarter: quarter, durationQuarter: 2, measure: 1, beatInMeasure: quarter,
+                                 staff: 2, underPedal: false, isGrace: false)
+        }
+        result.notes = roll
+        XCTAssertEqual(MusicXMLWriter.buildLayout(result).lastMeasure, 2, "before snapping, the roll reaches bar 2")
+        let drawn = MusicXMLWriter.applyArpeggioDetection(result).result
+        XCTAssertEqual(MusicXMLWriter.buildLayout(drawn).lastMeasure, 1, "drawn, it ends at the bar line")
+        XCTAssertEqual(MusicXMLWriter.document(for: result).components(separatedBy: "<measure ").count - 1, 1)
+        let sections = ScoreSection.derive(result: result, corrections: ScoreCorrections(), autoClefs: syntheticClefs)
+        XCTAssertEqual(sections.last?.endBar, 1)
+        let scored = result
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.documentMeasureCount, 1)
+        XCTAssertEqual(model.sections.last?.endBar, 1)
     }
 
     // MARK: - Reset all

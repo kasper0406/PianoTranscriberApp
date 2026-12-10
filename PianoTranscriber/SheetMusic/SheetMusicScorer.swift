@@ -849,14 +849,14 @@ actor SheetMusicEngine {
         if !locks.isEmpty && !Self.isUsable(result.grid) {
             throw ReconcilerError.infeasibleLocks
         }
-        let autoClefs = MusicXMLWriter.estimateClefSegments(for: result)
-        let sections = ScoreSection.derive(result: result, corrections: corrections, autoClefs: autoClefs)
-        let document: String
-        if let clefs = corrections.clefSegments(sections: sections, autoClefs: autoClefs) {
-            document = try MusicXMLWriter.document(for: result, clefSegments: clefs)
-        } else {
-            document = MusicXMLWriter.document(for: result)
-        }
+        // Rolled chords are found and the printed records built once: for the automatic clefs, the
+        // bars the sections cover (as drawn) and the document.
+        let printed = MusicXMLWriter.printedRecords(result)
+        let autoClefs = MusicXMLWriter.estimateClefSegments(layout: printed.layout, records: printed.records)
+        let drawn = printed.result
+        let sections = ScoreSection.derive(result: result, corrections: corrections, autoClefs: autoClefs, drawn: drawn)
+        let document = try MusicXMLWriter.document(printed: printed,
+                                                   clefSegments: corrections.clefSegments(sections: sections, autoClefs: autoClefs))
         let evidence = ScoreEvidence(
             writtenTSProbs: BeatMetre.softmax(found.emissions.writtenTSLogits, cols: ScorerVocab.numWrittenTS),
             tokens: found.emissions.tokens, trimOffsetSec: found.trimOffsetSec, notes: notes)
@@ -866,6 +866,6 @@ actor SheetMusicEngine {
         lastTimings = Timings(computeUnits: units, seconds: seconds, usedCPUFallback: usedFallback, reusedBeats: reusedBeats)
         Self.logger.notice("Scored: notes=\(notes.count) computeUnits=\(TranscriptionEngine.describe(units), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) cpuFallback=\(usedFallback) reusedBeats=\(reusedBeats) locks=\(locks.count) keys=\(keyOverrides.count) memoHits=\(self.models?.hits ?? 0) memoMisses=\(self.models?.misses ?? 0)")
         return ScoredSheet(result: result, document: document, corrections: corrections, sections: sections,
-                           autoClefs: autoClefs, evidence: evidence, seconds: seconds)
+                           autoClefs: autoClefs, evidence: evidence, seconds: seconds, drawn: drawn)
     }
 }
