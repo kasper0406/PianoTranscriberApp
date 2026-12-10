@@ -30,6 +30,8 @@ enum ScoreStoreKey {
         var hash = SHA256()
         hash.update(data: Data("PianoTranscriber score store 1; midi-to-score v0.4.1 port".utf8))
         hash.update(data: buildUUID() ?? Data("no-uuid".utf8))
+        // Outputs differ slightly between compute units (the simulator and `-PTScoreComputeUnits` use others).
+        hash.update(data: Data("units \(SheetMusicEngine.defaultComputeUnits.rawValue)".utf8))
         let bundle = Bundle.main
         for name in CoreMLScoreModels.modelNames {
             hash.update(data: Data(name.utf8))
@@ -116,6 +118,14 @@ struct StoredScoreBars: Codable, Equatable, Sendable {
     var formatVersion = Self.formatVersion
     var key: Data
     var bars: ScoreBars
+    /// `bars.digest`.
+    var checksum: Data
+
+    init(key: Data, bars: ScoreBars) {
+        self.key = key
+        self.bars = bars
+        checksum = bars.digest
+    }
 
     func encoded() throws -> Data {
         let encoder = PropertyListEncoder()
@@ -126,7 +136,8 @@ struct StoredScoreBars: Codable, Equatable, Sendable {
     /// The bars in `data` if they were stored for `key` in this format and are well formed; nil otherwise.
     static func bars(from data: Data?, key: Data) -> ScoreBars? {
         guard let data, let stored = try? PropertyListDecoder().decode(StoredScoreBars.self, from: data),
-              stored.formatVersion == formatVersion, stored.key == key, stored.bars.isWellFormed else { return nil }
+              stored.formatVersion == formatVersion, stored.key == key, stored.bars.isWellFormed,
+              stored.checksum == stored.bars.digest else { return nil }
         return stored.bars
     }
 }
@@ -148,9 +159,13 @@ struct StoredScorerBeats: Codable, Equatable, Sendable {
     /// subbeatProbs, groupingLogits, writtenTSLogits, tsChangeProbs.
     var arrays: [Data]
     var checksum: Data
+    /// SHA-256 of the prepared (trimmed) notes and pedals Model 1 ran on.
+    var inputDigest: Data
 
+    /// Converts `beats` (a few MB: run it off the scorer's actor).
     init(key: Data, beats: SheetMusicPipeline.FoundBeats) {
         self.key = key
+        inputDigest = Self.inputDigest(notes: beats.notes, pedals: beats.pedals, offsets: beats.offsets)
         trimOffsetSec = beats.trimOffsetSec
         frames = beats.frames
         let e = beats.emissions
@@ -175,7 +190,9 @@ struct StoredScorerBeats: Codable, Equatable, Sendable {
 
     /// Array sizes match the frame and token counts, and the bytes are what was stored.
     var isIntact: Bool {
-        guard frames > 0, tokens > 0, trimOffsetSec.isFinite, arrays.count == 9 else { return false }
+        // Bounded before any arithmetic: two hours at 50 frames a second, well within.
+        guard (1...1_000_000).contains(frames), (1...1_000_000).contains(tokens), trimOffsetSec.isFinite,
+              arrays.count == 9, inputDigest.count == 32 else { return false }
         let f = frames, t = tokens
         let counts = [f * ScorerVocab.numEventClasses, f * ScorerVocab.numEventClasses, f * ScorerVocab.numIBIBins,
                       f * 2, f, f, t * ScorerVocab.numPulseGroupings, t * ScorerVocab.numWrittenTS, t]
@@ -189,7 +206,8 @@ struct StoredScorerBeats: Codable, Equatable, Sendable {
         let input = SheetMusicPipeline.input(from: transcription, offsets: offsets)
         guard (try? SheetMusicPipeline.validate(notes: input.notes, pedals: input.pedals)) != nil else { return nil }
         let work = SilenceTrimming.prepare(notes: SheetMusicPipeline.scoredNotes(input), pedals: input.pedals)
-        guard !work.notes.isEmpty, work.trimOffsetSec == trimOffsetSec else { return nil }
+        guard !work.notes.isEmpty, work.trimOffsetSec == trimOffsetSec,
+              Self.inputDigest(notes: work.notes, pedals: work.pedals, offsets: offsets) == inputDigest else { return nil }
         let a = arrays.map(Self.floats)
         let emissions = BeatEmissions(frames: frames, tokens: tokens, eventLogits: a[0], eventProbs: a[1], ibiProbs: a[2],
                                       phaseSC: a[3], subframe: a[4], subbeatProbs: a[5], groupingLogits: a[6],
@@ -198,18 +216,40 @@ struct StoredScorerBeats: Codable, Equatable, Sendable {
                                              trimOffsetSec: work.trimOffsetSec, frames: frames, emissions: emissions)
     }
 
-    private static func bytes(_ values: [Float]) -> Data {
-        values.withUnsafeBufferPointer { buffer in
-            var data = Data(capacity: buffer.count * 4)
-            for value in buffer { withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) } }
-            return data
+    static func inputDigest(notes: [ScorerNote], pedals: [ScorerPedal], offsets: NoteOffsets) -> Data {
+        var hash = SHA256()
+        func add<T>(_ value: T) { withUnsafeBytes(of: value) { hash.update(bufferPointer: $0) } }
+        add(offsets.semantics.bitPattern)
+        add(Int64(notes.count))
+        for n in notes {
+            add(n.onset.bitPattern); add(n.offset.bitPattern); add(Int64(n.pitch)); add(Int64(n.velocity))
         }
+        add(Int64(pedals.count))
+        for p in pedals { add(p.onset.bitPattern); add(p.offset.bitPattern); add(p.value.bitPattern) }
+        return Data(hash.finalize())
+    }
+
+    private static func bytes(_ values: [Float]) -> Data {
+        #if _endian(little)
+        return values.withUnsafeBytes { Data($0) }
+        #else
+        return Data(values.flatMap { withUnsafeBytes(of: $0.bitPattern.littleEndian, Array.init) })
+        #endif
     }
 
     private static func floats(_ data: Data) -> [Float] {
-        data.withUnsafeBytes { raw in
+        #if _endian(little)
+        return data.withUnsafeBytes { raw in
+            [Float](unsafeUninitializedCapacity: raw.count / 4) { buffer, count in
+                count = raw.count / 4
+                UnsafeMutableRawBufferPointer(buffer).copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[0..<(count * 4)]))
+            }
+        }
+        #else
+        return data.withUnsafeBytes { raw in
             (0..<(raw.count / 4)).map { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self))) }
         }
+        #endif
     }
 
     private static func checksum(_ arrays: [Data]) -> Data {
@@ -223,10 +263,10 @@ struct StoredScorerBeats: Codable, Equatable, Sendable {
 
 extension SheetMusicEngine {
     /// What `bars(for:...)` computed: the bars, and the beat tracker output to store when the
-    /// stored one was missing or stale (nil when it was used or was already current).
+    /// stored one was missing, stale or replaced (nil when it was used or was already current).
     struct BarsOutcome: Sendable {
         var bars: ScoreBars
-        var beatsToStore: StoredScorerBeats?
+        var beatsToStore: SheetMusicPipeline.FoundBeats?
         var restoredBeats: Bool
     }
 
@@ -252,11 +292,13 @@ extension SheetMusicEngine {
         let restored = restoreBeats(storedBeats, key: beatsKey, for: transcription, noteOffsets: noteOffsets)
         let sheet = try await sheet(for: transcription, noteOffsets: noteOffsets, title: title, corrections: corrections,
                                     progress: { _ in })
-        var toStore: StoredScorerBeats?
-        if !restored, !(wasCached && storedBeats?.key == beatsKey), let cached = beats, cached.transcription == transcription.id,
-           cached.offsets == noteOffsets {
-            toStore = StoredScorerBeats(key: beatsKey, beats: cached.beats)
+        // After a CPU fallback the engine dropped what it had (restored or not) and ran Model 1 again.
+        let replaced = lastTimings?.usedCPUFallback == true
+        var toStore: SheetMusicPipeline.FoundBeats?
+        if replaced || (!restored && !(wasCached && storedBeats?.key == beatsKey)), let cached = beats,
+           cached.transcription == transcription.id, cached.offsets == noteOffsets {
+            toStore = cached.beats
         }
-        return BarsOutcome(bars: ScoreBars(result: sheet.result), beatsToStore: toStore, restoredBeats: restored)
+        return BarsOutcome(bars: ScoreBars(result: sheet.result), beatsToStore: toStore, restoredBeats: restored && !replaced)
     }
 }

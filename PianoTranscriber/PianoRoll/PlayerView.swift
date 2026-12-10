@@ -21,6 +21,9 @@ struct PlayerView: View {
 
     @State private var playback = RollPlayback()
     @State private var transcription: Transcription?
+    /// The events bytes `transcription` was decoded from (what saved score data is keyed by).
+    @State private var loadedEvents: Data?
+    @State private var isOpeningSheet = false
     @State private var loadError: String?
     @State private var playbackError: String?
     @State private var renaming: TranscriptionRecord?
@@ -62,11 +65,11 @@ struct PlayerView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    showsSheetMusic = true
+                    Task { await openSheetMusic() }
                 } label: {
                     Label("Sheet Music", systemImage: "music.note.list")
                 }
-                .disabled(transcription?.notes.isEmpty ?? true)
+                .disabled((transcription?.notes.isEmpty ?? true) || isOpeningSheet)
                 ShareLink(item: MidiExport(record: record), preview: SharePreview(record.title)) {
                     Label("Share MIDI", systemImage: "square.and.arrow.up")
                 }
@@ -100,11 +103,6 @@ struct PlayerView: View {
         // the sheet changes them). Leaving the roll (the sheet pushed, the player closed) cancels it.
         .task(id: barsTaskID) {
             await updateBars()
-        }
-        .onChange(of: showsSheetMusic) { _, shows in
-            guard shows, let transcription, isRecordAvailable else { return }
-            RollBarsSource.prepareSheet(transcription: transcription, eventsData: record.eventsData,
-                                        storedBeats: record.scorerBeats)
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             if !isRecordAvailable {
@@ -141,6 +139,21 @@ struct PlayerView: View {
         }
     }
 
+    /// Opens the sheet after handing the scorer the saved beat tracker output (a few ms), so its
+    /// first score skips that network. Not while the roll is scoring: the sheet then waits for
+    /// the engine anyway, and the tap should not.
+    private func openSheetMusic() async {
+        guard !isOpeningSheet else { return }
+        if let transcription, let loadedEvents, isRecordAvailable, !bars.isScoring {
+            isOpeningSheet = true
+            await RollBarsSource.prepareSheet(transcription: transcription, eventsData: loadedEvents,
+                                              storedBeats: record.scorerBeats)
+            isOpeningSheet = false
+        }
+        guard isRecordAvailable else { return }
+        showsSheetMusic = true
+    }
+
     private struct BarsTaskID: Equatable {
         var transcription: UUID?
         var corrections: Data?
@@ -154,8 +167,8 @@ struct PlayerView: View {
     }
 
     private func updateBars() async {
-        guard barsTaskID.isShown, let transcription, isRecordAvailable else { return }
-        let request = RollBarsSource.Request(transcription: transcription, title: record.title, eventsData: record.eventsData,
+        guard barsTaskID.isShown, let transcription, let loadedEvents, isRecordAvailable else { return }
+        let request = RollBarsSource.Request(transcription: transcription, title: record.title, eventsData: loadedEvents,
                                              corrections: record.scoreCorrections, storedBars: record.scoreBars)
         let record = record
         let library = library
@@ -168,10 +181,12 @@ struct PlayerView: View {
     private func load() async {
         guard transcription == nil, loadError == nil else { return }
         do {
+            let events = record.eventsData
             transcription = try await library.transcription(for: record)
+            loadedEvents = events
             #if DEBUG
             if DebugLaunchOptions.consumeOpenSheetMusic() {
-                showsSheetMusic = true
+                await openSheetMusic()
             }
             #endif
         } catch {

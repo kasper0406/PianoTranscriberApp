@@ -111,6 +111,11 @@ struct RollCanvasView: View {
         let reduceMotion = reduceMotion
         let shownBars = shownBars
         let barsArrival = bars?.arrivalTime ?? 0
+        // Fading from the moment the bars arrive (before the timer below has started), so the
+        // first frame with them is not drawn opaque; once settled they are opaque whatever the
+        // paused timeline's date.
+        let isFading = !reduceMotion
+            && (isFadingInBars || Date.timeIntervalSinceReferenceDate - barsArrival < Self.barsFadeDuration)
         return TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
             let position = playback.position
             let isPlaying = playback.isPlaying
@@ -119,17 +124,16 @@ struct RollCanvasView: View {
                 var frame = RollFrame(size: size, occupiedInsets: insets, position: position, isPlaying: isPlaying,
                                       time: time, palette: palette, reduceMotion: reduceMotion, labelSize: labelSize)
                 frame.bars = shownBars
-                frame.barsOpacity = reduceMotion ? 1 : min(1, max(0, (time - barsArrival) / Self.barsFadeDuration))
+                frame.barsOpacity = isFading ? min(1, max(0, (time - barsArrival) / Self.barsFadeDuration)) : 1
                 design.draw(in: &context, frame: frame)
             }
         }
-        .onChange(of: barsArrival) {
-            guard !reduceMotion else { return }
+        // One timer per arrival; a newer arrival cancels the older timer.
+        .task(id: barsArrival) {
+            guard barsArrival > 0, !reduceMotion else { return }
             isFadingInBars = true
-            Task {
-                try? await Task.sleep(for: .seconds(Self.barsFadeDuration + 0.05))
-                isFadingInBars = false
-            }
+            guard (try? await Task.sleep(for: .seconds(Self.barsFadeDuration + 0.05))) != nil else { return }
+            isFadingInBars = false
         }
     }
 

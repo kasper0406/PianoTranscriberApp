@@ -522,10 +522,13 @@ final class WaterfallDesign: RollDesign {
                                            minimumSpacing: fontSize * 2.6)
         let x = frame.contentRect.minX + 12
         bars.forEachBar(from: position, to: topTime) { index, bar in
-            guard !bar.isPickup, bar.start >= position, RollBarLines.isNumbered(bar, stride: stride) else { return }
+            // A time signature change is always labelled, however close the bars.
+            let signature = bars.showsTimeSignature(at: index)
+            guard !bar.isPickup, bar.start >= position, signature || RollBarLines.isNumbered(bar, stride: stride) else { return }
             let lineY = y(bar.start)
-            guard lineY - fontSize * 1.3 > 0 else { return }
-            lines.draw(RollBarLines.label(bar, showsTimeSignature: bars.showsTimeSignature(at: index), size: fontSize)
+            // Not under the navigation bar's buttons.
+            guard lineY - fontSize * 1.3 > frame.occupiedInsets.top else { return }
+            lines.draw(RollBarLines.label(bar, showsTimeSignature: signature, size: fontSize)
                 .foregroundStyle(style.barNumber), at: CGPoint(x: x, y: lineY - 2), anchor: .bottomLeading)
         }
     }

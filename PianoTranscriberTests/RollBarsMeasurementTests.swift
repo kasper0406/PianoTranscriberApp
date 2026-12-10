@@ -85,6 +85,11 @@ private final class FootprintSampler: @unchecked Sendable {
             }
         }
         thread.start()
+        defer {
+            sampler.lock.lock()
+            sampler.running = false
+            sampler.lock.unlock()
+        }
         let out = try body()
         sampler.lock.lock()
         sampler.running = false
@@ -316,7 +321,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             var started = ContinuousClock.now
             let first = try await cold.bars(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(), storedBeats: nil, beatsKey: key)
             let tCold = (ContinuousClock.now - started).seconds
-            let beats = try XCTUnwrap(first.beatsToStore)
+            let beats = StoredScorerBeats(key: key, beats: try XCTUnwrap(first.beatsToStore))
             var beatsData = Data()
             let tEncode = try Self.time { beatsData = try beats.encoded() }
             var decoded: StoredScorerBeats?

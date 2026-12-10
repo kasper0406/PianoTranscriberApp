@@ -18,6 +18,7 @@
 //  the first and last beat spacing).
 //
 
+import CryptoKit
 import Foundation
 
 struct ScoreBar: Codable, Equatable, Sendable {
@@ -67,13 +68,14 @@ struct ScoreBars: Codable, Equatable, Sendable {
 
     /// The bar printed as measure `number`.
     func bar(numbered number: Int) -> ScoreBar? {
-        guard let first = bars.first else { return nil }
+        guard let first = bars.first, number >= first.number else { return nil }
         let index = number - first.number
         return bars.indices.contains(index) ? bars[index] : nil
     }
 
     /// Calls `body` for every bar overlapping `[start, end)`, in order. Allocation-free.
     func forEachBar(from start: Double, to end: Double, _ body: (Int, ScoreBar) -> Void) {
+        guard start < end else { return }
         var index = firstIndex(endingAfter: start)
         while index < bars.count, bars[index].start < end {
             body(index, bars[index])
@@ -91,11 +93,13 @@ struct ScoreBars: Codable, Equatable, Sendable {
     }
 
     /// Finite, ordered, contiguous bars with numbers going up by one (only the first may be a
-    /// pickup) and beats inside their bars. Anything read back from storage must pass this.
+    /// pickup), plausible time signatures and beats inside their bars. Anything read back from
+    /// storage must pass this.
     var isWellFormed: Bool {
         for (i, bar) in bars.enumerated() {
-            guard bar.start.isFinite, bar.end.isFinite, bar.start < bar.end, bar.number >= 0,
-                  bar.numerator > 0, bar.denominator > 0, bar.number > 0 || i == 0 else { return false }
+            guard bar.start.isFinite, bar.end.isFinite, bar.start < bar.end, (0...100_000).contains(bar.number),
+                  (1...64).contains(bar.numerator), (1...64).contains(bar.denominator),
+                  bar.number > 0 || i == 0 else { return false }
             if i > 0 {
                 let previous = bars[i - 1]
                 guard bar.number == previous.number + 1, abs(bar.start - previous.end) < 1e-6 else { return false }
@@ -114,7 +118,7 @@ extension ScoreBars {
     /// The printed measures of `result` (recording time, as `SheetMusicPipeline.score` returns it).
     init(result: ScoreResult) {
         let grid = result.grid
-        guard grid.beatsSec.count >= 2 else {
+        guard !grid.beatsSec.isEmpty else {
             self = .empty
             return
         }
@@ -133,9 +137,11 @@ extension ScoreBars {
         for m in first...layout.lastMeasure {
             guard layout.starts[m] != nil, layout.ends[m] != nil else { break }
             let next = beat + (Double(layout.length(m)) / perQuarter) / max(0.0625, layout.gridQPB(for: m))
+            // The grid's own beats only (none extrapolated past its first or last beat).
             var beats: [Double] = []
-            var b = (beat - 1e-6).rounded(.up)
-            while b < next - 1e-6 {
+            var b = max(0, (beat - 1e-6).rounded(.up))
+            let lastGridBeat = Double(grid.beatsSec.count - 1)
+            while b < next - 1e-6, b <= lastGridBeat {
                 beats.append(Self.seconds(atBeat: b, grid))
                 b += 1
             }
@@ -157,5 +163,20 @@ extension ScoreBars {
         if beat >= Double(n - 1) { return beats[n - 1] + (beat - Double(n - 1)) * pyMax(beats[n - 1] - beats[n - 2], 1e-3) }
         let i = Int(beat)
         return beats[i] + (beat - Double(i)) * (beats[i + 1] - beats[i])
+    }
+}
+
+extension ScoreBars {
+    /// SHA-256 over every value, so stored bars can be checked byte for byte.
+    var digest: Data {
+        var hash = SHA256()
+        func add<T>(_ value: T) { withUnsafeBytes(of: value) { hash.update(bufferPointer: $0) } }
+        add(Int64(bars.count))
+        for bar in bars {
+            add(Int64(bar.number)); add(bar.start.bitPattern); add(bar.end.bitPattern)
+            add(Int64(bar.numerator)); add(Int64(bar.denominator)); add(Int64(bar.beats.count))
+            for beat in bar.beats { add(beat.bitPattern) }
+        }
+        return Data(hash.finalize())
     }
 }

@@ -606,11 +606,13 @@ final class EditorDesign: RollDesign {
         let fontSize = max(9, frame.labelSize - 1)
         let stride = RollBarLines.numberStride(barSpacing: CGFloat(RollBarLines.typicalBarLength(bars, near: first)) * viewport.pixelsPerSecond,
                                            minimumSpacing: fontSize * 3.2)
-        bars.forEachBar(from: times.lowerBound - 5, to: times.upperBound) { index, bar in
-            guard !bar.isPickup, RollBarLines.isNumbered(bar, stride: stride) else { return }
+        bars.forEachBar(from: times.lowerBound, to: times.upperBound) { index, bar in
+            // A time signature change is always labelled, however close the bars.
+            let signature = bars.showsTimeSignature(at: index)
+            guard !bar.isPickup, signature || RollBarLines.isNumbered(bar, stride: stride) else { return }
             let x = viewport.x(bar.start) + 3
             guard x < roll.maxX - 4 else { return }
-            lines.draw(RollBarLines.label(bar, showsTimeSignature: bars.showsTimeSignature(at: index), size: fontSize)
+            lines.draw(RollBarLines.label(bar, showsTimeSignature: signature, size: fontSize)
                 .foregroundStyle(style.barNumber), at: CGPoint(x: x, y: roll.minY + 2), anchor: .topLeading)
         }
     }

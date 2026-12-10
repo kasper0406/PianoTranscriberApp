@@ -68,6 +68,12 @@ final class RollBarsTests: XCTestCase {
             XCTAssertEqual([bar.numerator, bar.denominator], [ts.numerator, ts.denominator], "\(label): measure \(bar.number)")
         }
         let first = try XCTUnwrap(bars.bars.first), last = try XCTUnwrap(bars.bars.last)
+        // Every beat drawn is a grid beat (none extrapolated).
+        for bar in bars.bars {
+            for beat in bar.beats {
+                XCTAssertTrue(result.grid.beatsSec.contains { abs($0 - beat) < 1e-9 }, "\(label): beat \(beat) of measure \(bar.number) is a grid beat")
+            }
+        }
         for beat in result.grid.beatsSec where beat >= first.start + 1e-6 && beat < last.end - 1e-6 {
             let holders = bars.bars.filter { $0.beats.contains { abs($0 - beat) < 1e-6 } }
             XCTAssertEqual(holders.count, 1, "\(label): grid beat \(beat)")
@@ -160,6 +166,10 @@ final class RollBarsTests: XCTestCase {
         var visited: [Int] = []
         bars.forEachBar(from: 2, to: 4.5) { _, bar in visited.append(bar.number) }
         XCTAssertEqual(visited, [1, 2])
+        bars.forEachBar(from: 2, to: 2) { _, bar in visited.append(bar.number) }
+        XCTAssertEqual(visited, [1, 2], "an empty interval visits nothing")
+        XCTAssertNil(bars.bar(numbered: Int.min))
+        XCTAssertNil(bars.bar(numbered: Int.max))
         XCTAssertEqual((0..<4).map(bars.showsTimeSignature(at:)), [false, true, true, false])
     }
 
@@ -205,6 +215,9 @@ final class RollBarsTests: XCTestCase {
         var newer = StoredScoreBars(key: key, bars: Self.sample())
         newer.formatVersion = StoredScoreBars.formatVersion + 1
         XCTAssertNil(StoredScoreBars.bars(from: try newer.encoded(), key: key), "a newer format")
+        var tampered = StoredScoreBars(key: key, bars: Self.sample())
+        tampered.bars.bars[2].numerator = 5
+        XCTAssertNil(StoredScoreBars.bars(from: try tampered.encoded(), key: key), "a changed value fails the checksum")
         var broken = Self.sample()
         broken.bars[2].start = 9
         XCTAssertNil(StoredScoreBars.bars(from: try StoredScoreBars(key: key, bars: broken).encoded(), key: key), "malformed")
@@ -253,7 +266,7 @@ final class RollBarsTests: XCTestCase {
             let first = try await fresh.bars(for: transcription, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
                                              storedBeats: nil, beatsKey: key)
             XCTAssertFalse(first.restoredBeats)
-            let toStore = try XCTUnwrap(first.beatsToStore, "\(name): computed beats are handed back for storing")
+            let toStore = StoredScorerBeats(key: key, beats: try XCTUnwrap(first.beatsToStore, "\(name): computed beats are handed back for storing"))
             let freshSheet = try await fresh.sheet(for: transcription, noteOffsets: offsets, title: name, progress: { _ in })
             let freshCorrected = try await fresh.sheet(for: transcription, noteOffsets: offsets, title: name, corrections: corrections,
                                                        progress: { _ in })
@@ -287,7 +300,7 @@ final class RollBarsTests: XCTestCase {
         let engine = SheetMusicEngine(computeUnits: .cpuOnly)
         let outcome = try await engine.bars(for: transcription, noteOffsets: offsets, title: "W", corrections: ScoreCorrections(),
                                             storedBeats: nil, beatsKey: key)
-        let stored = try XCTUnwrap(outcome.beatsToStore)
+        let stored = StoredScorerBeats(key: key, beats: try XCTUnwrap(outcome.beatsToStore))
         let data = try stored.encoded()
         XCTAssertNil(StoredScorerBeats.decode(data, key: ScoreStoreKey.beats(eventsData: Data([1, 2, 3]))), "another key")
         var damaged = stored
@@ -299,12 +312,24 @@ final class RollBarsTests: XCTestCase {
         var newer = stored
         newer.formatVersion += 1
         XCTAssertNil(StoredScorerBeats.decode(try newer.encoded(), key: key), "a newer format")
+        var huge = stored
+        huge.frames = Int.max
+        XCTAssertNil(StoredScorerBeats.decode(try huge.encoded(), key: key), "absurd sizes are refused, without overflow")
 
-        // Restoring for other notes (a key collision would need this) is refused too.
+        // Restoring for other notes (a key collision would need this) is refused too, also for
+        // notes that trim alike (one velocity changed).
         let (other, _) = try barsFixtureTranscription("etude_4_4")
         let fresh = SheetMusicEngine(computeUnits: .cpuOnly)
         let restored = await fresh.restoreBeats(stored, key: key, for: other, noteOffsets: offsets)
         XCTAssertFalse(restored)
+        var notes = transcription.notes
+        notes[notes.count / 2].velocity = notes[notes.count / 2].velocity == 1 ? 2 : 1
+        let louder = Transcription(audioFileUrl: transcription.audioFileUrl, notes: notes, pedals: transcription.pedals,
+                                   noteEnd: transcription.noteEnd)
+        let restoredLouder = await fresh.restoreBeats(stored, key: key, for: louder, noteOffsets: offsets)
+        XCTAssertFalse(restoredLouder)
+        let restoredSame = await fresh.restoreBeats(stored, key: key, for: transcription, noteOffsets: offsets)
+        XCTAssertTrue(restoredSame)
         let wrongKey = await fresh.restoreBeats(stored, key: Data(), for: transcription, noteOffsets: offsets)
         XCTAssertFalse(wrongKey)
     }
@@ -368,6 +393,7 @@ final class RollBarsTests: XCTestCase {
         let storage = RollBarsSource.Storage(loadBeats: { nil }, saveBars: { saved.bars.append($0) }, saveBeats: { saved.beats.append($0) })
         let source = RollBarsSource()
         source.engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        source.coldStartDelay = .zero
         var request = RollBarsSource.Request(transcription: transcription, title: "Waltz", eventsData: events, corrections: nil, storedBars: nil)
         await source.update(request, storage: storage)
         XCTAssertNotNil(source.bars)
@@ -376,12 +402,26 @@ final class RollBarsTests: XCTestCase {
         corrections.sections = [.init(start: 0, pins: .init(timeSignature: "4/4"))]
         request.corrections = try corrections.encoded()
         let task = Task { await source.update(request, storage: storage) }
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertNil(source.bars, "bars for other corrections are hidden at once")
+        await Task.yield()
+        XCTAssertNil(source.bars, "bars for other corrections are hidden before anything is awaited")
+        // Cancelled while the scorer runs.
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(source.isScoring)
         task.cancel()
         await task.value
         XCTAssertNil(source.bars)
+        XCTAssertFalse(source.isScoring)
         XCTAssertEqual(saved.bars.count, 1, "a cancelled update saves nothing")
+
+        // An older update that resumes after a newer one published changes nothing.
+        let older = Task { await source.update(request, storage: storage) }
+        await Task.yield()
+        request.corrections = nil
+        await source.update(request, storage: storage)
+        let newest = source.bars
+        XCTAssertNotNil(newest)
+        await older.value
+        XCTAssertEqual(source.bars, newest)
     }
 }
 
@@ -427,6 +467,12 @@ final class RollBarsLibraryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "default.store")
         let id = UUID()
+        let beatsData = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        /// Files beside the store holding exactly `beatsData`.
+        func blobFiles() -> [URL] {
+            (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+                .filter { (try? Data(contentsOf: $0)) == beatsData }
+        }
         let events = try TranscriptionEvents(notes: [TranscribedNote(onset: 1, offset: 2, key: 60, velocity: 80)], pedals: [],
                                              noteEnd: .soundEnd).encoded()
         do {
@@ -437,7 +483,6 @@ final class RollBarsLibraryTests: XCTestCase {
 
         let audio = folder.appending(path: "Audio", directoryHint: .isDirectory)
         let barsData = try StoredScoreBars(key: Data(repeating: 1, count: 32), bars: .empty).encoded()
-        let beatsData = Data(repeating: 9, count: 300_000)
         do {
             let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(url: url))
             let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: audio)
@@ -455,14 +500,11 @@ final class RollBarsLibraryTests: XCTestCase {
             let record = try XCTUnwrap(try container.mainContext.fetch(FetchDescriptor<TranscriptionRecord>()).first)
             XCTAssertEqual(record.scoreBars, barsData)
             XCTAssertEqual(record.scorerBeats, beatsData)
+            XCTAssertFalse(blobFiles().isEmpty, "the large blob is stored beside the store")
             try library.delete(record)
             XCTAssertNoThrow(try library.saveScoreBars(barsData, for: record), "saving for a deleted record does nothing")
             XCTAssertTrue(try container.mainContext.fetch(FetchDescriptor<TranscriptionRecord>()).isEmpty)
         }
-        // Nothing of the deleted record's large blob is left beside the store.
-        let leftovers = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?
-            .compactMap { ($0 as? URL).flatMap { try? Data(contentsOf: $0) } }
-            .filter { $0 == beatsData } ?? []
-        XCTAssertTrue(leftovers.isEmpty, "the external blob went with the record")
+        XCTAssertTrue(blobFiles().isEmpty, "the external blob went with the record")
     }
 }

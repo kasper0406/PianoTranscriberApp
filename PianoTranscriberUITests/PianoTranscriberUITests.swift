@@ -93,6 +93,7 @@ final class PianoTranscriberUITests: XCTestCase {
         XCTAssertTrue(wait(until: false, timeout: 5), "hidden")
         toggle()
         XCTAssertTrue(wait(until: true, timeout: 5), "shown again, at once")
+        XCTAssertTrue(app.buttons["Pause"].exists, "still playing")
     }
 
     /// Share > PDF shows that the PDF is being made (the share button turns into a progress
