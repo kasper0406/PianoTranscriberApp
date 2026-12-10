@@ -95,6 +95,7 @@
 		C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000086 /* VoiceDecoding.swift */; };
 		C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */; };
 		E3A70E0E0000000000000007 /* ModelledPianoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000006 /* ModelledPianoTests.swift */; };
+		BA41E5000000000000000003 /* AudioRenderShim.m in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000002 /* AudioRenderShim.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -211,6 +212,8 @@
 		C0DEC0DE0000000000000086 /* VoiceDecoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDecoding.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLLayout.swift; sourceTree = "<group>"; };
 		E3A70E0E0000000000000006 /* ModelledPianoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelledPianoTests.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000001 /* AudioRenderShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AudioRenderShim.h; sourceTree = "<group>"; };
+		BA41E5000000000000000002 /* AudioRenderShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AudioRenderShim.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -368,6 +371,8 @@
 		7468210A2C0600DD00CB4015 /* PianoRoll */ = {
 			isa = PBXGroup;
 			children = (
+				BA41E5000000000000000002 /* AudioRenderShim.m */,
+				BA41E5000000000000000001 /* AudioRenderShim.h */,
 				7468210F2C06095F00CB4015 /* PianoRollView.swift */,
 				C0DEC0DE0000000000000023 /* PlaybackClock.swift */,
 				C0DEC0DE0000000000000025 /* RollPlayback.swift */,
@@ -567,6 +572,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA41E5000000000000000003 /* AudioRenderShim.m in Sources */,
 				C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */,
 				C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */,
 				C0DEC0DE0000000000000085 /* BeatMetre.swift in Sources */,

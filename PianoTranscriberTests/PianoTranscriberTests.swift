@@ -346,6 +346,153 @@ final class PianoTranscriberTests: XCTestCase {
         engine.stop()
     }
 
+    // MARK: - Transport through the output bus, offline
+
+    /// A 48 kHz stereo recording: 440 Hz until `switchAt`, then 880 Hz, at amplitude 0.5, phase continuous.
+    private func makeTwoToneWav(_ filename: String, duration: Double, switchAt: Double) throws -> URL {
+        let rate = 48000.0
+        let url = tempDir.appendingPathComponent(filename)
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false)!
+        let count = AVAudioFrameCount(rate * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
+        buffer.frameLength = count
+        var phase = 0.0
+        for frame in 0..<Int(count) {
+            phase += 2 * Double.pi * (Double(frame) < rate * switchAt ? 440 : 880) / rate
+            buffer.floatChannelData![0][frame] = Float(0.5 * sin(phase))
+            buffer.floatChannelData![1][frame] = Float(0.5 * sin(phase))
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+        return url
+    }
+
+    /// `audioManager`'s engine switched to offline rendering at the bus's 48 kHz in 512-frame
+    /// buffers, and a function that renders the next `seconds` of its output (left channel).
+    private func renderOffline(_ audioManager: AudioManager) throws -> (Double) throws -> [Float] {
+        let engine = audioManager.engine
+        let format = AVAudioFormat(standardFormatWithSampleRate: audioManager.busRate, channels: 2)!
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512))
+        return { seconds in
+            var samples: [Float] = []
+            let target = engine.manualRenderingSampleTime + AVAudioFramePosition(48000 * seconds)
+            while engine.manualRenderingSampleTime < target {
+                XCTAssertEqual(try engine.renderOffline(512, to: buffer), .success)
+                samples += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+            }
+            return samples
+        }
+    }
+
+    /// Amplitude of the `frequency` component of `samples` (a Hann-windowed DFT bin).
+    private func amplitude(of frequency: Double, in samples: ArraySlice<Float>) -> Double {
+        var re = 0.0, im = 0.0, weight = 0.0
+        let n = samples.count
+        for (i, value) in samples.enumerated() {
+            let window = 0.5 - 0.5 * cos(2 * .pi * Double(i) / Double(n))
+            let phase = 2 * .pi * frequency * Double(i) / 48000
+            re += window * Double(value) * cos(phase)
+            im += window * Double(value) * sin(phase)
+            weight += window
+        }
+        return 2 * (re * re + im * im).squareRoot() / weight
+    }
+
+    private func largestStep(_ samples: ArraySlice<Float>) -> Float {
+        zip(samples.dropFirst(), samples).map { abs($0 - $1) }.max() ?? 0
+    }
+
+    /// A seek while playing, heard as the original alone and as the mix, rendered offline through
+    /// the app's graph: the first buffers after it hold nothing of the old position (the recording's
+    /// 440 Hz, the piano's B-flat 3 at 233 Hz under the pedal) once the bus's 148-frame fade-out has
+    /// played, the new position (880 Hz) starts right after, and nothing steps more than the
+    /// playing did before (a click would step by up to the full amplitude: 0.5 in the original,
+    /// 0.3 plus the piano in the mix).
+    func testASeekWhilePlayingLeavesNoStaleTailAndNoClick() throws {
+        for mode in [AudioSelector.original, .mix] {
+            let url = try makeTwoToneWav("seek-\(mode).wav", duration: 3, switchAt: 1)
+            let audioManager = AudioManager()
+            defer { audioManager.releaseResources() }
+            // A soft B-flat: none of its partials at the recording's 440 or 880 Hz, and the mix stays under the ceiling.
+            let notes = [TranscribedNote(onset: 0.05, offset: 0.9, key: 58, velocity: 50)]
+            try audioManager.stage(Transcription(audioFileUrl: url, notes: notes, pedals: [SustainPedalEvent(onset: 0, offset: 1)]))
+            audioManager.selectAudio(mode)
+            let render = try renderOffline(audioManager)
+            try audioManager.play()
+            let before = try render(0.6)
+            let volume = mode == .original ? 0.5 : 0.3
+            XCTAssertEqual(amplitude(of: 440, in: before[12000...]), volume, accuracy: volume * 0.02, "\(mode): the recording plays at its level")
+            if mode == .mix {
+                XCTAssertGreaterThan(amplitude(of: 233.08, in: before[12000...]), 0.002, "the piano is heard in the mix")
+            }
+
+            audioManager.setPlaybackTime(1.5)
+            let after = try render(0.3)
+            let latency = 148
+            let fresh = after[(2 * latency + 100)..<(2 * latency + 100 + 8192)]
+            XCTAssertEqual(amplitude(of: 880, in: fresh), volume, accuracy: volume * 0.02, "\(mode): the new position plays at once")
+            XCTAssertLessThan(amplitude(of: 440, in: fresh), volume * 1e-3, "\(mode): nothing of the old position's recording")
+            XCTAssertLessThan(amplitude(of: 233.08, in: fresh), volume * 1e-3, "\(mode): nothing of the old position's piano")
+            let stepBefore = largestStep(before[12000...])
+            let stepAfter = largestStep(after[..<4096])
+            print(String(format: "[transport] seek in %@: largest step %.4f before, %.4f across the seek", "\(mode)", stepBefore, stepAfter))
+            XCTAssertLessThanOrEqual(stepAfter, max(stepBefore, Float(volume * 2 * .pi * 880 / 48000)) * 1.1, "\(mode): no click")
+        }
+    }
+
+    /// Loud piano, then the original alone: the bus carries no gain reduction over the change; the
+    /// recording plays bit for bit as the file has it, as soon as the change's 3 ms fade-in is done.
+    func testSwitchingFromLoudPianoToTheOriginalCarriesNoGainReduction() throws {
+        let url = try makeTwoToneWav("switch.wav", duration: 3, switchAt: 0)
+        let audioManager = AudioManager()
+        defer { audioManager.releaseResources() }
+        // Fortissimo chords across the keyboard, every 50 ms: far over the ceiling at the piano's gain.
+        let notes = (0..<40).flatMap { step in
+            [36, 43, 48, 55, 60, 64, 67, 72, 76, 79, 84, 88].map {
+                TranscribedNote(onset: Double(step) * 0.05, offset: Double(step) * 0.05 + 0.6, key: $0, velocity: 127)
+            }
+        }
+        try audioManager.stage(Transcription(audioFileUrl: url, notes: notes, pedals: [SustainPedalEvent(onset: 0, offset: 3)]))
+        audioManager.selectAudio(.midi)
+        let render = try renderOffline(audioManager)
+        try audioManager.play()
+        _ = try render(1.0)
+        XCTAssertGreaterThan(audioManager.limiterUnit.takeStatistics().maximumReductionDB, 3, "the piano is limited")
+
+        audioManager.selectAudio(.original)
+        let after = try render(0.5)
+        _ = audioManager.limiterUnit.takeStatistics()
+        let later = try render(0.5)
+        XCTAssertEqual(audioManager.limiterUnit.takeStatistics().maximumReductionDB, 0, "no gain reduction after the change")
+
+        // As the file has it: find where the file is, then compare. (The bus itself is bit-transparent
+        // under the ceiling, `testAQuietPassageThroughTheBusIsUnchanged`; the mixer's arithmetic
+        // may round in the last bit.)
+        let file = try AVAudioFile(forReading: url)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let source = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+        // The mixer ramps a changed input volume over about 25 ms (measured: the original reaches
+        // its full level 1200 frames after the change): from 50 ms on, it is all there is.
+        let heard = Array(after[2400...]) + later
+        print(String(format: "[transport] after the switch: 880 Hz at %.4f in the first 0.1 s, %.4f in the last; peak %.4f",
+                     amplitude(of: 880, in: heard[0..<4800]), amplitude(of: 880, in: heard[(heard.count - 4800)...]),
+                     heard.map(abs).max() ?? 0))
+        let probe = Array(heard[0..<64])
+        let offset = try XCTUnwrap((0..<(source.count - heard.count)).first { start in
+            (0..<64).allSatisfy { abs(source[start + $0] - probe[$0]) < 1e-4 }
+        }, "the original is heard as the file has it")
+        let deviation = zip(heard, source[offset..<(offset + heard.count)]).map { abs($0 - $1) }.max() ?? 0
+        let exact = zip(heard, source[offset..<(offset + heard.count)]).filter { $0 == $1 }.count
+        print(String(format: "[transport] original after loud piano: largest difference from the file %.2e (%d of %d samples identical)",
+                     deviation, exact, heard.count))
+        XCTAssertLessThanOrEqual(deviation, 1e-6, "the original is heard as the file has it, unlimited")
+        XCTAssertLessThanOrEqual(largestStep(after[...]), Float(0.5 * 2 * .pi * 880 / 48000) * 1.1, "and the change does not click")
+    }
+
     private struct SequencerContents {
         var tracks = 0
         var noteKeys: [UInt32] = []
