@@ -59,6 +59,42 @@ final class PianoTranscriberUITests: XCTestCase {
         }
     }
 
+    /// The ••• menu's Bar Lines toggle hides and shows the score's bars (the roll's VoiceOver
+    /// value names the current bar while they are shown), also while playing. Needs a saved
+    /// transcription; the first open scores it (up to a minute on the simulator).
+    func testBarLinesToggleHidesAndShowsTheBars() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTDesign", "editor", "-PTRollPosition", "20",
+                                "-PTAutoplay", "YES"]
+        app.launch()
+        let roll = app.otherElements["piano-roll-editor"]
+        XCTAssertTrue(roll.waitForExistence(timeout: 15))
+        func showsBar() -> Bool { (roll.value as? String)?.contains("Bar ") ?? false }
+        func toggle() {
+            app.buttons["More Options"].firstMatch.tap()
+            let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Bar Lines'")).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "Bar Lines in the menu")
+            item.tap()
+        }
+        func wait(until shown: Bool, timeout: TimeInterval) -> Bool {
+            let deadline = Date.now.addingTimeInterval(timeout)
+            while Date.now < deadline {
+                if showsBar() == shown { return true }
+                RunLoop.current.run(until: .now.addingTimeInterval(0.5))
+            }
+            return showsBar() == shown
+        }
+        if !wait(until: true, timeout: 90) {
+            // Hidden by an earlier run: show them.
+            toggle()
+            XCTAssertTrue(wait(until: true, timeout: 90), "the bars arrive")
+        }
+        toggle()
+        XCTAssertTrue(wait(until: false, timeout: 5), "hidden")
+        toggle()
+        XCTAssertTrue(wait(until: true, timeout: 5), "shown again, at once")
+    }
+
     /// Share > PDF shows that the PDF is being made (the share button turns into a progress
     /// indicator, so it cannot be asked for twice), then opens the share sheet with it. Cancel
     /// stops it, and a failure is reported. Needs a saved transcription.

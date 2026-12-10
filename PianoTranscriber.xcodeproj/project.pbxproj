@@ -100,6 +100,7 @@
 		BA41E5000000000000000006 /* ScoreBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000005 /* ScoreBars.swift */; };
 		BA41E5000000000000000008 /* ScoreStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000007 /* ScoreStore.swift */; };
 		BA41E500000000000000000A /* RollBarsSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000009 /* RollBarsSource.swift */; };
+		BA41E500000000000000000C /* RollBarsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000B /* RollBarsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -221,6 +222,7 @@
 		BA41E5000000000000000005 /* ScoreBars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreBars.swift; sourceTree = "<group>"; };
 		BA41E5000000000000000007 /* ScoreStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreStore.swift; sourceTree = "<group>"; };
 		BA41E5000000000000000009 /* RollBarsSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsSource.swift; sourceTree = "<group>"; };
+		BA41E500000000000000000B /* RollBarsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -308,6 +310,7 @@
 		7414BDCD2BF50755003E242C /* PianoTranscriberTests */ = {
 			isa = PBXGroup;
 			children = (
+				BA41E500000000000000000B /* RollBarsTests.swift */,
 				BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */,
 				C0DEC0DE0000000000000076 /* SheetMusicTests.swift */,
 				C0DEC0DE0000000000000090 /* ScoreCorrectionsTests.swift */,
@@ -659,6 +662,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA41E500000000000000000C /* RollBarsTests.swift in Sources */,
 				BA41E5000000000000000002 /* RollBarsMeasurementTests.swift in Sources */,
 				C0DEC0DE0000000000000077 /* SheetMusicTests.swift in Sources */,
 				C0DEC0DE0000000000000091 /* ScoreCorrectionsTests.swift in Sources */,
