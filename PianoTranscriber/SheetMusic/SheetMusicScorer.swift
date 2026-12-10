@@ -2,7 +2,7 @@
 //  SheetMusicScorer.swift
 //  PianoTranscriber
 //
-//  The on-device midi-to-score v0.4.1 pipeline: transcribed notes and pedals → silence trimming →
+//  The on-device midi-to-score v0.4.3 pipeline: transcribed notes and pedals → silence trimming →
 //  Model 1 beat tracker → reconciler → opening-beat prepend → BeatMetre refiner → Model 2 Pass 1 /
 //  Pass 2 (with the lead shift) → coupled durations and voices, key segments, ps13 spelling,
 //  augmented-unison respelling → `ScoreResult` / MusicXML.
@@ -77,7 +77,7 @@ enum SheetMusicProgress: Equatable, Sendable {
 /// What a transcription's note offsets mean (upstream's `offset_semantics`).
 enum NoteOffsets: Sendable, Hashable {
     /// Key-up times; the sustain pedal is only in the pedal intervals (audio-to-midi v0.5.0
-    /// `--finger-release --emit-pedal-cc`, what midi-to-score v0.4.1 is trained for). `offset_semantics = 0.0`.
+    /// `--finger-release --emit-pedal-cc`, what midi-to-score v0.4.3 is trained for). `offset_semantics = 0.0`.
     case keyRelease
     /// Sounding lengths with the sustain pedal folded in (audio-to-midi v0.4.0, `score_midi.py
     /// --sustain-extended`). `offset_semantics = 1.0`.
@@ -702,6 +702,21 @@ struct ScoredSheet: Sendable {
     var evidence: ScoreEvidence
     /// Wall-clock time of this scoring.
     var seconds: Double
+    /// The result as the document draws it: rolled chords snapped to one onset (where a tap on a
+    /// note lands). Its notes keep their recorded onset times.
+    var drawn: ScoreResult
+
+    init(result: ScoreResult, document: String, corrections: ScoreCorrections, sections: [ScoreSection],
+         autoClefs: [Int: [MusicXMLWriter.ClefSegment]], evidence: ScoreEvidence, seconds: Double, drawn: ScoreResult? = nil) {
+        self.result = result
+        self.document = document
+        self.corrections = corrections
+        self.sections = sections
+        self.autoClefs = autoClefs
+        self.evidence = evidence
+        self.seconds = seconds
+        self.drawn = drawn ?? MusicXMLWriter.applyArpeggioDetection(result).result
+    }
 }
 
 /// Runs the scorer off the main thread; loads the models once and falls back to the CPU if
