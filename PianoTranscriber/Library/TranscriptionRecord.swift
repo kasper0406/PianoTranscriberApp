@@ -40,6 +40,15 @@ final class TranscriptionRecord {
     /// The user's sheet music corrections (`ScoreCorrections.encoded()`), nil for none. Optional
     /// so stores written before it existed open unchanged.
     var scoreCorrections: Data?
+    /// The score's printed bars for the piano roll (`StoredScoreBars`), saved so the roll does not
+    /// score again; nil until first computed. Used only while its key matches the scorer build, the
+    /// events and the corrections (otherwise recomputed and replaced). Optional so stores written
+    /// before it existed open unchanged.
+    var scoreBars: Data?
+    /// The scorer's beat tracker output (`StoredScorerBeats`, a few MB), saved so scoring again
+    /// (opening the sheet in a later session, a correction) skips the slowest network; nil until
+    /// first computed, and used only while its key matches. Optional, as `scoreBars`.
+    @Attribute(.externalStorage) var scorerBeats: Data?
 
     var source: TranscriptionSource {
         TranscriptionSource(rawValue: sourceRawValue) ?? .imported

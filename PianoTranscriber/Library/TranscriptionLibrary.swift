@@ -365,7 +365,23 @@ final class TranscriptionLibrary {
         try save()
     }
 
-    /// Deletes the record and its audio file.
+    /// Stores the score's bars (`StoredScoreBars`) with the record, replacing any. Not for a
+    /// deleted record. Writes only when the bytes change.
+    func saveScoreBars(_ data: Data, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil, record.scoreBars != data else { return }
+        record.scoreBars = data
+        try save()
+    }
+
+    /// Stores the scorer's beat tracker output (`StoredScorerBeats`) with the record, replacing any.
+    /// Not for a deleted record.
+    func saveScorerBeats(_ data: Data, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil else { return }
+        record.scorerBeats = data
+        try save()
+    }
+
+    /// Deletes the record and its audio file (and with the record what was saved of its score).
     func delete(_ record: TranscriptionRecord) throws {
         let audioURL = audioURL(for: record)
         modelContext.delete(record)

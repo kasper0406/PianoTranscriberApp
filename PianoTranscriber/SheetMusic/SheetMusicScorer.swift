@@ -744,7 +744,7 @@ actor SheetMusicEngine {
     private var calibration: ScorerCalibration?
     /// Model 1 output for the transcription scored last (by `Transcription.id` and the offset
     /// semantics it was scored with, which the frame features carry).
-    private var beats: (transcription: UUID, offsets: NoteOffsets, beats: SheetMusicPipeline.FoundBeats)?
+    var beats: (transcription: UUID, offsets: NoteOffsets, beats: SheetMusicPipeline.FoundBeats)?
     private(set) var lastTimings: Timings?
 
     init(computeUnits: MLComputeUnits = SheetMusicEngine.defaultComputeUnits) {
