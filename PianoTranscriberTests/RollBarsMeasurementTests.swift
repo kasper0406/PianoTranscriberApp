@@ -8,6 +8,7 @@
 //  `TEST_RUNNER_PT_MEASURE_PIECES` (a directory of `TranscriptionEvents` plists).
 //
 
+import SwiftUI
 import XCTest
 import Darwin
 @testable import PianoTranscriber
@@ -288,4 +289,103 @@ final class RollBarsMeasurementTests: XCTestCase {
     private func f(_ x: Double) -> String { String(format: "%.3f", x) }
     private func f1(_ x: Double) -> String { String(format: "%.1f", x) }
     private func kb(_ n: Int) -> String { String(format: "%.0fKB", Double(n) / 1024) }
+
+    // MARK: - Saving and drawing
+
+    /// For each library piece: blob sizes and encode/decode times of what is saved, scoring time
+    /// cold, from the saved beat tracker output, and with it in memory (a correction); then the
+    /// time to render a frame of each design while playing, with and without the bars.
+    @MainActor
+    func testMeasureStoreAndDrawCosts() async throws {
+        try XCTSkipUnless(enabled, "set TEST_RUNNER_PT_MEASURE_BARS=1")
+        var lines: [String] = []
+        func log(_ s: String) { lines.append(s) }
+        guard let dir = ProcessInfo.processInfo.environment["PT_MEASURE_PIECES"] else { throw XCTSkip("no pieces") }
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.hasSuffix(".plist") }.sorted()
+        for file in files {
+            let eventsData = try Data(contentsOf: URL(filePath: dir).appending(path: file))
+            let events = try TranscriptionEvents.decode(eventsData)
+            let t = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: events.notes, pedals: events.pedals, noteEnd: events.noteEnd)
+            let offsets = SheetMusicPipeline.noteOffsets(for: t.noteEnd)
+            let key = ScoreStoreKey.beats(eventsData: eventsData)
+            var tKey = 0.0
+            _ = Self.time { _ = ScoreStoreKey.scorerFingerprint }
+            tKey = Self.time { _ = ScoreStoreKey.bars(eventsData: eventsData, corrections: ScoreCorrections()) }
+
+            let cold = SheetMusicEngine(computeUnits: .cpuOnly)
+            var started = ContinuousClock.now
+            let first = try await cold.bars(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(), storedBeats: nil, beatsKey: key)
+            let tCold = (ContinuousClock.now - started).seconds
+            let beats = try XCTUnwrap(first.beatsToStore)
+            var beatsData = Data()
+            let tEncode = try Self.time { beatsData = try beats.encoded() }
+            var decoded: StoredScorerBeats?
+            let tDecode = Self.time { decoded = StoredScorerBeats.decode(beatsData, key: key) }
+            var barsData = Data()
+            let tBarsEncode = try Self.time { barsData = try StoredScoreBars(key: key, bars: first.bars).encoded() }
+            let tBarsDecode = Self.time { _ = StoredScoreBars.bars(from: barsData, key: key) }
+            let lz = (try? (beatsData as NSData).compressed(using: .lzfse) as Data)?.count ?? -1
+
+            let warm = SheetMusicEngine(computeUnits: .cpuOnly)
+            started = ContinuousClock.now
+            let second = try await warm.bars(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(), storedBeats: decoded, beatsKey: key)
+            let tRestored = (ContinuousClock.now - started).seconds
+            XCTAssertEqual(second.bars, first.bars)
+            var c = ScoreCorrections()
+            c.sections = [.init(start: 0, pins: .init(beatScale: 0.5))]
+            started = ContinuousClock.now
+            _ = try await warm.sheet(for: t, noteOffsets: offsets, title: file, corrections: c, progress: { _ in })
+            let tCorrection = (ContinuousClock.now - started).seconds
+            log("\(file): notes \(t.notes.count), bars \(first.bars.bars.count); key \(f(tKey * 1000)) ms; beats blob \(kb(beatsData.count)) (lzfse \(kb(lz))), encode \(f(tEncode * 1000)) ms, decode+check \(f(tDecode * 1000)) ms; bars blob \(kb(barsData.count)), encode \(f(tBarsEncode * 1000)) ms, decode+check \(f(tBarsDecode * 1000)) ms; bars cold \(f(tCold)) s, from saved beats \(f(tRestored)) s, then a correction \(f(tCorrection)) s")
+
+            // Drawing while playing.
+            let playback = RollPlayback()
+            try playback.load(t, on: MeasureSilentEngine(duration: t.notes.last.map { $0.offset + 1 } ?? 10))
+            for (id, size) in [(RollDesignID.waterfall, CGSize(width: 1032, height: 1376)), (.editor, CGSize(width: 1376, height: 1032)),
+                               (.waterfall, CGSize(width: 402, height: 874)), (.editor, CGSize(width: 874, height: 402))] {
+                let design = id.makeDesign(playback: playback)
+                var results: [String] = []
+                for withBars in [false, true] {
+                    var drawTotal = 0.0, frameTotal = 0.0
+                    let frames = 240
+                    for i in 0..<frames {
+                        let position = 60 + Double(i) / 60
+                        playback.seek(to: position)
+                        let content = Canvas { context, canvasSize in
+                            var frame = RollFrame(size: canvasSize, occupiedInsets: EdgeInsets(top: 60, leading: 0, bottom: 90, trailing: 0),
+                                                  position: position, isPlaying: true, time: Double(i) / 60,
+                                                  palette: RollPalette.resolve(.light), reduceMotion: true, labelSize: 11)
+                            frame.bars = withBars ? first.bars : nil
+                            let t0 = ContinuousClock.now
+                            design.draw(in: &context, frame: frame)
+                            drawTotal += (ContinuousClock.now - t0).seconds
+                        }
+                        .frame(width: size.width, height: size.height)
+                        let t0 = ContinuousClock.now
+                        let renderer = ImageRenderer(content: content)
+                        _ = renderer.cgImage
+                        frameTotal += (ContinuousClock.now - t0).seconds
+                    }
+                    results.append("\(withBars ? "with" : "without") bars: draw \(f(drawTotal / Double(frames) * 1000)) ms, render \(f(frameTotal / Double(frames) * 1000)) ms")
+                }
+                log("  \(id.rawValue) \(Int(size.width))x\(Int(size.height)): " + results.joined(separator: "; "))
+            }
+        }
+        let out = URL(filePath: ProcessInfo.processInfo.environment["PT_MEASURE_OUT"] ?? NSTemporaryDirectory()).appending(path: "roll-bars-store-draw.txt")
+        try lines.joined(separator: "\n").write(to: out, atomically: true, encoding: .utf8)
+    }
+}
+
+@MainActor
+private final class MeasureSilentEngine: PlaybackEngine {
+    weak var transport: PlaybackTransport?
+    var isPlaying = false
+    var originalAudioDuration: Double
+    var playbackPosition: TimeInterval = 0
+    var outputLatency: TimeInterval = 0
+    init(duration: Double) { originalAudioDuration = duration }
+    func stage(_ transcription: Transcription) throws {}
+    func play() throws { isPlaying = true }
+    func pause() { isPlaying = false }
+    func setPlaybackTime(_ time: TimeInterval) { playbackPosition = time }
 }
