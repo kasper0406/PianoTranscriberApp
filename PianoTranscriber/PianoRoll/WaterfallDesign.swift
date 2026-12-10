@@ -32,6 +32,10 @@ struct WaterfallStyle: Sendable {
     let whiteKey: Gradient
     let blackKey: Gradient
     let pedalHaze: Gradient
+    /// The score's bar lines, beat lines and bar numbers: faint, under the notes.
+    let barLine: Color
+    let beatLine: Color
+    let barNumber: Color
 
     static let light = WaterfallStyle(palette: .light)
     static let dark = WaterfallStyle(palette: .dark)
@@ -65,6 +69,9 @@ struct WaterfallStyle: Sendable {
         whiteKey = Gradient(colors: [tokens.whiteKey.color, tokens.whiteKey2.color])
         blackKey = Gradient(colors: [tokens.blackKey.color, tokens.blackKey2.color])
         pedalHaze = Gradient(colors: [tokens.pedal.withOpacity(0).color, tokens.pedal.withOpacity(dark ? 0.22 : 0.16).color])
+        barLine = tokens.octaveLine.withOpacity(0.2).color
+        beatLine = tokens.secondLine.withOpacity(tokens.secondLine.opacity * 1.6).color
+        barNumber = tokens.octaveLine.withOpacity(dark ? 0.8 : 0.75).color
     }
 
     static func resolve(_ palette: RollPalette) -> WaterfallStyle {
@@ -294,13 +301,18 @@ final class WaterfallDesign: RollDesign {
             accentContext.opacity = 0.4
             accentContext.fill(Path(CGRect(x: middleCLine - 0.5, y: 0, width: 1, height: top)), with: .color(tokens.accent.color))
         }
-        var seconds = Path()
-        var second = position.rounded(.up)
-        while second < topTime {
-            seconds.addRect(CGRect(x: 0, y: y(second), width: width, height: 0.5))
-            second += 1
+        if let bars = frame.bars, !bars.isEmpty {
+            // The score's bars replace the one-per-second lines.
+            drawBars(bars, in: &context, frame: frame, current: current, topTime: topTime, style: style)
+        } else {
+            var seconds = Path()
+            var second = position.rounded(.up)
+            while second < topTime {
+                seconds.addRect(CGRect(x: 0, y: y(second), width: width, height: 0.5))
+                second += 1
+            }
+            context.fill(seconds, with: .color(tokens.secondLine.color))
         }
-        context.fill(seconds, with: .color(tokens.secondLine.color))
 
         // Upcoming pedal presses run down both edges of the fitted range.
         let pedals = model.pedals
@@ -471,6 +483,51 @@ final class WaterfallDesign: RollDesign {
         drawLocator(in: &context, locator: current.locator, style: style)
 
         publishAnimating(!fitter.isSettled || locatorExpansion != target)
+    }
+
+    /// Bar lines across the lanes, lighter beat lines between them, and bar numbers at the left
+    /// of the fitted range (thinned out when bars are close), all above the keys and under the
+    /// notes. A time signature is written beside the number where it changes.
+    private func drawBars(_ bars: ScoreBars, in context: inout GraphicsContext, frame: RollFrame, current: WaterfallLayout,
+                          topTime: Double, style: WaterfallStyle) {
+        let position = frame.position
+        let top = current.top
+        let pixelsPerSecond = current.pixelsPerSecond
+        let width = frame.size.width
+        func y(_ time: Double) -> CGFloat { top - CGFloat(time - position) * pixelsPerSecond }
+        var barLines = Path()
+        var beatLines = Path()
+        var first: Int?
+        bars.forEachBar(from: position, to: topTime) { index, bar in
+            if first == nil { first = index }
+            if !bar.isPickup, bar.start >= position, bar.start < topTime {
+                barLines.addRect(CGRect(x: 0, y: y(bar.start) - 0.5, width: width, height: 1))
+            }
+            for beat in bar.beats where beat > position && beat < topTime && beat > bar.start + 1e-6 {
+                beatLines.addRect(CGRect(x: 0, y: y(beat) - 0.25, width: width, height: 0.5))
+            }
+        }
+        // The end of the last bar.
+        if let last = bars.bars.last, last.end >= position, last.end < topTime {
+            barLines.addRect(CGRect(x: 0, y: y(last.end) - 0.5, width: width, height: 1))
+        }
+        var lines = context
+        lines.opacity = frame.barsOpacity
+        lines.fill(beatLines, with: .color(style.beatLine))
+        lines.fill(barLines, with: .color(style.barLine))
+
+        guard let first else { return }
+        let fontSize = max(10, frame.labelSize)
+        let stride = RollBarLines.numberStride(barSpacing: CGFloat(RollBarLines.typicalBarLength(bars, near: first)) * pixelsPerSecond,
+                                           minimumSpacing: fontSize * 2.6)
+        let x = frame.contentRect.minX + 12
+        bars.forEachBar(from: position, to: topTime) { index, bar in
+            guard !bar.isPickup, bar.start >= position, RollBarLines.isNumbered(bar, stride: stride) else { return }
+            let lineY = y(bar.start)
+            guard lineY - fontSize * 1.3 > 0 else { return }
+            lines.draw(RollBarLines.label(bar, showsTimeSignature: bars.showsTimeSignature(at: index), size: fontSize)
+                .foregroundStyle(style.barNumber), at: CGPoint(x: x, y: lineY - 2), anchor: .bottomLeading)
+        }
     }
 
     private func drawKeys(in context: inout GraphicsContext, keyboard: KeyboardGeometry, visibleKeys: ClosedRange<Int>,

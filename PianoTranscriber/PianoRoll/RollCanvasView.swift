@@ -12,7 +12,12 @@ import SwiftUI
 struct RollCanvasView: View {
     let playback: RollPlayback
     let design: any RollDesign
+    /// The printed score's bars, if known (nil: none to draw).
+    var bars: RollBarsSource? = nil
 
+    @AppStorage(RollBarsSource.visibilityKey) private var showsBarLines = true
+    /// True for the moment newly arrived bars fade in, so a paused roll keeps drawing.
+    @State private var isFadingInBars = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .caption2) private var scaledLabelSize: CGFloat = 11
@@ -100,20 +105,40 @@ struct RollCanvasView: View {
     private func canvas(insets: EdgeInsets) -> some View {
         // Reading these here (not only inside the Canvas closure) makes the view update when
         // the position is moved while paused, even though the timeline is paused.
-        let paused = !(playback.isMoving || design.needsAnimationFrames)
+        let paused = !(playback.isMoving || design.needsAnimationFrames || isFadingInBars)
         let palette = RollPalette.resolve(colorScheme)
         let labelSize = min(scaledLabelSize, Self.maximumLabelSize)
         let reduceMotion = reduceMotion
+        let shownBars = shownBars
+        let barsArrival = bars?.arrivalTime ?? 0
         return TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
             let position = playback.position
             let isPlaying = playback.isPlaying
             let time = timeline.date.timeIntervalSinceReferenceDate
             Canvas { context, size in
-                let frame = RollFrame(size: size, occupiedInsets: insets, position: position, isPlaying: isPlaying,
+                var frame = RollFrame(size: size, occupiedInsets: insets, position: position, isPlaying: isPlaying,
                                       time: time, palette: palette, reduceMotion: reduceMotion, labelSize: labelSize)
+                frame.bars = shownBars
+                frame.barsOpacity = reduceMotion ? 1 : min(1, max(0, (time - barsArrival) / Self.barsFadeDuration))
                 design.draw(in: &context, frame: frame)
             }
         }
+        .onChange(of: barsArrival) {
+            guard !reduceMotion else { return }
+            isFadingInBars = true
+            Task {
+                try? await Task.sleep(for: .seconds(Self.barsFadeDuration + 0.05))
+                isFadingInBars = false
+            }
+        }
+    }
+
+    private static let barsFadeDuration = 0.4
+
+    /// The bars the design draws: nil when the user hides them or the design has none.
+    private var shownBars: ScoreBars? {
+        guard showsBarLines, design.id.showsBarLines, let bars = bars?.bars, !bars.isEmpty else { return nil }
+        return bars
     }
 
     // MARK: - Gestures
@@ -149,6 +174,9 @@ struct RollCanvasView: View {
         if !sounding.isEmpty {
             let names = sounding.prefix(6).map { PianoKeys.name($0.key) }.joined(separator: ", ")
             parts.append(String(localized: "Playing \(names)"))
+        }
+        if let bar = shownBars?.bar(at: position) {
+            parts.append(bar.isPickup ? String(localized: "Pickup bar") : String(localized: "Bar \(bar.number)"))
         }
         if let summary = design.accessibilitySummary {
             parts.append(summary)

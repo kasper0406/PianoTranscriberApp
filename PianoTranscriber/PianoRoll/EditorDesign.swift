@@ -314,6 +314,10 @@ struct EditorStyle: Sendable {
     let notes: HandRamps
     let soundingNotes: HandRamps
     let shadow: Color
+    /// The score's bar lines, beat lines and bar numbers: faint, under the notes.
+    let barLine: Color
+    let beatLine: Color
+    let barNumber: Color
 
     static let light = EditorStyle(palette: .light)
     static let dark = EditorStyle(palette: .dark)
@@ -324,6 +328,9 @@ struct EditorStyle: Sendable {
         notes = tokens.hands
         soundingNotes = tokens.hands.mixed(with: isDark ? .white : .black, amount: isDark ? 0.35 : 0.2)
         shadow = palette.chrome.shadow.color
+        barLine = tokens.gridStrong.withOpacity(0.2).color
+        beatLine = tokens.grid.withOpacity(isDark ? 0.06 : 0.07).color
+        barNumber = tokens.text.color
     }
 
     static func resolve(_ palette: RollPalette) -> EditorStyle { palette.isDark ? dark : light }
@@ -477,21 +484,26 @@ final class EditorDesign: RollDesign {
             accent.fill(Path(middleC), with: .color(tokens.accent.color))
         }
         let grid = EditorTimeGrid(pixelsPerSecond: pixelsPerSecond, labelSpacing: max(64, frame.labelSize * 6))
-        var minorLines = Path()
-        var majorLines = Path()
-        var tick = Int((times.lowerBound / grid.minor).rounded(.up))
-        let lastTick = Int((times.upperBound / grid.minor).rounded(.down))
-        while tick <= lastTick {
-            let x = viewport.x(Double(tick) * grid.minor)
-            if tick % grid.ratio == 0 {
-                majorLines.addRect(CGRect(x: x, y: roll.minY, width: 0.5, height: roll.height))
-            } else {
-                minorLines.addRect(CGRect(x: x, y: roll.minY, width: 0.5, height: roll.height))
+        if let bars = frame.bars, !bars.isEmpty {
+            // The score's bars replace the seconds grid in the roll (the ruler keeps the seconds).
+            drawBars(bars, in: &rollContext, frame: frame, viewport: viewport, style: style)
+        } else {
+            var minorLines = Path()
+            var majorLines = Path()
+            var tick = Int((times.lowerBound / grid.minor).rounded(.up))
+            let lastTick = Int((times.upperBound / grid.minor).rounded(.down))
+            while tick <= lastTick {
+                let x = viewport.x(Double(tick) * grid.minor)
+                if tick % grid.ratio == 0 {
+                    majorLines.addRect(CGRect(x: x, y: roll.minY, width: 0.5, height: roll.height))
+                } else {
+                    minorLines.addRect(CGRect(x: x, y: roll.minY, width: 0.5, height: roll.height))
+                }
+                tick += 1
             }
-            tick += 1
+            rollContext.fill(minorLines, with: .color(tokens.grid.color))
+            rollContext.fill(majorLines, with: .color(tokens.gridStrong.color))
         }
-        rollContext.fill(minorLines, with: .color(tokens.grid.color))
-        rollContext.fill(majorLines, with: .color(tokens.gridStrong.color))
 
         // Notes. What is held at the playhead is collected before the pitch cull, so the gutter
         // and the locator show it even when its row is scrolled away.
@@ -561,6 +573,46 @@ final class EditorDesign: RollDesign {
         }
 
         gate.publish(false)
+    }
+
+    /// Bar lines down the roll, lighter beat lines between them, and bar numbers along its top edge
+    /// (thinned out when bars are narrow), under the notes. A time signature is written beside the
+    /// number where it changes.
+    private func drawBars(_ bars: ScoreBars, in context: inout GraphicsContext, frame: RollFrame, viewport: EditorViewport,
+                          style: EditorStyle) {
+        let roll = viewport.roll
+        let times = viewport.visibleTimes
+        var barLines = Path()
+        var beatLines = Path()
+        var first: Int?
+        bars.forEachBar(from: times.lowerBound, to: times.upperBound) { index, bar in
+            if first == nil { first = index }
+            if !bar.isPickup {
+                barLines.addRect(CGRect(x: viewport.x(bar.start) - 0.5, y: roll.minY, width: 1, height: roll.height))
+            }
+            for beat in bar.beats where beat > bar.start + 1e-6 && times.contains(beat) {
+                beatLines.addRect(CGRect(x: viewport.x(beat) - 0.25, y: roll.minY, width: 0.5, height: roll.height))
+            }
+        }
+        if let last = bars.bars.last, times.contains(last.end) {
+            barLines.addRect(CGRect(x: viewport.x(last.end) - 0.5, y: roll.minY, width: 1, height: roll.height))
+        }
+        var lines = context
+        lines.opacity = frame.barsOpacity
+        lines.fill(beatLines, with: .color(style.beatLine))
+        lines.fill(barLines, with: .color(style.barLine))
+
+        guard let first else { return }
+        let fontSize = max(9, frame.labelSize - 1)
+        let stride = RollBarLines.numberStride(barSpacing: CGFloat(RollBarLines.typicalBarLength(bars, near: first)) * viewport.pixelsPerSecond,
+                                           minimumSpacing: fontSize * 3.2)
+        bars.forEachBar(from: times.lowerBound - 5, to: times.upperBound) { index, bar in
+            guard !bar.isPickup, RollBarLines.isNumbered(bar, stride: stride) else { return }
+            let x = viewport.x(bar.start) + 3
+            guard x < roll.maxX - 4 else { return }
+            lines.draw(RollBarLines.label(bar, showsTimeSignature: bars.showsTimeSignature(at: index), size: fontSize)
+                .foregroundStyle(style.barNumber), at: CGPoint(x: x, y: roll.minY + 2), anchor: .topLeading)
+        }
     }
 
     /// Rows, bands and gutter keys depend only on the layout and the pitch window.

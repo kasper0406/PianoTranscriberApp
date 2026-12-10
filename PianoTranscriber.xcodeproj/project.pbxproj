@@ -96,8 +96,10 @@
 		C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */; };
 		E3A70E0E0000000000000007 /* ModelledPianoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000006 /* ModelledPianoTests.swift */; };
 		BA41E5000000000000000002 /* RollBarsMeasurementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */; };
+		BA41E5000000000000000004 /* RollBarLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000003 /* RollBarLines.swift */; };
 		BA41E5000000000000000006 /* ScoreBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000005 /* ScoreBars.swift */; };
 		BA41E5000000000000000008 /* ScoreStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000007 /* ScoreStore.swift */; };
+		BA41E500000000000000000A /* RollBarsSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000009 /* RollBarsSource.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -215,8 +217,10 @@
 		C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLLayout.swift; sourceTree = "<group>"; };
 		E3A70E0E0000000000000006 /* ModelledPianoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelledPianoTests.swift; sourceTree = "<group>"; };
 		BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsMeasurementTests.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000003 /* RollBarLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarLines.swift; sourceTree = "<group>"; };
 		BA41E5000000000000000005 /* ScoreBars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreBars.swift; sourceTree = "<group>"; };
 		BA41E5000000000000000007 /* ScoreStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreStore.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000009 /* RollBarsSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsSource.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -375,6 +379,8 @@
 		7468210A2C0600DD00CB4015 /* PianoRoll */ = {
 			isa = PBXGroup;
 			children = (
+				BA41E5000000000000000009 /* RollBarsSource.swift */,
+				BA41E5000000000000000003 /* RollBarLines.swift */,
 				7468210F2C06095F00CB4015 /* PianoRollView.swift */,
 				C0DEC0DE0000000000000023 /* PlaybackClock.swift */,
 				C0DEC0DE0000000000000025 /* RollPlayback.swift */,
@@ -576,8 +582,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA41E500000000000000000A /* RollBarsSource.swift in Sources */,
 				BA41E5000000000000000008 /* ScoreStore.swift in Sources */,
 				BA41E5000000000000000006 /* ScoreBars.swift in Sources */,
+				BA41E5000000000000000004 /* RollBarLines.swift in Sources */,
 				C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */,
 				C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */,
 				C0DEC0DE0000000000000085 /* BeatMetre.swift in Sources */,

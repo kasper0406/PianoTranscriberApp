@@ -44,6 +44,7 @@ struct RollTransportBar: View {
     let design: any RollDesign
     @Binding var audioSelection: AudioSelector
     @Binding var designSelection: RollDesignID
+    @AppStorage(RollBarsSource.visibilityKey) private var showsBarLines = true
     /// One 44 pt line for the navigation bar row (landscape iPhone) instead of the taller capsule.
     var isSlim = false
 
@@ -206,10 +207,12 @@ struct RollTransportBar: View {
                 isSlim: isSlim,
                 sections: design.accessorySections,
                 audioSelection: audioSelection,
-                designSelection: designSelection
+                designSelection: designSelection,
+                barLines: design.id.showsBarLines ? showsBarLines : nil
             ),
             setAudio: { audioSelection = $0 },
             setDesign: { designSelection = $0 },
+            setBarLines: { showsBarLines = $0 },
             selectOption: { sectionID, optionID in
                 design.accessorySections.first { $0.id == sectionID }?.select(optionID)
             }
@@ -251,11 +254,14 @@ struct TransportMoreMenu: View, Equatable {
         var audioSelection: AudioSelector
         var designSelection: RollDesignID
         var designs: [RollDesignID] = RollDesignID.available
+        /// Whether the score's bar lines are shown; nil where the design has none.
+        var barLines: Bool?
     }
 
     nonisolated let model: Model
     let setAudio: @MainActor (AudioSelector) -> Void
     let setDesign: @MainActor (RollDesignID) -> Void
+    var setBarLines: @MainActor (Bool) -> Void = { _ in }
     let selectOption: @MainActor (_ sectionID: String, _ optionID: String) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.model == rhs.model }
@@ -284,6 +290,12 @@ struct TransportMoreMenu: View, Equatable {
                 } header: {
                     Text(section.title)
                 }
+            }
+            if let barLines = model.barLines {
+                Toggle(isOn: Binding(get: { barLines }, set: setBarLines)) {
+                    Label("Bar Lines", systemImage: "grid")
+                }
+                .accessibilityIdentifier("bar-lines-toggle")
             }
             if model.designs.count > 1 {
                 Picker("Design", selection: Binding(get: { model.designSelection }, set: setDesign)) {

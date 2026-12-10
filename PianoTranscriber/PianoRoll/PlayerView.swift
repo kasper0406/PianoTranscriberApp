@@ -25,6 +25,9 @@ struct PlayerView: View {
     @State private var playbackError: String?
     @State private var renaming: TranscriptionRecord?
     @State private var showsSheetMusic = false
+    @State private var bars = RollBarsSource()
+    @AppStorage(RollBarsSource.visibilityKey) private var showsBarLines = true
+    @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
     @Environment(\.dismiss) private var dismiss
 
     /// False once the record has been deleted (e.g. a swipe-delete racing the push to this
@@ -46,7 +49,8 @@ struct PlayerView: View {
     private var content: some View {
         Group {
             if let transcription {
-                PianoRollView(transcription: transcription, title: record.title, audioManager: audioManager, playback: playback)
+                PianoRollView(transcription: transcription, title: record.title, audioManager: audioManager, playback: playback,
+                              bars: bars)
             } else if let loadError {
                 ContentUnavailableView("Can't Open Transcription", systemImage: "exclamationmark.triangle", description: Text(loadError))
             } else {
@@ -92,6 +96,16 @@ struct PlayerView: View {
         .task {
             await load()
         }
+        // The bars for the roll, while it shows them: again on coming back (a correction made in
+        // the sheet changes them). Leaving the roll (the sheet pushed, the player closed) cancels it.
+        .task(id: barsTaskID) {
+            await updateBars()
+        }
+        .onChange(of: showsSheetMusic) { _, shows in
+            guard shows, let transcription, isRecordAvailable else { return }
+            RollBarsSource.prepareSheet(transcription: transcription, eventsData: record.eventsData,
+                                        storedBeats: record.scorerBeats)
+        }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             if !isRecordAvailable {
                 playback.pause()
@@ -125,6 +139,30 @@ struct PlayerView: View {
         } catch {
             playbackError = error.localizedDescription
         }
+    }
+
+    private struct BarsTaskID: Equatable {
+        var transcription: UUID?
+        var corrections: Data?
+        var isShown: Bool
+    }
+
+    private var barsTaskID: BarsTaskID {
+        let shown = showsBarLines && RollDesignID.resolved(storedDesign).showsBarLines && !(transcription?.notes.isEmpty ?? true)
+        return BarsTaskID(transcription: transcription?.id, corrections: isRecordAvailable ? record.scoreCorrections : nil,
+                          isShown: shown)
+    }
+
+    private func updateBars() async {
+        guard barsTaskID.isShown, let transcription, isRecordAvailable else { return }
+        let request = RollBarsSource.Request(transcription: transcription, title: record.title, eventsData: record.eventsData,
+                                             corrections: record.scoreCorrections, storedBars: record.scoreBars)
+        let record = record
+        let library = library
+        await bars.update(request, storage: RollBarsSource.Storage(
+            loadBeats: { record.isDeleted || record.modelContext == nil ? nil : record.scorerBeats },
+            saveBars: { try? library.saveScoreBars($0, for: record) },
+            saveBeats: { try? library.saveScorerBeats($0, for: record) }))
     }
 
     private func load() async {
