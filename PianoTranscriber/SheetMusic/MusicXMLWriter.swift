@@ -2114,6 +2114,9 @@ enum MusicXMLWriter {
         var dynamics: [ScoreDynamics.DynamicEvent]
         var wedges: [ScoreDynamics.WedgeEvent]
         var ottava: [ScoreOttava.Span]
+        /// "arp." cues (measure, onset, staff) for rolls across voices, whose `<arpeggiate>` marks
+        /// `reconcileArpeggios` has taken off the records.
+        var arpeggioText: [(Int, Int, Int)]
     }
 
     static func plan(_ input: ScoreResult, clefSegments explicitClefs: [Int: [ClefSegment]] = [:], autoClefs: Bool = true,
@@ -2152,8 +2155,12 @@ enum MusicXMLWriter {
         let (dynamics, wedges) = ScoreDynamics.estimate(result.notes, layout: layout)
         let ottava = ScoreOttava.estimate(reconciledQNotes(printed.records, printed.graces, layout: layout),
                                           clefSegments: resolvedClefs, layout: layout)
+        // The last changes to the records (classes, shared with the plan): after this the plan is final
+        // and `buildTree(_:)` only reads it, so a plan can be written more than once.
+        assignAccidentals(printed.records, layout: layout, keyByMeasure: keyByMeasure, graces: printed.graces, ottavaSpans: ottava)
+        let arpeggioText = reconcileArpeggios(printed.records)
         return ScorePlan(printed: printed, resolvedClefs: resolvedClefs, keyByMeasure: keyByMeasure, clefByMeasure: clefByMeasure,
-                         dynamics: dynamics, wedges: wedges, ottava: ottava)
+                         dynamics: dynamics, wedges: wedges, ottava: ottava, arpeggioText: arpeggioText)
     }
 
     /// `build_musicxml_tree(result, auto_clefs, detect_repeats=False, tidy_micro_rests)` with dynamics,
@@ -2187,8 +2194,7 @@ enum MusicXMLWriter {
             pedalEvents[mOff, default: []].append((relOff, "stop"))
         }
 
-        assignAccidentals(records, layout: layout, keyByMeasure: keyByMeasure, graces: graces, ottavaSpans: ottava)
-        let arpeggioText = reconcileArpeggios(records)
+        let arpeggioText = plan.arpeggioText
         let schedule = scheduleDirections(layout: layout, records: records, graces: graces,
                                           pedalEvents: pedalEvents.sorted { $0.key < $1.key }.map { ($0.key, $0.value) },
                                           dynamics: dynamics, wedges: wedges, ottava: ottava, arpeggioText: arpeggioText)
@@ -2435,7 +2441,14 @@ enum MusicXMLWriter {
     static func document(for result: ScoreResult, clefSegments: [Int: [ClefSegment]]?, autoClefs: Bool = true,
                          simplify: ScoreSimplify.Mode? = nil) throws -> String {
         // Validated against the printed (rolled-chord-snapped, simplified) layout, as `build_musicxml_tree` does.
-        let printed = printedRecords(result, simplify: simplify.map(ScoreSimplify.Config.preset))
+        try document(printed: printedRecords(result, simplify: simplify.map(ScoreSimplify.Config.preset)),
+                     clefSegments: clefSegments, autoClefs: autoClefs)
+    }
+
+    /// The document from records `printedRecords` prepared, for a caller that also estimates clefs or
+    /// counts the drawn bars from them (one rolled-chord detection instead of one per use). This call
+    /// finishes the records (spelling, roll marks): prepare them again for another document.
+    static func document(printed: PrintedRecords, clefSegments: [Int: [ClefSegment]]?, autoClefs: Bool = true) throws -> String {
         let explicit = try validatedClefSegments(clefSegments, numBars: printed.layout.lastMeasure)
         return header + buildTree(plan(printed, clefSegments: explicit, autoClefs: autoClefs)).serialized() + "\n"
     }

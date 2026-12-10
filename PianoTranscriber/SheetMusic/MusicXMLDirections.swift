@@ -782,6 +782,12 @@ extension MusicXMLWriter {
                 }
             }
         }
+        // Python's final order (ids are unique, so the key is total).
+        out.sort { a, b in
+            (a.onsetQuarter, a.isGrace ? 0 : 1, a.pitch, a.staff, a.voice) != (b.onsetQuarter, b.isGrace ? 0 : 1, b.pitch, b.staff, b.voice)
+                ? (a.onsetQuarter, a.isGrace ? 0 : 1, a.pitch, a.staff, a.voice) < (b.onsetQuarter, b.isGrace ? 0 : 1, b.pitch, b.staff, b.voice)
+                : a.id < b.id
+        }
         return out
     }
 

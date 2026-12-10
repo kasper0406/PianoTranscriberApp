@@ -671,11 +671,10 @@ enum ScoreDynamics {
         let dir = lvl > prevLvl ? 1.0 : -1.0
         let cPrev = centers[prevLvl], cNew = centers[lvl]
         let vs = seq.map(\.blend)
-        // `sum()` of numpy float64 scalars adds left to right.
+        // `sum()` of numpy float64 scalars adds left to right; each scalar `** 2` is libm's `pow`.
         var mseDefault = 0.0
         for (k, rec) in seq.enumerated() {
-            let d = vs[k] - (rec.on < defaultG ? cPrev : cNew)
-            mseDefault += d * d
+            mseDefault += pySquare(vs[k] - (rec.on < defaultG ? cPrev : cNew))
         }
         var bestSplit = -1
         var bestKey: (Double, Int, Int)?
@@ -703,7 +702,7 @@ enum ScoreDynamics {
         if abs(postMed - cNew) >= abs(postMed - cPrev) { return defaultG }
         let localJump = dir * (vs[bestSplit] - vs[bestSplit - 1])
         if localJump < pyMax(12.0, 0.55 * totalStep) { return defaultG }
-        if best.0 >= mseDefault - 0.5 * (totalStep * totalStep) { return defaultG }
+        if best.0 >= mseDefault - 0.5 * pySquare(totalStep) { return defaultG }
         return candG
     }
 

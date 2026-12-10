@@ -90,6 +90,16 @@ func numpyClip<T: FloatingPoint>(_ x: T, _ lo: T, _ hi: T) -> T {
     x < lo ? lo : (x > hi ? hi : x)
 }
 
+/// Python's `x ** 2` on a float or a numpy float64 scalar: C `pow(x, 2.0)`, which Darwin's libm does not
+/// always round as `x * x` (about 1 value in 750 differs in the last bit). numpy arrays square exactly
+/// (`array ** 2` is `np.square`), so this is only for scalar `** 2`. Kept from the optimiser, which
+/// would turn `pow(x, 2)` into `x * x`.
+@_optimize(none)
+func pyPow(_ x: Double, _ y: Double) -> Double { Foundation.pow(x, y) }
+
+/// `x ** 2` for a Python float (see `pyPow`).
+func pySquare(_ x: Double) -> Double { pyPow(x, 2) }
+
 /// `np.median` of a float64 array.
 func numpyMedian(_ values: [Double]) -> Double {
     let sorted = values.sorted()
