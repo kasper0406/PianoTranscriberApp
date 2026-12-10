@@ -554,7 +554,7 @@ final class EditorDesign: RollDesign {
 
         drawGutter(in: &context, layout: layout, viewport: viewport, rows: rows, style: style, labelSize: frame.labelSize)
         drawLanes(in: &context, layout: layout, viewport: viewport, model: model, style: style, labelSize: frame.labelSize)
-        drawRuler(in: &context, layout: layout, viewport: viewport, grid: grid, style: style, labelSize: frame.labelSize)
+        drawRuler(in: &context, layout: layout, viewport: viewport, grid: grid, style: style, frame: frame)
         drawOverview(in: &context, layout: layout, viewport: viewport, model: model, style: style, palette: frame.palette)
 
         // Playhead.
@@ -584,9 +584,7 @@ final class EditorDesign: RollDesign {
         let times = viewport.visibleTimes
         var barLines = Path()
         var beatLines = Path()
-        var first: Int?
-        bars.forEachBar(from: times.lowerBound, to: times.upperBound) { index, bar in
-            if first == nil { first = index }
+        bars.forEachBar(from: times.lowerBound, to: times.upperBound) { _, bar in
             if !bar.isPickup {
                 barLines.addRect(CGRect(x: viewport.x(bar.start) - 0.5, y: roll.minY, width: 1, height: roll.height))
             }
@@ -602,19 +600,6 @@ final class EditorDesign: RollDesign {
         lines.fill(beatLines, with: .color(style.beatLine))
         lines.fill(barLines, with: .color(style.barLine))
 
-        guard let first else { return }
-        let fontSize = max(9, frame.labelSize - 1)
-        let stride = RollBarLines.numberStride(barSpacing: CGFloat(RollBarLines.typicalBarLength(bars, near: first)) * viewport.pixelsPerSecond,
-                                           minimumSpacing: fontSize * 3.2)
-        bars.forEachBar(from: times.lowerBound, to: times.upperBound) { index, bar in
-            // A time signature change is always labelled, however close the bars.
-            let signature = bars.showsTimeSignature(at: index)
-            guard !bar.isPickup, signature || RollBarLines.isNumbered(bar, stride: stride) else { return }
-            let x = viewport.x(bar.start) + 3
-            guard x < roll.maxX - 4 else { return }
-            lines.draw(RollBarLines.label(bar, showsTimeSignature: signature, size: fontSize)
-                .foregroundStyle(style.barNumber), at: CGPoint(x: x, y: roll.minY + 2), anchor: .topLeading)
-        }
     }
 
     /// Rows, bands and gutter keys depend only on the layout and the pitch window.
@@ -757,8 +742,10 @@ final class EditorDesign: RollDesign {
         }
     }
 
+    /// The ruler: seconds ticks, labelled with the seconds, or with the score's bar numbers (and
+    /// a tick at each bar) when the roll draws the bars, so the numbers never cover notes.
     private func drawRuler(in context: inout GraphicsContext, layout: EditorLayout, viewport: EditorViewport, grid: EditorTimeGrid,
-                           style: EditorStyle, labelSize: CGFloat) {
+                           style: EditorStyle, frame: RollFrame) {
         let tokens = style.tokens
         let ruler = layout.ruler
         context.fill(Path(CGRect(x: 0, y: ruler.minY, width: layout.size.width, height: ruler.height)), with: .color(tokens.gutter.color))
@@ -766,9 +753,13 @@ final class EditorDesign: RollDesign {
         var rulerContext = context
         rulerContext.clip(to: Path(ruler))
         let times = viewport.visibleTimes
+        let bars = frame.bars.flatMap { $0.isEmpty ? nil : $0 }
+        // The seconds fade out as the bars fade in.
+        var secondsLabels = rulerContext
+        secondsLabels.opacity = bars == nil ? 1 : 1 - frame.barsOpacity
         var majors = Path()
         var minors = Path()
-        let font = Font.system(size: min(labelSize, 13), weight: .medium, design: .monospaced)
+        let font = Font.system(size: min(frame.labelSize, 13), weight: .medium, design: .monospaced)
         var tick = Int(((times.lowerBound - 2) / grid.minor).rounded(.up))
         let lastTick = Int((times.upperBound / grid.minor).rounded(.down))
         while tick <= lastTick {
@@ -776,17 +767,50 @@ final class EditorDesign: RollDesign {
             let x = viewport.x(time)
             if tick % grid.ratio == 0 {
                 majors.addRect(CGRect(x: x, y: ruler.maxY - 7, width: 0.8, height: 7))
-                if time >= 0 {
-                    rulerContext.draw(Text(grid.label(time)).font(font).foregroundStyle(tokens.text.color),
-                                      at: CGPoint(x: x + 3, y: ruler.minY + 3), anchor: .topLeading)
+                if time >= 0, secondsLabels.opacity > 0 {
+                    secondsLabels.draw(Text(grid.label(time)).font(font).foregroundStyle(tokens.text.color),
+                                       at: CGPoint(x: x + 3, y: ruler.minY + 3), anchor: .topLeading)
                 }
             } else {
                 minors.addRect(CGRect(x: x, y: ruler.maxY - 4, width: 0.5, height: 4))
             }
             tick += 1
         }
-        rulerContext.fill(majors, with: .color(tokens.text.color))
+        if bars != nil {
+            // Under the bars the seconds ticks step back to the grid colour.
+            rulerContext.fill(majors, with: .color(tokens.gridStrong.color))
+        } else {
+            rulerContext.fill(majors, with: .color(tokens.text.color))
+        }
         rulerContext.fill(minors, with: .color(tokens.gridStrong.color))
+        if let bars { drawBarNumbers(bars, in: rulerContext, ruler: ruler, frame: frame, viewport: viewport, style: style) }
+    }
+
+    /// Bar numbers in the ruler, each beside a tick at its bar line; thinned out when bars are close.
+    private func drawBarNumbers(_ bars: ScoreBars, in context: GraphicsContext, ruler: CGRect, frame: RollFrame, viewport: EditorViewport,
+                                style: EditorStyle) {
+        let times = viewport.visibleTimes
+        let first = bars.firstIndex(endingAfter: times.lowerBound)
+        guard first < bars.bars.count else { return }
+        var labels = context
+        labels.opacity = frame.barsOpacity
+        let fontSize = min(max(9, frame.labelSize), 13)
+        let stride = RollBarLines.numberStride(barSpacing: CGFloat(RollBarLines.typicalBarLength(bars, near: first)) * viewport.pixelsPerSecond,
+                                           minimumSpacing: fontSize * 3.2)
+        var ticks = Path()
+        bars.forEachBar(from: times.lowerBound - 1, to: times.upperBound) { index, bar in
+            // A time signature change is always labelled, however close the bars.
+            let signature = bars.showsTimeSignature(at: index)
+            guard !bar.isPickup else { return }
+            let x = viewport.x(bar.start)
+            let numbered = signature || RollBarLines.isNumbered(bar, stride: stride)
+            ticks.addRect(CGRect(x: x - 0.5, y: numbered ? ruler.minY + 3 : ruler.maxY - 9, width: 1,
+                                 height: numbered ? ruler.height - 3 : 9))
+            guard numbered else { return }
+            labels.draw(RollBarLines.label(bar, showsTimeSignature: signature, size: fontSize)
+                .foregroundStyle(style.barNumber), at: CGPoint(x: x + 3, y: ruler.minY + 3), anchor: .topLeading)
+        }
+        labels.fill(ticks, with: .color(style.barNumber))
     }
 
     private func drawOverview(in context: inout GraphicsContext, layout: EditorLayout, viewport: EditorViewport, model: RollModel,
