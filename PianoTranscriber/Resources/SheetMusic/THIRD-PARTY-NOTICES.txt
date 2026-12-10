@@ -7,7 +7,7 @@ The scorer is a port of midi-to-score.
 
 Each library below is under the MIT License. The licence text follows the list.
 
-- midi-to-score v0.4.1 (https://github.com/kasper0406/midi-to-score)
+- midi-to-score v0.4.3 (https://github.com/kasper0406/midi-to-score)
   Copyright (c) 2026 Kasper Nielsen
 
 - VexFlow (https://github.com/0xfe/vexflow), bundled in OpenSheetMusicDisplay
