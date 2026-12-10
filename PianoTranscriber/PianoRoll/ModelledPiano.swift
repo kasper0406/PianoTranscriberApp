@@ -233,7 +233,7 @@ final class ModelledPianoUnit: AUAudioUnit {
     // The engine plays at its calibrated level, 0 dB (its default: `pe_set_output_level` is not
     // called). There its safety limiter, a memoryless tanh soft clipper from -1 dBFS (`soft_clip`
     // in piano-emulator), is idle on everything transcribed so far: Rush E, the densest and
-    // loudest transcription measured, peaks at -7.66 dBFS. Raised ahead of it (+9 to +15 dB, as
+    // loudest transcription measured, peaks at -7.18 dBFS. Raised ahead of it (+9 to +15 dB, as
     // the app did before), dense fortissimo reached the clipper and rattled; the makeup gain and
     // a transparent limiter are on the app's output bus instead (`PeakLimiter.Settings.app`).
 

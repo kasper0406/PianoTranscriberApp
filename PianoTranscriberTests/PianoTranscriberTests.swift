@@ -156,7 +156,7 @@ final class PianoTranscriberTests: XCTestCase {
             try audioManager.stage(Transcription(audioFileUrl: silence, notes: notes, pedals: pedals))
             let recorder = TapRecorder()
             // What is heard: the output bus, where the piano is raised to the app's level (the
-            // engine itself plays 13 dB lower, at its calibrated level).
+            // engine itself plays 15 dB lower, at its calibrated level).
             let bus = audioManager.limiter
             // @Sendable: the tap runs on an audio thread, so it must not inherit the test's main actor.
             bus.installTap(onBus: 0, bufferSize: 1024, format: bus.outputFormat(forBus: 0)) { @Sendable buffer, _ in

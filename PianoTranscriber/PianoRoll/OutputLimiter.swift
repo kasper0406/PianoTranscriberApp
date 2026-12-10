@@ -55,23 +55,27 @@ struct PeakLimiter: ~Copyable {
         /// Time constant of the recovery, in seconds.
         var release: Double
 
-        /// What the app plays through (`build/app-limiter/` has the measurements).
+        /// What the app plays through (`build/app-limiter/` and `build/engine-update-2/` have the
+        /// measurements).
         ///
         /// The makeup gain matches the integrated loudness (BS.1770) of the sampler the app played
-        /// before. At the engine's 0 dB, eight transcriptions need +12.1 to +13.7 dB for that
-        /// (median +13.5): Ballade +13.0, Hedwig +13.6 and +13.6 (two transcriptions), Chopin's
-        /// Nocturne +13.7, Clair de Lune +13.5 and +13.4 (two), La Campanella +13.4, and Rush E
-        /// +12.1 (on the sampler it clipped 3,160 samples). At +13 they play 0.1 to 0.7 LU below the
-        /// sampler. Four of them never reach the limiter; Rush E, which would peak at +5.3 dBFS, is
-        /// limited by up to 6.3 dB (by more than 0.1 dB on 36 % of its frames, 95 % in its last
-        /// climax), La Campanella by up to 4.5 dB (6 %).
+        /// before. At the engine's 0 dB (piano-emulator 9fb5fb4, whose refitted salamander-c5
+        /// plays about 2 dB quieter than 3210a4e's), eight transcriptions need +14.3 to +15.8 dB
+        /// for that (median +15.5): Ballade +15.4, Hedwig +15.5 and +15.5 (two transcriptions),
+        /// Chopin's Nocturne +15.8, Clair de Lune +15.4 and +15.7 (two), La Campanella +15.5, and
+        /// Rush E +14.3 (on the sampler it clipped 3,160 samples). At +15 they play 0.3 to 0.8 LU
+        /// below the sampler. One of them never reaches the limiter and five are limited by at
+        /// most 2.7 dB on at most 2 % of their frames; Rush E, which would peak at +7.8 dBFS, is
+        /// limited by up to 8.8 dB (by more than 0.1 dB on 32 % of its frames, 95 % in its last
+        /// climax), La Campanella by up to 4.2 dB (6 %). What the limiter changes stays at least
+        /// 36 dB under the piano in every band once its gain is matched over 10 ms.
         ///
         /// The ramp of 3 ms is short enough to keep a chord's attack, and the gain stays down
         /// for 20 ms after the peak that needed it, longer than half a period of the lowest A
         /// (27.5 Hz), so it does not ripple within a bass cycle; it then recovers with a time
         /// constant of 300 ms, so on long loud passages it follows the phrase rather than each
         /// chord.
-        static let app = Settings(gainDB: 13, ceilingDB: -1, attack: 0.003, hold: 0.020, release: 0.300)
+        static let app = Settings(gainDB: 15, ceilingDB: -1, attack: 0.003, hold: 0.020, release: 0.300)
     }
 
     let settings: Settings
