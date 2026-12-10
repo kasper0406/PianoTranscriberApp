@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Produce Python reference outputs of the midi-to-score pipeline for the app's sheet-music tests.
 
-Runs `score_piece_m2` of a midi-to-score v0.4.1 checkout the way `score_midi.py` does (BeatMetre
+Runs `score_piece_m2` of a midi-to-score v0.4.3 checkout the way `score_midi.py` does (BeatMetre
 refiner, `topk_rerank=1`, silence trimming on, `written_scale_check` and `local_octave_repair` off),
-then `build_musicxml_tree(..., auto_clefs=True, detect_repeats=False, tidy_micro_rests=True)`. Each input is scored in one of
-two input modes, named in the fixture's `input.json`:
+then `build_musicxml_tree(res, auto_clefs=True, detect_repeats=False)` with the v0.4.3 defaults
+(`tidy_micro_rests`, `avoid_forward_in_tuplets`, `emit_dynamics`, `emit_ottava` and `detect_arpeggios`
+on, no simplification), and again with `simplify="clean"` and `simplify="easy"`. Each input is scored
+in one of two input modes, named in the fixture's `input.json`:
 
   sustain_extended  `offset_semantics=1.0`; note offsets already extended to the sounding length
                     (app library transcriptions from audio-to-midi v0.4.0, `score_midi.py
@@ -19,6 +21,8 @@ Writes, per fixture, a directory with:
   expected.json       final beat grid, metre segments, key/tempo/clef segments, per-note
                       quantisation / staff / voice / spelling, pedal lines, metadata
   expected.musicxml   the MusicXML 3.1 the Python exporter writes
+  expected_clean.musicxml, expected_easy.musicxml
+                      the same with `simplify="clean"` / `simplify="easy"`
   recordings.json +   every network window's inputs and raw outputs (JAX, FP32) as raw-DEFLATE
   recordings.f32z     compressed little-endian float32: Model 1, BeatMetre, Model 2 Pass 1 / Pass 2
   stages.json +       the inputs and outputs of every glue stage between the networks so each Swift
@@ -28,8 +32,12 @@ Writes, per fixture, a directory with:
                       onset decoding, the lead shift and effective grid, staves, Pass-2 features,
                       the coupled duration / voice decoder with each of its passes, key segments
                       with their silence-gap sections, ps13 spelling, the augmented-unison
-                      respelling, pedal lines, tempo / clef segments, the returned grid); numeric
-                      arrays as raw-DEFLATE little-endian float64
+                      respelling, pedal lines, tempo / clef segments, the returned grid, and the
+                      writer's rolled-chord detection, dynamics / hairpins and octave brackets);
+                      numeric arrays as raw-DEFLATE little-endian float64
+
+`score_piece_m2` also runs BeatMetre once more on the final grid for its `beat_level_confidence`
+metadata (v0.4.2); the app does not use that metadata, so that run is not recorded.
 
 The Swift tests replay the recorded raw model outputs through the ported glue and compare it
 with `expected.*` and `stages.*`, and run the bundled Core ML models on the recorded inputs.
@@ -401,6 +409,10 @@ def main() -> None:
             if starts[-1] + max_b < n_b:
                 starts.append(max(0, n_b - max_b))
         assert len(starts) <= batch_size, "recorder assumes one BeatMetre batch"
+        if holder.get("bm_final"):
+            # The beat_level_confidence run on the final grid (after refinement): not recorded.
+            holder["bm_real_rows"] = 0
+            return orig_pbm(model, notes, pedals, beats_sec, m1_preds=m1_preds, batch_size=batch_size)
         holder["bm_real_rows"] = len(starts) if n_b else 0
         out = orig_pbm(model, notes, pedals, beats_sec, m1_preds=m1_preds, batch_size=batch_size)
         r = R()
@@ -500,6 +512,8 @@ def main() -> None:
     def bm_feats(orig):
         def f(notes, pedals, beats_sec, m1_preds=None, **kw):
             x = orig(notes, pedals, beats_sec, m1_preds=m1_preds, **kw)
+            if holder.get("bm_final"):
+                return x
             R().stage("bm_features", {"x": R().arr("bm_features_x", x),
                                       "kwargs": _scalar_kwargs(_bind(orig, (notes, pedals, beats_sec), {"m1_preds": m1_preds, **kw}),
                                                                skip=("notes", "pedals", "beats_sec", "m1_preds"))})
@@ -529,6 +543,7 @@ def main() -> None:
                 "ts_change_peaks": r.arr("bm_refine_ts_change_peaks", r.scratch.pop("ts_change_peaks")),
             })
             r.stage("grid_refined", _grid_json(r, "grid_refined", g))
+            holder["bm_final"] = True
             return g
         return f
 
@@ -765,7 +780,8 @@ def main() -> None:
     def clef_segments(orig):
         def f(notes, **kw):
             out = orig(notes, **kw)
-            R().stage("clef_segments", {str(k): [list(s) for s in v] for k, v in sorted(out.items())})
+            if holder.get("xml_record"):
+                R().stage("clef_segments", {str(k): [list(s) for s in v] for k, v in sorted(out.items())})
             return out
         return f
 
@@ -796,6 +812,53 @@ def main() -> None:
     wrap(train_model2, "estimate_tempo_segments", tempo_segments)
     wrap(musicxml, "estimate_clef_segments", clef_segments)
 
+    # --- v0.4.3 engraving stages of build_musicxml_tree (recorded for the default document only) --
+    def rolled_chords(orig):
+        def f(qnotes, **kw):
+            out = orig(qnotes, **kw)
+            if holder.get("xml_record"):
+                calls = R().stages.setdefault("arpeggios", [])
+                calls.append({
+                    "num_notes": len(qnotes),
+                    "measure_map_rows": len(kw.get("measure_map") or []),
+                    "groups": [{"group_id": g.group_id, "staff": g.staff, "direction": g.direction,
+                                "note_indices": list(g.note_indices), "anchor_onset_quarter": g.anchor_onset_quarter,
+                                "anchor_measure": g.anchor_measure, "span_sec": g.span_sec,
+                                "pitch_span": g.pitch_span} for g in out.groups],
+                    "adjusted_notes": {str(i): [n.onset_quarter, n.duration_quarter, n.onset_beat, n.duration_beat,
+                                                n.measure, n.beat_in_measure, n.subdivision]
+                                       for i, n in sorted((i, out.adjusted_notes[i]) for i in out.adjustments)},
+                })
+            return out
+        return f
+
+    def dynamics(orig):
+        def f(qnotes, layout, **kw):
+            dyns, wedges = orig(qnotes, layout, **kw)
+            if holder.get("xml_record"):
+                R().stage("dynamics", {
+                    "events": [[d.measure, d.onset_div, d.staff, d.marking] for d in dyns],
+                    "wedges": [[w.start_measure, w.start_div, w.end_measure, w.end_div, w.kind] for w in wedges],
+                })
+            return dyns, wedges
+        return f
+
+    def ottava(orig):
+        def f(qnotes, clef_segs, layout, **kw):
+            spans = orig(qnotes, clef_segs, layout, **kw)
+            if holder.get("xml_record"):
+                R().stage("ottava", {
+                    "num_notes": len(qnotes),
+                    "spans": [[s.staff, s.start_measure, s.start_div, s.end_measure, s.end_div, s.shift_type, s.size]
+                              for s in spans],
+                })
+            return spans
+        return f
+
+    wrap(musicxml, "detect_rolled_chords", rolled_chords)
+    wrap(musicxml, "estimate_dynamics_and_wedges", dynamics)
+    wrap(musicxml, "estimate_ottava_spans", ottava)
+
     jobs = []
     for name, path in _parse_named(args.app_events):
         d = json.loads(path.read_text())
@@ -818,6 +881,7 @@ def main() -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
         r = Recorder()
         holder["r"] = r
+        holder["bm_final"] = False
         offset_semantics = OFFSET_SEMANTICS[mode]
 
         res, grid = eval_m2.score_piece_m2(
@@ -837,7 +901,11 @@ def main() -> None:
         }, indent=1))
 
         meta = res.metadata
-        tree = build_musicxml_tree(res, auto_clefs=True, detect_repeats=False, tidy_micro_rests=True)
+        holder["xml_record"] = True
+        tree = build_musicxml_tree(res, auto_clefs=True, detect_repeats=False)
+        holder["xml_record"] = False
+        simplified = {mode_s: build_musicxml_tree(res, auto_clefs=True, detect_repeats=False, simplify=mode_s)
+                      for mode_s in ("clean", "easy")}
         expected = {
             "input_mode": mode,
             "beats_sec": list(map(float, grid.beats_sec)),
@@ -854,6 +922,7 @@ def main() -> None:
             "tempo_segments": [list(s) for s in meta.get("tempo_segments", [])],
             "metre_qpb_segments": [list(s) for s in meta.get("metre_qpb_segments", [])],
             "scale_probs": [float(v) for v in meta.get("scale_probs", [])],
+            "measure_map": meta.get("measure_map", []),
             "notes": _qnotes_json(res.notes),
             "pedal_lines": _pedal_lines_json(res.pedal_lines),
         }
@@ -865,6 +934,9 @@ def main() -> None:
         )
         xml_path = out_dir / "expected.musicxml"
         xml_path.write_text(header + xml_body + "\n", encoding="utf-8")
+        for mode_s, tree_s in simplified.items():
+            (out_dir / f"expected_{mode_s}.musicxml").write_text(
+                header + ET.tostring(tree_s.getroot(), encoding="unicode") + "\n", encoding="utf-8")
         val = validate_musicxml(xml_path)
         expected["validation"] = {k: v for k, v in val.items() if k != "path"}
         (out_dir / "expected.json").write_text(json.dumps(expected, indent=1, allow_nan=False))

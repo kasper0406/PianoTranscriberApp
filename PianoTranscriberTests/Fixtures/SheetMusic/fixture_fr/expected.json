@@ -144,6 +144,128 @@
   0.9970350861549377,
   0.0023323819041252136
  ],
+ "measure_map": [
+  {
+   "measure": 1,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 0.0,
+   "end_beat": 4.0,
+   "start_quarter": 0.0,
+   "end_quarter": 4.0,
+   "start_sec": 0.002480352520942688,
+   "end_sec": 2.0170333898067474
+  },
+  {
+   "measure": 2,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 4.0,
+   "end_beat": 8.0,
+   "start_quarter": 4.0,
+   "end_quarter": 8.0,
+   "start_sec": 2.0170333898067474,
+   "end_sec": 4.001933994740248
+  },
+  {
+   "measure": 3,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 8.0,
+   "end_beat": 12.0,
+   "start_quarter": 8.0,
+   "end_quarter": 12.0,
+   "start_sec": 4.001933994740248,
+   "end_sec": 6.0034205436706545
+  },
+  {
+   "measure": 4,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 12.0,
+   "end_beat": 16.0,
+   "start_quarter": 12.0,
+   "end_quarter": 16.0,
+   "start_sec": 6.0034205436706545,
+   "end_sec": 8.017651417851448
+  },
+  {
+   "measure": 5,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 16.0,
+   "end_beat": 20.0,
+   "start_quarter": 16.0,
+   "end_quarter": 20.0,
+   "start_sec": 8.017651417851448,
+   "end_sec": 10.016547432243824
+  },
+  {
+   "measure": 6,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 20.0,
+   "end_beat": 24.0,
+   "start_quarter": 20.0,
+   "end_quarter": 24.0,
+   "start_sec": 10.016547432243824,
+   "end_sec": 12.001719729304314
+  },
+  {
+   "measure": 7,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 24.0,
+   "end_beat": 28.0,
+   "start_quarter": 24.0,
+   "end_quarter": 28.0,
+   "start_sec": 12.001719729304314,
+   "end_sec": 14.002196955531836
+  },
+  {
+   "measure": 8,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 28.0,
+   "end_beat": 32.0,
+   "start_quarter": 28.0,
+   "end_quarter": 32.0,
+   "start_sec": 14.002196955531836,
+   "end_sec": 16.00330573499203
+  },
+  {
+   "measure": 9,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 32.0,
+   "end_beat": 36.0,
+   "start_quarter": 32.0,
+   "end_quarter": 36.0,
+   "start_sec": 16.00330573499203,
+   "end_sec": 18.017615816742182
+  },
+  {
+   "measure": 10,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 36.0,
+   "end_beat": 40.0,
+   "start_quarter": 36.0,
+   "end_quarter": 40.0,
+   "start_sec": 18.017615816742182,
+   "end_sec": 20.02292359441519
+  }
+ ],
  "notes": [
   {
    "id": "n0",
@@ -3323,10 +3445,15 @@
   "tie_stops": 3,
   "pedal_starts": 3,
   "pedal_stops": 3,
+  "wedge_starts": 0,
+  "wedge_stops": 0,
+  "octave_shift_starts": 1,
+  "octave_shift_stops": 1,
   "max_attributes_per_measure": 1,
   "attributes_dtd_valid": true,
   "notes_dtd_valid": true,
   "barlines_dtd_valid": true,
+  "directions_dtd_valid": true,
   "valid": true
  }
 }

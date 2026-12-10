@@ -47,6 +47,14 @@
         <staff>1</staff>
         <sound tempo="68.38" />
       </direction>
+      <direction placement="below">
+        <direction-type>
+          <dynamics>
+            <mf />
+          </dynamics>
+        </direction-type>
+        <staff>1</staff>
+      </direction>
       <note>
         <pitch>
           <step>B</step>
@@ -1389,6 +1397,9 @@
         <type>eighth</type>
         <staff>2</staff>
         <beam number="1">end</beam>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -1400,6 +1411,9 @@
         <voice>5</voice>
         <type>eighth</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -1411,6 +1425,9 @@
         <voice>5</voice>
         <type>eighth</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
     </measure>
     <measure number="8">
@@ -3894,6 +3911,9 @@
         <type>eighth</type>
         <staff>2</staff>
         <beam number="1">continue</beam>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -3905,6 +3925,9 @@
         <voice>5</voice>
         <type>eighth</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -3917,6 +3940,9 @@
         <voice>5</voice>
         <type>eighth</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -4128,6 +4154,9 @@
         <type>eighth</type>
         <staff>2</staff>
         <beam number="1">end</beam>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -4139,6 +4168,9 @@
         <voice>5</voice>
         <type>eighth</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -4150,6 +4182,9 @@
         <voice>5</voice>
         <type>eighth</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="down" />
+        </notations>
       </note>
     </measure>
     <measure number="22">

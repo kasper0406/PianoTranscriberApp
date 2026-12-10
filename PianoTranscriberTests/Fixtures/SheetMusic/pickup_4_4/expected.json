@@ -109,6 +109,92 @@
   0.7340511679649353,
   0.26585206389427185
  ],
+ "measure_map": [
+  {
+   "measure": 0,
+   "is_pickup": true,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 0.5,
+   "end_beat": 3.0,
+   "start_quarter": 0.5,
+   "end_quarter": 3.0,
+   "start_sec": 0.7926379417507206,
+   "end_sec": 3.8725673707081234
+  },
+  {
+   "measure": 1,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 3.0,
+   "end_beat": 7.0,
+   "start_quarter": 3.0,
+   "end_quarter": 7.0,
+   "start_sec": 3.8725673707081234,
+   "end_sec": 8.811221892262832
+  },
+  {
+   "measure": 2,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 7.0,
+   "end_beat": 11.0,
+   "start_quarter": 7.0,
+   "end_quarter": 11.0,
+   "start_sec": 8.811221892262832,
+   "end_sec": 13.897355252902047
+  },
+  {
+   "measure": 3,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 11.0,
+   "end_beat": 15.0,
+   "start_quarter": 11.0,
+   "end_quarter": 15.0,
+   "start_sec": 13.897355252902047,
+   "end_sec": 19.01282615131421
+  },
+  {
+   "measure": 4,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 15.0,
+   "end_beat": 19.0,
+   "start_quarter": 15.0,
+   "end_quarter": 19.0,
+   "start_sec": 19.01282615131421,
+   "end_sec": 24.014420339862838
+  },
+  {
+   "measure": 5,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 19.0,
+   "end_beat": 23.0,
+   "start_quarter": 19.0,
+   "end_quarter": 23.0,
+   "start_sec": 24.014420339862838,
+   "end_sec": 29.031649565870897
+  },
+  {
+   "measure": 6,
+   "is_pickup": false,
+   "display_time_signature": "4/4",
+   "nominal_time_signature": "4/4",
+   "start_beat": 23.0,
+   "end_beat": 27.0,
+   "start_quarter": 23.0,
+   "end_quarter": 27.0,
+   "start_sec": 29.031649565870897,
+   "end_sec": 34.7455764020486
+  }
+ ],
  "notes": [
   {
    "id": "n0",
@@ -3066,10 +3152,15 @@
   "tie_stops": 0,
   "pedal_starts": 1,
   "pedal_stops": 1,
+  "wedge_starts": 0,
+  "wedge_stops": 0,
+  "octave_shift_starts": 0,
+  "octave_shift_stops": 0,
   "max_attributes_per_measure": 1,
   "attributes_dtd_valid": true,
   "notes_dtd_valid": true,
   "barlines_dtd_valid": true,
+  "directions_dtd_valid": true,
   "valid": true
  }
 }

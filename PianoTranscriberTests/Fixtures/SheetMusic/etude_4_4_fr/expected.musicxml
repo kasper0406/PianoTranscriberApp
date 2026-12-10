@@ -46,6 +46,14 @@
         <staff>1</staff>
         <sound tempo="94.12" />
       </direction>
+      <direction placement="below">
+        <direction-type>
+          <dynamics>
+            <mp />
+          </dynamics>
+        </direction-type>
+        <staff>1</staff>
+      </direction>
       <note>
         <pitch>
           <step>C</step>
@@ -80,11 +88,6 @@
         <type>eighth</type>
         <staff>1</staff>
         <beam number="1">end</beam>
-        <notations>
-          <articulations>
-            <staccato />
-          </articulations>
-        </notations>
       </note>
       <note>
         <pitch>
@@ -824,11 +827,6 @@
         <type>eighth</type>
         <staff>1</staff>
         <beam number="1">end</beam>
-        <notations>
-          <articulations>
-            <staccato />
-          </articulations>
-        </notations>
       </note>
       <note>
         <pitch>
@@ -1311,6 +1309,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -1322,6 +1323,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -1333,6 +1337,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
     </measure>
     <measure number="5">
@@ -2345,11 +2352,6 @@
         <type>eighth</type>
         <staff>1</staff>
         <beam number="1">end</beam>
-        <notations>
-          <articulations>
-            <staccato />
-          </articulations>
-        </notations>
       </note>
       <note>
         <pitch>
@@ -2433,11 +2435,6 @@
         <type>eighth</type>
         <staff>1</staff>
         <beam number="1">end</beam>
-        <notations>
-          <articulations>
-            <staccato />
-          </articulations>
-        </notations>
       </note>
       <note>
         <pitch>
