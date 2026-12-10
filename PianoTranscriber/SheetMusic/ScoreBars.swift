@@ -7,15 +7,11 @@
 //  its beats and its time signature. The piano roll draws them; a bar-based jump or loop can use
 //  them. Times are real recording times, so rubato spaces the bars unevenly.
 //
-//  Read from the same `ScoreResult` the MusicXML is written from, through the writer's own measure
-//  layout (`MusicXMLWriter.buildLayout`), so a number is the measure the sheet prints: a pickup is
-//  measure 0, bars between the grid's downbeats follow from 1 (after the note refiner's lead
-//  shift, which can add bars before the first one), irregular bars keep their own time signature,
-//  and the measures the writer adds after the last downbeat are included. A measure's place in time
-//  follows the writer's own reading of the layout (`resolveTempoByMeasure`): each printed measure
-//  spans its length in its grid pulse (`gridQPB`), from the first measure's start, in beats of the
-//  grid, and beats map to seconds as the writer's grid does (linear between beats, continued at
-//  the first and last beat spacing).
+//  Read from the result the MusicXML is drawn from (`ScoredSheet.drawn`) through the writer's
+//  measure map (`MusicXMLWriter.measureMap`, built on its own layout), so a number is the measure
+//  the sheet prints: a pickup is measure 0, bars between the grid's downbeats follow from 1 (after
+//  the note refiner's lead shift, which can add bars before the first one), irregular bars keep
+//  their own time signature, and the measures the writer adds after the last downbeat are included.
 //
 
 import CryptoKit
@@ -115,54 +111,36 @@ struct ScoreBars: Codable, Equatable, Sendable {
 }
 
 extension ScoreBars {
-    /// The printed measures of `result` (recording time, as `SheetMusicPipeline.score` returns it).
-    init(result: ScoreResult) {
-        let grid = result.grid
+    /// The printed measures of a scored sheet.
+    init(sheet: ScoredSheet) {
+        self.init(drawn: sheet.drawn)
+    }
+
+    /// The printed measures of `drawn`, the result as the document draws it (`ScoredSheet.drawn`:
+    /// rolled chords snapped, as `MusicXMLWriter.printedRecords` lays it out), in recording time.
+    /// Read from the writer's measure map (`MusicXMLWriter.measureMap`, upstream's
+    /// `build_measure_map`): the layout's measures, their start and end on the grid, in seconds.
+    init(drawn: ScoreResult) {
+        let grid = drawn.grid
         guard !grid.beatsSec.isEmpty else {
             self = .empty
             return
         }
-        let layout = MusicXMLWriter.buildLayout(result)
-        let perQuarter = Double(MusicXMLWriter.divisionsPerQuarter)
-        let first = layout.firstMeasure
-        guard let firstStart = layout.starts[first] else {
-            self = .empty
-            return
-        }
-        // `resolveTempoByMeasure`'s beat position of each measure.
-        let q0 = max(0.0625, layout.gridQPB(for: first == 1 ? 0 : first))
-        var beat = (Double(firstStart) / perQuarter) / q0
-        var bars: [ScoreBar] = []
-        bars.reserveCapacity(layout.lastMeasure - first + 1)
-        for m in first...layout.lastMeasure {
-            guard layout.starts[m] != nil, layout.ends[m] != nil else { break }
-            let next = beat + (Double(layout.length(m)) / perQuarter) / max(0.0625, layout.gridQPB(for: m))
-            // The grid's own beats only (none extrapolated past its first or last beat).
+        let lastGridBeat = Double(grid.beatsSec.count - 1)
+        let bars = MusicXMLWriter.measureMap(drawn).map { row -> ScoreBar in
+            // The grid's own beats in the measure (none extrapolated past its first or last beat).
             var beats: [Double] = []
-            var b = max(0, (beat - 1e-6).rounded(.up))
-            let lastGridBeat = Double(grid.beatsSec.count - 1)
-            while b < next - 1e-6, b <= lastGridBeat {
-                beats.append(Self.seconds(atBeat: b, grid))
+            var b = max(0, (row.startBeat - 1e-6).rounded(.up))
+            while b < row.endBeat - 1e-6, b <= lastGridBeat {
+                beats.append(grid.beatsSec[Int(b)])
                 b += 1
             }
-            let ts = layout.timeSignatures[m] ?? grid.timeSignature
-            bars.append(ScoreBar(number: m, start: Self.seconds(atBeat: beat, grid), end: Self.seconds(atBeat: next, grid),
-                                 beats: beats, numerator: ts.numerator, denominator: ts.denominator))
-            beat = next
+            let parts = row.displayTimeSignature.split(separator: "/").compactMap { Int($0) }
+            let signature = parts.count == 2 ? (parts[0], parts[1]) : (grid.timeSignature.numerator, grid.timeSignature.denominator)
+            return ScoreBar(number: row.measure, start: row.startSec, end: row.endSec, beats: beats,
+                            numerator: signature.0, denominator: signature.1)
         }
         self.init(bars: bars)
-    }
-
-    /// The writer's `legacyBeatToSec`: a continuous beat position of `grid` in seconds.
-    static func seconds(atBeat beat: Double, _ grid: BeatGrid) -> Double {
-        let beats = grid.beatsSec
-        let n = beats.count
-        if n == 0 { return beat * (60.0 / pyMax(grid.tempoBPMMedian, 1e-3)) }
-        if n == 1 { return beats[0] + beat * (60.0 / pyMax(grid.tempoBPMMedian, 1e-3)) }
-        if beat <= 0 { return beats[0] + beat * pyMax(beats[1] - beats[0], 1e-3) }
-        if beat >= Double(n - 1) { return beats[n - 1] + (beat - Double(n - 1)) * pyMax(beats[n - 1] - beats[n - 2], 1e-3) }
-        let i = Int(beat)
-        return beats[i] + (beat - Double(i)) * (beats[i + 1] - beats[i])
     }
 }
 

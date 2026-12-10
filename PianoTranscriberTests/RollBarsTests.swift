@@ -49,10 +49,13 @@ final class RollBarsTests: XCTestCase {
     /// Every printed measure is one bar with the sheet's number (a pickup is measure 0), measure m
     /// starts at the grid's bar line m - 1 (where the sheet's Adjust mode puts it), each bar has
     /// the time signature the document prints, and every grid beat in the bars belongs to exactly one.
+    /// Under v0.4.3 the document is drawn from `sheet.drawn` (rolled chords snapped onto one onset).
     func checkBarsArePrintedMeasures(_ sheet: ScoredSheet, _ label: String) throws {
-        let result = sheet.result
-        let bars = ScoreBars(result: result)
-        let layout = MusicXMLWriter.buildLayout(result)
+        // The result as the document draws it (rolled chords snapped) and the writer's own layout of it.
+        let result = sheet.drawn
+        let bars = ScoreBars(sheet: sheet)
+        let layout = MusicXMLWriter.printedRecords(sheet.result).layout
+        XCTAssertEqual(result.grid.beatsSec, sheet.result.grid.beatsSec, "\(label): drawing keeps the grid")
         XCTAssertTrue(bars.isWellFormed, label)
         XCTAssertEqual(bars.bars.map(\.number), Array(layout.firstMeasure...layout.lastMeasure), label)
         // The document's measure numbers.
@@ -88,7 +91,7 @@ final class RollBarsTests: XCTestCase {
             let sheet = try await engine.sheet(for: transcription, noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd),
                                                title: name, progress: { _ in })
             try checkBarsArePrintedMeasures(sheet, name)
-            let bars = ScoreBars(result: sheet.result)
+            let bars = ScoreBars(sheet: sheet)
             switch name {
             case "pickup_4_4":
                 XCTAssertEqual(bars.bars.first?.number, 0, "a pickup is measure 0")
@@ -111,7 +114,7 @@ final class RollBarsTests: XCTestCase {
         let (transcription, _) = try barsFixtureTranscription("etude_4_4")
         let offsets = SheetMusicPipeline.noteOffsets(for: transcription.noteEnd)
         let plain = try await engine.sheet(for: transcription, noteOffsets: offsets, title: "Etude", progress: { _ in })
-        let plainBars = ScoreBars(result: plain.result)
+        let plainBars = ScoreBars(sheet: plain)
         let lines = plain.result.grid.downbeatsSec
         XCTAssertGreaterThan(lines.count, 6)
 
@@ -127,7 +130,7 @@ final class RollBarsTests: XCTestCase {
             let sheet = try await engine.sheet(for: transcription, noteOffsets: offsets, title: "Etude", corrections: corrections,
                                                progress: { _ in })
             try checkBarsArePrintedMeasures(sheet, label)
-            let bars = ScoreBars(result: sheet.result)
+            let bars = ScoreBars(sheet: sheet)
             XCTAssertNotEqual(bars, plainBars, "\(label) moves the bars")
             // The roll's request gives exactly these bars.
             let outcome = try await engine.bars(for: transcription, noteOffsets: offsets, title: "Etude", corrections: corrections,
