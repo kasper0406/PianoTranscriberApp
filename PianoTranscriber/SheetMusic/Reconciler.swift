@@ -2,7 +2,7 @@
 //  Reconciler.swift
 //  PianoTranscriber
 //
-//  Swift wrapper around the midi-to-score v0.4.1 Rust semi-Markov reconciler (C ABI v5,
+//  Swift wrapper around the midi-to-score v0.4.3 Rust semi-Markov reconciler (C ABI v5,
 //  model_utils/ScorerReconciler.xcframework) plus the Python-side bar-level written time
 //  signature Viterbi, beat-grid construction and opening-beat prepend (`scorer/m2/reconciler.py`).
 //

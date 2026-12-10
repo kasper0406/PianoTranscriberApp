@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Key signature and key-segment estimation (Temperley profiles), Meredith ps13 pitch spelling and
-//  pedal-line simplification, ported from midi-to-score v0.4.1 `scorer/pitch.py`, the key-segment
+//  pedal-line simplification, ported from midi-to-score v0.4.3 `scorer/pitch.py`, the key-segment
 //  spelling step of `predict_piece_model2` (`scorer/m2/train_model2.py`, neural spelling off) and
 //  `simplify_pedals` (`scorer/quantize.py`).
 //
@@ -186,15 +186,17 @@ enum KeyEstimation {
                                           numBars: secBars, minSegmentBars: minSegmentBars,
                                           switchPenalty: switchPenalty, relModePenalty: relModePenalty,
                                           globalPriorWeight: secIdx == 0 ? globalPriorWeight : 0.0, silenceBreakSec: 0.0)
-                // A short section after a silence (a coda) keeps the previous key unless it clearly
-                // establishes its own.
+                // A section after a silence shorter than two minimum segments (a coda) keeps the previous
+                // key unless it clearly establishes its own (strictly when it is shorter than one).
                 func activeBars(_ ns: [QuantizedNote]) -> Int { Set(ns.map { max(0, min(secBars - 1, $0.measure - 1)) }).count }
                 var activeSecBars = activeBars(sec.notes.filter { !$0.isGrace })
                 if activeSecBars == 0 && !sec.notes.isEmpty { activeSecBars = activeBars(sec.notes) }
-                if secIdx > 0, let last = combined.last, min(secBars, activeSecBars) < max(1, minSegmentBars),
+                let effSecBars = min(secBars, activeSecBars)
+                let lMin = max(1, minSegmentBars)
+                if secIdx > 0, let last = combined.last, effSecBars < 2 * lMin,
                    secSegs.count == 1, pythonModulo(secSegs[0].fifths, 12) != pythonModulo(last.fifths, 12),
-                   !isClearShortPostSilenceKey(sec.notes, candFifths: secSegs[0].fifths, candMode: secSegs[0].mode,
-                                               prevFifths: last.fifths) {
+                   !isClearCodaKey(sec.notes, candFifths: secSegs[0].fifths, candMode: secSegs[0].mode,
+                                   prevFifths: last.fifths, strictShort: effSecBars < lMin) {
                     combined[combined.count - 1].endBar = sec.endBar
                     continue
                 }
@@ -395,6 +397,21 @@ enum KeyEstimation {
             }
         }
         if resolved.count <= 1 { return singleKeyResult() }
+
+        // v0.4.2: a last segment of fewer than 2L active bars in the final quarter of the piece (a late
+        // coda) joins the previous key unless it clearly establishes its own.
+        let last = resolved[resolved.count - 1]
+        func bar(_ nt: QuantizedNote) -> Int { max(0, min(nBars - 1, nt.measure - 1)) }
+        let activeLastBars = Set(notes.filter { !$0.isGrace && last.startBar <= bar($0) && bar($0) < last.endBar }.map(bar)).count
+        if activeLastBars < 2 * L && last.startBar >= max(L, Int(0.75 * Double(nBars))) {
+            let tail = notes.filter { last.startBar <= bar($0) && bar($0) < last.endBar }
+            if !tail.isEmpty && !isClearCodaKey(tail, candFifths: last.fifths, candMode: last.mode,
+                                                prevFifths: resolved[resolved.count - 2].fifths,
+                                                strictShort: activeLastBars < L) {
+                resolved[resolved.count - 2].endBar = last.endBar
+                resolved.removeLast()
+            }
+        }
         return resolved
     }
 
@@ -404,12 +421,15 @@ enum KeyEstimation {
         return CPythonIntSet.iterationOrder(((f - 1)..<(f + 6)).map { pythonModulo(7 * $0, 12) })
     }
 
-    /// `_is_clear_short_post_silence_key`: whether a short post-silence section's single key (`candFifths`,
-    /// `candMode`, another signature than `prevFifths`) is established: its best profile correlation in that
-    /// signature is at least 0.60, at least 92% of the weight is in the scale (with the raised leading tone
-    /// in minor), tonic and dominant hold 30%, and the signature's accidentals carry 2% (in minor, b6 and
-    /// b7 may be missing when the leading tone is there).
-    static func isClearShortPostSilenceKey(_ notes: [QuantizedNote], candFifths: Int, candMode: String, prevFifths: Int) -> Bool {
+    /// `_is_clear_coda_key`: whether a post-silence or late-piece coda's single key (`candFifths`, `candMode`,
+    /// another signature than `prevFifths`) is established. `strictShort` (a coda shorter than the minimum
+    /// segment): its best profile correlation in that signature is at least 0.60, at least 92% of the weight
+    /// is in the scale (with the raised leading tone in minor), tonic and dominant hold 30%, and the
+    /// signature's accidentals carry 2% (in minor, b6 and b7 may be missing when the leading tone is there).
+    /// Otherwise 0.68 / 85% / 30% / 1.5%, or a purely diatonic modulation (correlation 0.65, 94% in the
+    /// scale, tonic and dominant 22%).
+    static func isClearCodaKey(_ notes: [QuantizedNote], candFifths: Int, candMode: String, prevFifths: Int,
+                               strictShort: Bool = true) -> Bool {
         if notes.isEmpty || pythonModulo(candFifths, 12) == pythonModulo(prevFifths, 12) { return false }
         var pcW = [Double](repeating: 0, count: 12)
         for nt in notes {
@@ -443,7 +463,11 @@ enum KeyEstimation {
         if candMode == "minor" { scalePCs.insert((tonicPC + 11) % 12) }
         let diaFrac = numpyPairwiseSum(scalePCs.sorted().map { pcW[$0] }) / totalW
         let tdFrac = (pcW[tonicPC] + pcW[(tonicPC + 7) % 12]) / totalW
-        if corr < 0.60 || diaFrac < 0.92 || tdFrac < 0.30 { return false }
+        let minCorr = strictShort ? 0.60 : 0.68
+        let minDia = strictShort ? 0.92 : 0.85
+        let minAcc = strictShort ? 0.02 : 0.015
+        let pureDiatonicMod = !strictShort && corr >= 0.65 && diaFrac >= 0.94 && tdFrac >= 0.22
+        if !pureDiatonicMod && (corr < minCorr || diaFrac < minDia || tdFrac < 0.30) { return false }
 
         if candFifths != 0 {
             let naturalPCs: Set<Int> = [0, 2, 4, 5, 7, 9, 11]
@@ -453,7 +477,7 @@ enum KeyEstimation {
                 let drop: Set<Int> = [(tonicPC + 8) % 12, (tonicPC + 10) % 12]
                 sigAccs = CPythonIntSet.iterationOrder(sigAccs.filter { !drop.contains($0) })
             }
-            if !sigAccs.isEmpty && numpyPairwiseSum(sigAccs.map { pcW[$0] }) < 0.02 * totalW { return false }
+            if !sigAccs.isEmpty && numpyPairwiseSum(sigAccs.map { pcW[$0] }) < minAcc * totalW { return false }
         }
         return true
     }
@@ -652,7 +676,7 @@ enum PitchSpeller {
             qnotes[i].alter = spellings[i].alter
             qnotes[i].octave = spellings[i].octave
         }
-        fixSimultaneousAugmentedUnisons(&qnotes, defaultFifths: openKF, keySegments: segments, bars: printedBars)
+        fixSimultaneousAugmentedUnisons(&qnotes, defaultFifths: openKF, defaultMode: openKM, keySegments: segments, bars: printedBars)
         return (segments, openKF, openKM, noteKFs)
     }
 
@@ -677,9 +701,10 @@ enum PitchSpeller {
 
     /// `resolve_chord_augmented_unison_spellings`: respells two chord notes a semitone apart on the same step
     /// and octave (E5 + E#5) onto adjacent steps (E5 + F5), choosing which note moves by the key signature;
-    /// notes in a chromatic cluster of three or more are left alone. `mutableMask` false pins a note.
+    /// notes in a chromatic cluster of three or more are left alone. In a minor key a spelling that is the raised
+    /// leading tone (F## in G# minor, C# in D minor) is preferred (v0.4.2). `mutableMask` false pins a note.
     static func resolveChordAugmentedUnisons(pitches: [Int], spellings: [PitchSpelling], keyFifths: Int,
-                                             mutableMask: [Bool]? = nil) -> [PitchSpelling] {
+                                             keyMode: String = "major", mutableMask: [Bool]? = nil) -> [PitchSpelling] {
         let n = pitches.count
         if n < 2 { return spellings }
         precondition(spellings.count == n, "spellings length != pitches length")
@@ -697,6 +722,7 @@ enum PitchSpeller {
         }
 
         let ksAlters = keySignatureAlters(keyFifths)
+        let leadSp = keyMode == "minor" ? minorLeadingToneSpelling(keyFifths) : nil
         let order = stableSorted(Array(0..<n)) { pitches[$0] < pitches[$1] }
         for posA in 0..<n {
             let ia = order[posA], pa = pitches[ia]
@@ -711,7 +737,7 @@ enum PitchSpeller {
                 guard let curM = morphToStep.firstIndex(of: a.step) else { continue }
 
                 var candidates: [(score: Double, idx: Int, pitch: Int, spelling: PitchSpelling)] = []
-                for (idxChg, pChg, targetM, kept) in [(ib, pb, (curM + 1) % 7, a), (ia, pa, pythonModulo(curM - 1, 7), b)] {
+                for (idxChg, pChg, targetM, keptP, kept) in [(ib, pb, (curM + 1) % 7, pa, a), (ia, pa, pythonModulo(curM - 1, 7), pb, b)] {
                     if !mut[idxChg] { continue }
                     guard let cand = exactSpelling(pitch: pChg, morph: targetM) else { continue }
                     var sc = 0.0
@@ -723,6 +749,10 @@ enum PitchSpeller {
                     if cand.alter == ksAlters[cand.step] { sc += 3.0 }
                     if kept.alter == ksAlters[kept.step] { sc += 0.5 }
                     if (keyFifths > 0 && cand.alter < 0) || (keyFifths < 0 && cand.alter > 0) { sc -= 1.5 }
+                    if let lead = leadSp, (pythonModulo(pChg, 12) == lead.pc && cand.step == lead.step && cand.alter == lead.alter)
+                        || (pythonModulo(keptP, 12) == lead.pc && kept.step == lead.step && kept.alter == lead.alter) {
+                        sc += 58.0
+                    }
                     candidates.append((sc, idxChg, pChg, cand))
                 }
                 guard var best = candidates.first else { continue }
@@ -735,12 +765,21 @@ enum PitchSpeller {
         return out
     }
 
+    /// `_minor_leading_tone_spelling`: pitch class, step and alteration of the raised leading tone (#7) of the
+    /// minor key with `keyFifths`.
+    static func minorLeadingToneSpelling(_ keyFifths: Int) -> (pc: Int, step: String, alter: Int) {
+        let tpc = max(-7, min(7, keyFifths)) + 8
+        return (pythonModulo(7 * tpc, 12), morphToStep[pythonModulo(4 * tpc, 7)], Int((Double(tpc + 1) / 7.0).rounded(.down)))
+    }
+
     /// `fix_simultaneous_augmented_unisons`: resolves augmented unisons in every chord (same measure, staff,
     /// voice and onset tick; grace notes clustered within 30 ms) in the key of its bar (`keySegments`, else
-    /// `defaultFifths`). `bars` overrides the 0-based bar used for the key lookup. Returns the notes changed.
+    /// `defaultFifths` / `defaultMode`). `bars` overrides the 0-based bar used for the key lookup. Returns the
+    /// notes changed.
     @discardableResult
-    static func fixSimultaneousAugmentedUnisons(_ notes: inout [QuantizedNote], defaultFifths: Int, keySegments: [KeySegment],
-                                                bars: [Int]? = nil, divisionsPerQuarter: Int = 24) -> Int {
+    static func fixSimultaneousAugmentedUnisons(_ notes: inout [QuantizedNote], defaultFifths: Int, defaultMode: String = "major",
+                                                keySegments: [KeySegment], bars: [Int]? = nil,
+                                                divisionsPerQuarter: Int = 24) -> Int {
         if notes.count < 2 { return 0 }
         struct BucketKey: Hashable { var measure: Int, staff: Int, voice: Int, tick: Int, grace: Bool }
         var buckets: [BucketKey: [Int]] = [:]
@@ -773,13 +812,16 @@ enum PitchSpeller {
                 clusters = [rawIdxs]
             }
             var kf = defaultFifths
+            var km = defaultMode.isEmpty ? "major" : defaultMode
             if let lastSeg = keySegments.last {
                 let b0 = bars?[rawIdxs[0]] ?? max(0, key.measure - 1)
-                kf = keySegments.first { $0.startBar <= b0 && b0 < $0.endBar }?.fifths ?? lastSeg.fifths
+                let seg = keySegments.first { $0.startBar <= b0 && b0 < $0.endBar } ?? lastSeg
+                kf = seg.fifths
+                km = seg.mode.isEmpty ? "major" : seg.mode
             }
             for idxs in clusters where idxs.count >= 2 {
                 let old = idxs.map { PitchSpelling(step: notes[$0].step, alter: notes[$0].alter, octave: notes[$0].octave) }
-                let resolved = resolveChordAugmentedUnisons(pitches: idxs.map { notes[$0].pitch }, spellings: old, keyFifths: kf)
+                let resolved = resolveChordAugmentedUnisons(pitches: idxs.map { notes[$0].pitch }, spellings: old, keyFifths: kf, keyMode: km)
                 for (j, i) in idxs.enumerated() where resolved[j] != old[j] {
                     notes[i].step = resolved[j].step
                     notes[i].alter = resolved[j].alter

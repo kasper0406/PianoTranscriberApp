@@ -2,7 +2,7 @@
 //  NoteRefinerFeatures.swift
 //  PianoTranscriber
 //
-//  Model 2 (two-pass note refiner) inputs, ported from midi-to-score v0.4.1 (unchanged since v0.3.0):
+//  Model 2 (two-pass note refiner) inputs, ported from midi-to-score v0.4.3 (unchanged since v0.3.0 but for v0.4.2's stable pitch sort and -0.0 clean-up):
 //  `extract_note_grid_inputs` (`scorer/m2/m2_decode.py`), `encode_note_window_features`
 //  (`scorer/m2/features.py`, Pass 1) and `build_pass2_extra_features` (`scorer/m2/model2_nnx.py`).
 //  There is no shared encoder: the Pass-2 input is the Pass-1 window features plus the extra features.
@@ -145,12 +145,8 @@ enum NoteRefinerFeatures {
             while j < n && (Double(onsets[j]) - onI) <= 0.035 { j += 1 }
             let cnt = j - i
             if cnt > 1 {
-                // `np.argsort(pitches[i:j])` (quicksort: equal pitches in a cluster of more than 16 notes
-                // are not kept in input order). Past 32 notes, where numpy's heapsort fallback could
-                // take over, input order (no piano chord in 35 ms has that many notes).
-                let order = cnt <= 32
-                    ? numpyArgsortQuick((i..<j).map { Double(pitches[$0]) }).map { $0 + i }
-                    : (i..<j).sorted { a, b in pitches[a] < pitches[b] || (pitches[a] == pitches[b] && a < b) }
+                // `np.argsort(pitches[i:j], kind="stable")` (v0.4.2): equal pitches keep input order.
+                let order = (i..<j).sorted { a, b in pitches[a] < pitches[b] || (pitches[a] == pitches[b] && a < b) }
                 for k in i..<j { chordSize[k] = Float(cnt) }
                 for (r, idx) in order.enumerated() { chordRank[idx] = Float(r) / Float(Double(cnt - 1)) }
             }
@@ -267,6 +263,8 @@ enum NoteRefinerFeatures {
                 f[row + 63] = (onPed[k] > Float(0.5) && offPed[k] > Float(0.5)) ? 1 : 0
             }
         }
+        // `f[f == 0.0] = 0.0` (v0.4.2): no -0.0 reaches the network.
+        for i in feats.indices where feats[i] == 0 { feats[i] = 0 }
         return (feats, mask)
     }
 
