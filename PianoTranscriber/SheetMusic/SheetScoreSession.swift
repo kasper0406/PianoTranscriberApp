@@ -88,7 +88,8 @@ final class SheetScoreSession {
         try Task.checkCancellation()
         let job = jobs[key] ?? start(key, subject: subject, title: title, corrections: corrections, priority: priority)
         if priority > job.priority {
-            // Awaiting the task from a task of this priority raises it (and the engine work it awaits).
+            // Awaiting the task from a task of this priority raises it (though not every thread
+            // the scorer's work runs on: the roll asks at the sheet's priority for that reason).
             let task = job.task
             Task.detached(priority: priority) { _ = try? await task.value }
         }

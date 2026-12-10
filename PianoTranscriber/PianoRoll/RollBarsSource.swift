@@ -83,7 +83,10 @@ final class RollBarsSource {
         do {
             try await Task.sleep(for: coldStartDelay)
             guard isCurrent() else { return }
-            let sheet = try await session.sheet(title: request.title, corrections: keys.corrections, priority: .utility)
+            // At the sheet's priority, not in the background: the sheet opened meanwhile joins this
+            // scoring, and raising a utility task's priority does not reach the scorer's worker
+            // threads (measured: joining utility work took up to twice as long as scoring afresh).
+            let sheet = try await session.sheet(title: request.title, corrections: keys.corrections, priority: .userInitiated)
             guard isCurrent() else { return }
             await show(sheet, keys: keys, request: request, isCurrent: isCurrent, saveBars: saveBars)
         } catch {

@@ -396,7 +396,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             // After: the session's sheet.
             let session = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly))
             session.subject = .init(transcription: t, noteOffsets: offsets, eventsData: events, loadBeats: nil, saveBeats: nil)
-            let rolled = try await session.sheet(title: name, corrections: ScoreCorrections(), priority: .utility)
+            let rolled = try await session.sheet(title: name, corrections: ScoreCorrections())
             _ = await RollBarsSource.bars(of: rolled, key: Data())
             started = ContinuousClock.now
             _ = try await session.sheet(title: name, corrections: ScoreCorrections())
@@ -431,7 +431,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             let midRollBefore = (ContinuousClock.now - started).seconds
             let coldSession = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly))
             coldSession.subject = .init(transcription: t, noteOffsets: offsets, eventsData: events, loadBeats: nil, saveBeats: nil)
-            let rollJoin = Task { try await coldSession.sheet(title: name, corrections: ScoreCorrections(), priority: .utility) }
+            let rollJoin = Task { try await coldSession.sheet(title: name, corrections: ScoreCorrections()) }
             try await Task.sleep(for: .seconds(1))
             rollJoin.cancel()
             started = ContinuousClock.now
