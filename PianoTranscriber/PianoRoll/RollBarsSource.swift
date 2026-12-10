@@ -3,10 +3,10 @@
 //  PianoTranscriber
 //
 //  Gets the printed score's bars for the piano roll: from what was saved with the transcription
-//  when that is current, otherwise by scoring it in the background (on the shared
-//  `SheetMusicEngine`, the same call as the sheet) and saving the result. Never on the main
-//  actor beyond publishing; never blocks playback or drawing; bars that do not belong to the
-//  current transcription and corrections are never shown.
+//  when that is current, otherwise from the player's `SheetScoreSession` (the sheet the sheet
+//  screen scored or shows, or one scored in the background for the roll) and saving the result.
+//  Never on the main actor beyond publishing; never blocks playback or drawing; bars that do not
+//  belong to the current transcription and corrections are never shown.
 //
 
 import Foundation
@@ -35,10 +35,8 @@ final class RollBarsSource {
 
     /// What the bars are for. Plain values (read from the record on the main actor).
     struct Request: Sendable {
-        /// Decoded from `eventsData`.
-        var transcription: Transcription
         var title: String
-        /// The events bytes `transcription` was decoded from.
+        /// The events bytes the session's transcription was decoded from.
         var eventsData: Data
         /// The record's stored corrections.
         var corrections: Data?
@@ -46,20 +44,14 @@ final class RollBarsSource {
         var storedBars: Data?
     }
 
-    /// Where results are saved and the stored beat tracker output is read (main actor: SwiftData).
-    struct Storage {
-        var loadBeats: @MainActor () -> Data?
-        var saveBars: @MainActor (Data) -> Void
-        var saveBeats: @MainActor (Data) -> Void
-    }
-
-    /// How long cold scoring waits after the roll appears, so staging audio and the first frames go first.
+    /// How long new scoring waits after the roll appears, so staging audio and the first frames go first.
     @ObservationIgnored var coldStartDelay: Duration = .milliseconds(400)
-    @ObservationIgnored var engine: SheetMusicEngine = .shared
 
-    /// Shows the bars for `request`: at once if they are current (in memory or saved), else after
-    /// scoring. Run from a `.task(id:)`: cancelling it cancels the scoring.
-    func update(_ request: Request, storage: Storage) async {
+    /// Shows the bars for `request`: at once if they are current (in memory or saved) or the sheet
+    /// for them was already scored in `session`, else after `session` scored it (`saveBars` then
+    /// stores them). Run from a `.task(id:)`: cancelling it stops the waiting (the session decides
+    /// whether the scoring goes on).
+    func update(_ request: Request, session: SheetScoreSession, saveBars: @MainActor (Data) -> Void) async {
         generation += 1
         let generation = generation
         isScoring = false
@@ -77,35 +69,32 @@ final class RollBarsSource {
             publish(stored, key: keys.bars, input: request)
             return
         }
+        // Scored already (by the sheet, or earlier here): even after this request failed before.
+        if let sheet = session.finishedSheet(title: request.title, corrections: keys.corrections) {
+            await show(sheet, keys: keys, request: request, isCurrent: isCurrent, saveBars: saveBars)
+            return
+        }
         hide()
         guard failedKey != keys.bars else { return }
         isScoring = true
         defer { if generation == self.generation { isScoring = false } }
         do {
             try await Task.sleep(for: coldStartDelay)
-            let storedBeatsData = storage.loadBeats()
-            let storedBeats = await Self.decodeBeats(storedBeatsData, key: keys.beats)
             guard isCurrent() else { return }
-            let engine = engine
-            let noteOffsets = SheetMusicPipeline.noteOffsets(for: request.transcription.noteEnd)
-            let work = Task.detached(priority: .utility) {
-                try await engine.bars(for: request.transcription, noteOffsets: noteOffsets, title: request.title,
-                                      corrections: keys.corrections, storedBeats: storedBeats, beatsKey: keys.beats)
-            }
-            let outcome = try await withTaskCancellationHandler {
-                try await work.value
-            } onCancel: {
-                work.cancel()
-            }
+            let sheet = try await session.sheet(title: request.title, corrections: keys.corrections, priority: .utility)
             guard isCurrent() else { return }
-            publish(outcome.bars, key: keys.bars, input: request)
-            let encoded = await Self.encode(bars: outcome.bars, key: keys.bars, beats: outcome.beatsToStore, beatsKey: keys.beats)
-            guard isCurrent() else { return }
-            if let data = encoded.bars { storage.saveBars(data) }
-            if let data = encoded.beats { storage.saveBeats(data) }
+            await show(sheet, keys: keys, request: request, isCurrent: isCurrent, saveBars: saveBars)
         } catch {
             if isCurrent(), !(error is CancellationError) { failedKey = keys.bars }
         }
+    }
+
+    private func show(_ sheet: ScoredSheet, keys: Keys, request: Request, isCurrent: () -> Bool,
+                      saveBars: @MainActor (Data) -> Void) async {
+        let (bars, data) = await Self.bars(of: sheet, key: keys.bars)
+        guard isCurrent() else { return }
+        publish(bars, key: keys.bars, input: request)
+        if let data { saveBars(data) }
     }
 
     private func hide() {
@@ -125,15 +114,13 @@ final class RollBarsSource {
 
     struct Keys: Sendable {
         var bars: Data
-        var beats: Data
         var corrections: ScoreCorrections
     }
 
     @concurrent
     static func keys(for request: Request) async -> Keys {
         let corrections = ScoreStoreKey.appliedCorrections(request.corrections)
-        return Keys(bars: ScoreStoreKey.bars(eventsData: request.eventsData, corrections: corrections),
-                    beats: ScoreStoreKey.beats(eventsData: request.eventsData), corrections: corrections)
+        return Keys(bars: ScoreStoreKey.bars(eventsData: request.eventsData, corrections: corrections), corrections: corrections)
     }
 
     @concurrent
@@ -141,30 +128,10 @@ final class RollBarsSource {
         StoredScoreBars.bars(from: data, key: key)
     }
 
+    /// The printed bars of `sheet`, and them encoded for saving.
     @concurrent
-    static func decodeBeats(_ data: Data?, key: Data) async -> StoredScorerBeats? {
-        StoredScorerBeats.decode(data, key: key)
-    }
-
-    @concurrent
-    static func encode(bars: ScoreBars, key: Data, beats: SheetMusicPipeline.FoundBeats?,
-                       beatsKey: Data) async -> (bars: Data?, beats: Data?) {
-        (try? StoredScoreBars(key: key, bars: bars).encoded(),
-         try? beats.map { try StoredScorerBeats(key: beatsKey, beats: $0).encoded() })
-    }
-
-    /// Before the sheet opens: hands the engine the saved beat tracker output, so its first score in
-    /// this session skips that network. Returns once the engine has it (or it does not apply).
-    /// Harmless if the engine already has it or it is stale.
-    static func prepareSheet(transcription: Transcription, eventsData: Data, storedBeats: Data?,
-                             engine: SheetMusicEngine = .shared) async {
-        guard storedBeats != nil else { return }
-        let task = Task.detached(priority: .userInitiated) {
-            let key = ScoreStoreKey.beats(eventsData: eventsData)
-            guard let stored = StoredScorerBeats.decode(storedBeats, key: key) else { return }
-            await engine.restoreBeats(stored, key: key, for: transcription,
-                                      noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd))
-        }
-        await task.value
+    static func bars(of sheet: ScoredSheet, key: Data) async -> (ScoreBars, Data?) {
+        let bars = ScoreBars(sheet: sheet)
+        return (bars, try? StoredScoreBars(key: key, bars: bars).encoded())
     }
 }

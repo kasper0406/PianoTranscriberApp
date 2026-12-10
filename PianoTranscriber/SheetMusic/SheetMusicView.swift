@@ -35,15 +35,18 @@ struct SheetMusicView: View {
     /// `noteOffsets` is what the transcription's note offsets mean (see
     /// `SheetMusicPipeline.noteOffsets(for:)`). `storedCorrections` is what the library
     /// holds for the transcription; `saveCorrections` is called with the corrections after each change
-    /// that was scored successfully (if it throws, the change is undone).
+    /// that was scored successfully (if it throws, the change is undone). `score` scores the
+    /// transcription with given corrections (the player's `SheetScoreSession`, shared with the
+    /// roll); without it the shared engine is asked directly.
     init(transcription: Transcription, noteOffsets: NoteOffsets, title: String, storedCorrections: Data? = nil,
-         saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in }) {
+         score: SheetMusicModel.Score? = nil, saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in }) {
         self.transcription = transcription
         self.title = title
         _model = State(initialValue: SheetMusicModel(stored: storedCorrections, score: { corrections, progress in
             #if DEBUG
             try await DebugLaunchOptions.delaySheetMusicScoring()
             #endif
+            if let score { return try await score(corrections, progress) }
             return try await SheetMusicEngine.shared.sheet(for: transcription, noteOffsets: noteOffsets, title: title,
                                                           corrections: corrections, progress: progress)
         }, save: saveCorrections))

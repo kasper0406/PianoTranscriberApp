@@ -5,7 +5,8 @@
 //  Measurements behind the roll's bar lines (not a regression test): what the beat grid of the
 //  printed score depends on, what each scorer stage costs, and how large each candidate for saving
 //  is. Runs only with `TEST_RUNNER_PT_MEASURE_BARS=1`; library pieces are read from
-//  `TEST_RUNNER_PT_MEASURE_PIECES` (a directory of `TranscriptionEvents` plists).
+//  `TEST_RUNNER_PT_MEASURE_PIECES` (a directory of `TranscriptionEvents` plists, and of
+//  `*.events.json` exports for the shared-scoring check).
 //
 
 import SwiftUI
@@ -295,6 +296,157 @@ final class RollBarsMeasurementTests: XCTestCase {
     private func f1(_ x: Double) -> String { String(format: "%.1f", x) }
     private func kb(_ n: Int) -> String { String(format: "%.0fKB", Double(n) / 1024) }
 
+    // MARK: - Shared scoring
+
+    /// The library pieces as the app holds them: events bytes and the decoded transcription.
+    private func libraryTranscriptions() throws -> [(name: String, transcription: Transcription, events: Data)] {
+        guard let dir = ProcessInfo.processInfo.environment["PT_MEASURE_PIECES"] else { return [] }
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir)
+            .filter { $0.hasSuffix(".plist") || $0.hasSuffix(".events.json") }.sorted()
+        return try files.map { file in
+            let raw = try Data(contentsOf: URL(filePath: dir).appending(path: file))
+            let events: TranscriptionEvents
+            if file.hasSuffix(".json") {
+                struct Export: Decodable {
+                    struct N: Decodable { var midi_note: Int; var midi_velocity: Int; var onset_sec: Double; var offset_sec: Double }
+                    struct P: Decodable { var onset_sec: Double; var offset_sec: Double }
+                    var input_mode: String
+                    var notes: [N]
+                    var pedals: [P]
+                }
+                let e = try JSONDecoder().decode(Export.self, from: raw)
+                events = try TranscriptionEvents(
+                    notes: e.notes.map { TranscribedNote(onset: $0.onset_sec, offset: $0.offset_sec, key: $0.midi_note, velocity: $0.midi_velocity) },
+                    pedals: e.pedals.map { SustainPedalEvent(onset: $0.onset_sec, offset: $0.offset_sec) },
+                    noteEnd: e.input_mode == "finger_release" ? .keyRelease : .soundEnd)
+            } else {
+                events = try TranscriptionEvents.decode(raw)
+            }
+            let data = file.hasSuffix(".json") ? try events.encoded() : raw
+            let t = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: events.notes, pedals: events.pedals, noteEnd: events.noteEnd)
+            return (file.components(separatedBy: ".").first ?? file, t, data)
+        }
+    }
+
+    /// On the library pieces (Hedwig's rolled chords among them): the bars are the printed
+    /// measures with and without corrections; a sheet scored from saved beats is byte-identical;
+    /// and what opening the sheet after the roll, or coming back to the roll after a correction,
+    /// costs when each screen scores for itself (as before) and with the shared session.
+    @MainActor
+    func testMeasureSharedScoringOnLibraryPieces() async throws {
+        try XCTSkipUnless(enabled, "set TEST_RUNNER_PT_MEASURE_BARS=1")
+        var lines: [String] = []
+        func log(_ s: String) { lines.append(s); print("SHARED " + s) }
+        let pieces = try libraryTranscriptions()
+        try XCTSkipIf(pieces.isEmpty, "no pieces")
+        for (name, t, events) in pieces {
+            let offsets = SheetMusicPipeline.noteOffsets(for: t.noteEnd)
+            let key = ScoreStoreKey.beats(eventsData: events)
+
+            // Printed measures, without and with corrections.
+            let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+            let plain = try await engine.sheet(for: t, noteOffsets: offsets, title: name, progress: { _ in })
+            try RollBarsTests.checkBarsArePrintedMeasures(plain, "\(name) plain")
+            let lines0 = plain.result.grid.downbeatsSec
+            var barStart = ScoreCorrections()
+            if lines0.count > 4 {
+                let between = (lines0[2] + lines0[3]) / 2
+                barStart.addDownbeat(at: t.notes.map(\.onset).min { abs($0 - between) < abs($1 - between) }!)
+            }
+            var pinned = ScoreCorrections()
+            pinned.sections = [.init(start: 0), .init(start: lines0[lines0.count / 2], pins: .init(timeSignature: "3/4"))]
+            var halved = ScoreCorrections()
+            halved.sections = [.init(start: 0, pins: .init(beatScale: 0.5))]
+            var checked: [String] = []
+            for (label, c) in [("bar start", barStart), ("pinned 3/4", pinned), ("beats /2", halved)] {
+                do {
+                    let sheet = try await engine.sheet(for: t, noteOffsets: offsets, title: name, corrections: c, progress: { _ in })
+                    try RollBarsTests.checkBarsArePrintedMeasures(sheet, "\(name) \(label)")
+                    checked.append("\(label) \(ScoreBars(sheet: sheet).bars.count) bars")
+                } catch ReconcilerError.infeasibleLocks {
+                    checked.append("\(label) infeasible (the sheet refuses it too)")
+                }
+            }
+            let bars = ScoreBars(sheet: plain)
+            let rolls = plain.document.components(separatedBy: "<arpeggiate").count - 1
+            log("\(name): \(t.notes.count) notes, measures \(bars.bars.first?.number ?? -1)...\(bars.bars.last?.number ?? -1) "
+                + "(pickup: \(bars.bars.first?.isPickup == true)), rolled-chord marks \(rolls); printed measures hold: plain, "
+                + checked.joined(separator: ", "))
+
+            // Saved beats give the same document, byte for byte.
+            let fresh = SheetMusicEngine(computeUnits: .cpuOnly)
+            let first = try await fresh.scoredSheet(for: t, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
+                                                    storedBeats: nil, storedKey: nil, beatsKey: key)
+            let stored = StoredScorerBeats.decode(try StoredScorerBeats(key: key, beats: try XCTUnwrap(first.beatsToStore)).encoded(), key: key)
+            let reloaded = Transcription(audioFileUrl: t.audioFileUrl, notes: t.notes, pedals: t.pedals, noteEnd: t.noteEnd)
+            let restoring = SheetMusicEngine(computeUnits: .cpuOnly)
+            let second = try await restoring.scoredSheet(for: reloaded, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
+                                                         storedBeats: stored, storedKey: stored?.key, beatsKey: key)
+            XCTAssertTrue(second.restoredBeats, name)
+            XCTAssertEqual(second.sheet.document, first.sheet.document, "\(name): saved vs fresh")
+            log("  saved vs fresh document: \(second.sheet.document == first.sheet.document ? "byte-identical" : "DIFFERENT") (\(first.sheet.document.utf8.count) bytes)")
+
+            // Roll, then the sheet. Before: each screen scored for itself (the engine had Model 1 cached).
+            let before = SheetMusicEngine(computeUnits: .cpuOnly)
+            _ = try await before.scoredSheet(for: t, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
+                                             storedBeats: nil, storedKey: nil, beatsKey: key)
+            var started = ContinuousClock.now
+            _ = try await before.sheet(for: t, noteOffsets: offsets, title: name, progress: { _ in })
+            let rollToSheetBefore = (ContinuousClock.now - started).seconds
+            // After: the session's sheet.
+            let session = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly))
+            session.subject = .init(transcription: t, noteOffsets: offsets, eventsData: events, loadBeats: nil, saveBeats: nil)
+            let rolled = try await session.sheet(title: name, corrections: ScoreCorrections(), priority: .utility)
+            _ = await RollBarsSource.bars(of: rolled, key: Data())
+            started = ContinuousClock.now
+            _ = try await session.sheet(title: name, corrections: ScoreCorrections())
+            let rollToSheetAfter = (ContinuousClock.now - started).seconds
+
+            // A correction in the sheet, then back to the roll.
+            started = ContinuousClock.now
+            _ = try await before.sheet(for: t, noteOffsets: offsets, title: name, corrections: halved, progress: { _ in })
+            let correction = (ContinuousClock.now - started).seconds
+            started = ContinuousClock.now
+            let rescored = try await before.scoredSheet(for: t, noteOffsets: offsets, title: name, corrections: halved,
+                                                        storedBeats: nil, storedKey: key, beatsKey: key)
+            _ = ScoreBars(sheet: rescored.sheet)
+            let correctionToRollBefore = (ContinuousClock.now - started).seconds
+            _ = try await session.sheet(title: name, corrections: halved)
+            started = ContinuousClock.now
+            let held = try XCTUnwrap(session.finishedSheet(title: name, corrections: halved))
+            _ = await RollBarsSource.bars(of: held, key: Data())
+            let correctionToRollAfter = (ContinuousClock.now - started).seconds
+
+            // The sheet opened 1 s into the roll's cold scoring. Before: the roll's scoring was
+            // cancelled when the sheet covered it, and the sheet scored. After: the sheet joins.
+            let coldBefore = SheetMusicEngine(computeUnits: .cpuOnly)
+            let rollTask = Task.detached(priority: .utility) {
+                try await coldBefore.scoredSheet(for: t, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
+                                                 storedBeats: nil, storedKey: nil, beatsKey: key)
+            }
+            try await Task.sleep(for: .seconds(1))
+            rollTask.cancel()
+            started = ContinuousClock.now
+            _ = try await coldBefore.sheet(for: t, noteOffsets: offsets, title: name, progress: { _ in })
+            let midRollBefore = (ContinuousClock.now - started).seconds
+            let coldSession = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly))
+            coldSession.subject = .init(transcription: t, noteOffsets: offsets, eventsData: events, loadBeats: nil, saveBeats: nil)
+            let rollJoin = Task { try await coldSession.sheet(title: name, corrections: ScoreCorrections(), priority: .utility) }
+            try await Task.sleep(for: .seconds(1))
+            rollJoin.cancel()
+            started = ContinuousClock.now
+            _ = try await coldSession.sheet(title: name, corrections: ScoreCorrections())
+            let midRollAfter = (ContinuousClock.now - started).seconds
+            XCTAssertEqual(coldSession.scoringsStarted, 1, name)
+
+            log("  roll -> sheet: before \(f(rollToSheetBefore)) s, after \(f(rollToSheetAfter * 1000)) ms; "
+                + "sheet opened 1 s into the roll's cold scoring: before \(f(midRollBefore)) s, after \(f(midRollAfter)) s; "
+                + "correction (beats /2) \(f(correction)) s, then -> roll: before \(f(correctionToRollBefore)) s, after \(f(correctionToRollAfter * 1000)) ms")
+        }
+        let out = URL(filePath: ProcessInfo.processInfo.environment["PT_MEASURE_OUT"] ?? NSTemporaryDirectory()).appending(path: "roll-bars-shared.txt")
+        try lines.joined(separator: "\n").write(to: out, atomically: true, encoding: .utf8)
+    }
+
     // MARK: - Saving and drawing
 
     /// For each library piece: blob sizes and encode/decode times of what is saved, scoring time
@@ -319,7 +471,9 @@ final class RollBarsMeasurementTests: XCTestCase {
 
             let cold = SheetMusicEngine(computeUnits: .cpuOnly)
             var started = ContinuousClock.now
-            let first = try await cold.bars(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(), storedBeats: nil, beatsKey: key)
+            let scored = try await cold.scoredSheet(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(),
+                                                    storedBeats: nil, storedKey: nil, beatsKey: key)
+            let first = (bars: ScoreBars(sheet: scored.sheet), beatsToStore: scored.beatsToStore)
             let tCold = (ContinuousClock.now - started).seconds
             let beats = StoredScorerBeats(key: key, beats: try XCTUnwrap(first.beatsToStore))
             var beatsData = Data()
@@ -333,9 +487,10 @@ final class RollBarsMeasurementTests: XCTestCase {
 
             let warm = SheetMusicEngine(computeUnits: .cpuOnly)
             started = ContinuousClock.now
-            let second = try await warm.bars(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(), storedBeats: decoded, beatsKey: key)
+            let second = try await warm.scoredSheet(for: t, noteOffsets: offsets, title: file, corrections: ScoreCorrections(),
+                                                    storedBeats: decoded, storedKey: decoded?.key, beatsKey: key)
             let tRestored = (ContinuousClock.now - started).seconds
-            XCTAssertEqual(second.bars, first.bars)
+            XCTAssertEqual(ScoreBars(sheet: second.sheet), first.bars)
             var c = ScoreCorrections()
             c.sections = [.init(start: 0, pins: .init(beatScale: 0.5))]
             started = ContinuousClock.now

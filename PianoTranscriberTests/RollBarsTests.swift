@@ -50,7 +50,7 @@ final class RollBarsTests: XCTestCase {
     /// starts at the grid's bar line m - 1 (where the sheet's Adjust mode puts it), each bar has
     /// the time signature the document prints, and every grid beat in the bars belongs to exactly one.
     /// Under v0.4.3 the document is drawn from `sheet.drawn` (rolled chords snapped onto one onset).
-    func checkBarsArePrintedMeasures(_ sheet: ScoredSheet, _ label: String) throws {
+    static func checkBarsArePrintedMeasures(_ sheet: ScoredSheet, _ label: String) throws {
         // The result as the document draws it (rolled chords snapped) and the writer's own layout of it.
         let result = sheet.drawn
         let bars = ScoreBars(sheet: sheet)
@@ -90,7 +90,7 @@ final class RollBarsTests: XCTestCase {
             let (transcription, _) = try barsFixtureTranscription(name)
             let sheet = try await engine.sheet(for: transcription, noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd),
                                                title: name, progress: { _ in })
-            try checkBarsArePrintedMeasures(sheet, name)
+            try Self.checkBarsArePrintedMeasures(sheet, name)
             let bars = ScoreBars(sheet: sheet)
             switch name {
             case "pickup_4_4":
@@ -129,13 +129,13 @@ final class RollBarsTests: XCTestCase {
         for (label, corrections) in [("bar start", barStart), ("pinned 3/4", pinned), ("beats ÷2", halved)] {
             let sheet = try await engine.sheet(for: transcription, noteOffsets: offsets, title: "Etude", corrections: corrections,
                                                progress: { _ in })
-            try checkBarsArePrintedMeasures(sheet, label)
+            try Self.checkBarsArePrintedMeasures(sheet, label)
             let bars = ScoreBars(sheet: sheet)
             XCTAssertNotEqual(bars, plainBars, "\(label) moves the bars")
             // The roll's request gives exactly these bars.
-            let outcome = try await engine.bars(for: transcription, noteOffsets: offsets, title: "Etude", corrections: corrections,
-                                                storedBeats: nil, beatsKey: Data())
-            XCTAssertEqual(outcome.bars, bars, label)
+            let outcome = try await engine.scoredSheet(for: transcription, noteOffsets: offsets, title: "Etude", corrections: corrections,
+                                                       storedBeats: nil, storedKey: nil, beatsKey: Data())
+            XCTAssertEqual(ScoreBars(sheet: outcome.sheet), bars, label)
             if label == "pinned 3/4" {
                 let measure = try XCTUnwrap(bars.bar(at: lines[lines.count / 2] + 0.01))
                 XCTAssertEqual(measure.timeSignatureLabel, "3/4")
@@ -266,8 +266,8 @@ final class RollBarsTests: XCTestCase {
             corrections.sections = [.init(start: 0, pins: .init(beatScale: 2))]
 
             let fresh = SheetMusicEngine(computeUnits: .cpuOnly)
-            let first = try await fresh.bars(for: transcription, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
-                                             storedBeats: nil, beatsKey: key)
+            let first = try await fresh.scoredSheet(for: transcription, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
+                                                    storedBeats: nil, storedKey: nil, beatsKey: key)
             XCTAssertFalse(first.restoredBeats)
             let toStore = StoredScorerBeats(key: key, beats: try XCTUnwrap(first.beatsToStore, "\(name): computed beats are handed back for storing"))
             let freshSheet = try await fresh.sheet(for: transcription, noteOffsets: offsets, title: name, progress: { _ in })
@@ -281,11 +281,12 @@ final class RollBarsTests: XCTestCase {
             let reloaded = Transcription(audioFileUrl: transcription.audioFileUrl, notes: transcription.notes,
                                          pedals: transcription.pedals, noteEnd: transcription.noteEnd)
             let restoring = SheetMusicEngine(computeUnits: .cpuOnly)
-            let second = try await restoring.bars(for: reloaded, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
-                                                  storedBeats: stored, beatsKey: key)
+            let second = try await restoring.scoredSheet(for: reloaded, noteOffsets: offsets, title: name, corrections: ScoreCorrections(),
+                                                         storedBeats: stored, storedKey: stored.key, beatsKey: key)
             XCTAssertTrue(second.restoredBeats, name)
             XCTAssertNil(second.beatsToStore, "\(name): nothing new to store")
-            XCTAssertEqual(second.bars, first.bars, name)
+            XCTAssertEqual(ScoreBars(sheet: second.sheet), ScoreBars(sheet: first.sheet), name)
+            XCTAssertEqual(second.sheet.document, first.sheet.document, "\(name): byte-identical from the stored beats")
             let restoredSheet = try await restoring.sheet(for: reloaded, noteOffsets: offsets, title: name, progress: { _ in })
             let timings = await restoring.lastTimings
             XCTAssertEqual(timings?.reusedBeats, true, "\(name): the beat tracker did not run")
@@ -301,8 +302,8 @@ final class RollBarsTests: XCTestCase {
         let offsets = SheetMusicPipeline.noteOffsets(for: transcription.noteEnd)
         let key = ScoreStoreKey.beats(eventsData: events)
         let engine = SheetMusicEngine(computeUnits: .cpuOnly)
-        let outcome = try await engine.bars(for: transcription, noteOffsets: offsets, title: "W", corrections: ScoreCorrections(),
-                                            storedBeats: nil, beatsKey: key)
+        let outcome = try await engine.scoredSheet(for: transcription, noteOffsets: offsets, title: "W", corrections: ScoreCorrections(),
+                                                   storedBeats: nil, storedKey: nil, beatsKey: key)
         let stored = StoredScorerBeats(key: key, beats: try XCTUnwrap(outcome.beatsToStore))
         let data = try stored.encoded()
         XCTAssertNil(StoredScorerBeats.decode(data, key: ScoreStoreKey.beats(eventsData: Data([1, 2, 3]))), "another key")
@@ -337,26 +338,39 @@ final class RollBarsTests: XCTestCase {
         XCTAssertFalse(wrongKey)
     }
 
-    // MARK: - The roll's source
+    // MARK: - The shared scoring and the roll's source
 
     @MainActor
     final class Saved {
         var bars: [Data] = []
         var beats: [Data] = []
+        var beatsLoads = 0
+    }
+
+    /// A session for the fixture whose saved beats live in `saved`.
+    @MainActor
+    private func session(_ transcription: Transcription, events: Data, saved: Saved,
+                         engine: SheetMusicEngine = SheetMusicEngine(computeUnits: .cpuOnly)) -> SheetScoreSession {
+        let session = SheetScoreSession(engine: engine)
+        let latest = { @MainActor in saved.beats.last }
+        session.subject = SheetScoreSession.Subject(
+            transcription: transcription, noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd), eventsData: events,
+            loadBeats: { @Sendable in
+                await MainActor.run { saved.beatsLoads += 1 }
+                return await latest()
+            },
+            saveBeats: { saved.beats.append($0) })
+        return session
     }
 
     @MainActor
     func testSourceScoresOnceThenUsesWhatWasSaved() async throws {
         let (transcription, events) = try barsFixtureTranscription("pickup_4_4")
         let saved = Saved()
-        let storage = RollBarsSource.Storage(loadBeats: { saved.beats.last }, saveBars: { saved.bars.append($0) },
-                                             saveBeats: { saved.beats.append($0) })
         let source = RollBarsSource()
-        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
-        source.engine = engine
-        var request = RollBarsSource.Request(transcription: transcription, title: "Pickup", eventsData: events,
-                                             corrections: nil, storedBars: nil)
-        await source.update(request, storage: storage)
+        let scores = session(transcription, events: events, saved: saved)
+        var request = RollBarsSource.Request(title: "Pickup", eventsData: events, corrections: nil, storedBars: nil)
+        await source.update(request, session: scores) { saved.bars.append($0) }
         let bars = try XCTUnwrap(source.bars)
         XCTAssertEqual(bars.bars.first?.number, 0)
         XCTAssertEqual(saved.bars.count, 1)
@@ -364,12 +378,12 @@ final class RollBarsTests: XCTestCase {
         let key = ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections())
         XCTAssertEqual(StoredScoreBars.bars(from: saved.bars[0], key: key), bars)
 
-        // Reopened (a new source and engine): the saved bars, without scoring.
+        // Reopened (a new source, session and engine): the saved bars, without scoring.
         let idle = SheetMusicEngine(computeUnits: .cpuOnly)
         let reopened = RollBarsSource()
-        reopened.engine = idle
+        let reopenedScores = session(transcription, events: events, saved: saved, engine: idle)
         request.storedBars = saved.bars[0]
-        await reopened.update(request, storage: storage)
+        await reopened.update(request, session: reopenedScores) { saved.bars.append($0) }
         XCTAssertEqual(reopened.bars, bars)
         let idleTimings = await idle.lastTimings
         XCTAssertNil(idleTimings, "nothing was scored")
@@ -379,7 +393,7 @@ final class RollBarsTests: XCTestCase {
         var corrections = ScoreCorrections()
         corrections.sections = [.init(start: 0, pins: .init(beatScale: 0.5))]
         request.corrections = try corrections.encoded()
-        await reopened.update(request, storage: storage)
+        await reopened.update(request, session: reopenedScores) { saved.bars.append($0) }
         let corrected = try XCTUnwrap(reopened.bars)
         XCTAssertNotEqual(corrected, bars)
         let timings = await idle.lastTimings
@@ -393,21 +407,20 @@ final class RollBarsTests: XCTestCase {
     func testSourceHidesStaleBarsAndStopsWhenCancelled() async throws {
         let (transcription, events) = try barsFixtureTranscription("waltz_3_4")
         let saved = Saved()
-        let storage = RollBarsSource.Storage(loadBeats: { nil }, saveBars: { saved.bars.append($0) }, saveBeats: { saved.beats.append($0) })
         let source = RollBarsSource()
-        source.engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let scores = session(transcription, events: events, saved: saved)
         source.coldStartDelay = .zero
-        var request = RollBarsSource.Request(transcription: transcription, title: "Waltz", eventsData: events, corrections: nil, storedBars: nil)
-        await source.update(request, storage: storage)
+        var request = RollBarsSource.Request(title: "Waltz", eventsData: events, corrections: nil, storedBars: nil)
+        await source.update(request, session: scores) { saved.bars.append($0) }
         XCTAssertNotNil(source.bars)
 
         var corrections = ScoreCorrections()
         corrections.sections = [.init(start: 0, pins: .init(timeSignature: "4/4"))]
         request.corrections = try corrections.encoded()
-        let task = Task { await source.update(request, storage: storage) }
+        let task = Task { await source.update(request, session: scores) { saved.bars.append($0) } }
         await Task.yield()
         XCTAssertNil(source.bars, "bars for other corrections are hidden before anything is awaited")
-        // Cancelled while the scorer runs.
+        // Cancelled while the scorer runs: the roll stops waiting at once.
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertTrue(source.isScoring)
         task.cancel()
@@ -417,14 +430,103 @@ final class RollBarsTests: XCTestCase {
         XCTAssertEqual(saved.bars.count, 1, "a cancelled update saves nothing")
 
         // An older update that resumes after a newer one published changes nothing.
-        let older = Task { await source.update(request, storage: storage) }
+        let older = Task { await source.update(request, session: scores) { saved.bars.append($0) } }
         await Task.yield()
         request.corrections = nil
-        await source.update(request, storage: storage)
+        await source.update(request, session: scores) { saved.bars.append($0) }
         let newest = source.bars
         XCTAssertNotNil(newest)
         await older.value
         XCTAssertEqual(source.bars, newest)
+    }
+
+    /// The roll scores; the sheet, opened while that scoring runs (the roll stops waiting when it
+    /// is covered), joins it; opened after, it takes the sheet scored. One scoring either way, and
+    /// the roll's bars are that sheet's printed measures.
+    @MainActor
+    func testRollThenSheetScoresOnce() async throws {
+        let (transcription, events) = try barsFixtureTranscription("waltz_3_4")
+        let saved = Saved()
+        let scores = session(transcription, events: events, saved: saved)
+        let source = RollBarsSource()
+        source.coldStartDelay = .zero
+        let request = RollBarsSource.Request(title: "Waltz", eventsData: events, corrections: nil, storedBars: nil)
+        let roll = Task { await source.update(request, session: scores) { saved.bars.append($0) } }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(scores.scoringsStarted, 1)
+        roll.cancel()  // the sheet is pushed over the roll
+        await roll.value
+        let sheet = try await scores.sheet(title: "Waltz", corrections: ScoreCorrections())
+        XCTAssertEqual(scores.scoringsStarted, 1, "the sheet joined the roll's scoring")
+        let again = try await scores.sheet(title: "Waltz", corrections: ScoreCorrections())
+        XCTAssertEqual(again.document, sheet.document)
+        XCTAssertEqual(scores.scoringsStarted, 1, "and the sheet opened again takes it")
+        // Back on the roll: its bars are the sheet's, without scoring.
+        await source.update(request, session: scores) { saved.bars.append($0) }
+        XCTAssertEqual(source.bars, ScoreBars(sheet: sheet))
+        XCTAssertEqual(scores.scoringsStarted, 1)
+        XCTAssertEqual(saved.beats.count, 1, "the beat tracker output is saved once")
+    }
+
+    /// A correction scored (and saved) in the sheet is what the roll shows on coming back,
+    /// without scoring; a roll request that failed before is answered by the sheet's score.
+    @MainActor
+    func testCorrectionInTheSheetGivesTheRollItsBars() async throws {
+        let (transcription, events) = try barsFixtureTranscription("etude_4_4")
+        let saved = Saved()
+        let scores = session(transcription, events: events, saved: saved)
+        let plain = try await scores.sheet(title: "Etude", corrections: ScoreCorrections())
+        var corrections = ScoreCorrections()
+        corrections.sections = [.init(start: 0, pins: .init(beatScale: 0.5))]
+        let corrected = try await scores.sheet(title: "Etude", corrections: corrections)
+        XCTAssertEqual(scores.scoringsStarted, 2)
+        XCTAssertNotEqual(corrected.document, plain.document)
+
+        let source = RollBarsSource()
+        source.coldStartDelay = .zero
+        let request = RollBarsSource.Request(title: "Etude", eventsData: events, corrections: try corrections.encoded(), storedBars: nil)
+        await source.update(request, session: scores) { saved.bars.append($0) }
+        XCTAssertEqual(source.bars, ScoreBars(sheet: corrected))
+        XCTAssertEqual(scores.scoringsStarted, 2, "the roll took the sheet's score")
+        XCTAssertEqual(StoredScoreBars.bars(from: saved.bars.last,
+                                            key: ScoreStoreKey.bars(eventsData: events, corrections: corrections)), source.bars)
+        // The sheet before the correction is still held (a correction whose save failed leaves it current).
+        XCTAssertNotNil(scores.finishedSheet(title: "Etude", corrections: ScoreCorrections()))
+        // Another title is another document.
+        XCTAssertNil(scores.finishedSheet(title: "Renamed", corrections: corrections))
+    }
+
+    /// Of two callers waiting for one scoring, one cancelled leaves the other its sheet; scoring
+    /// nobody waits for is cancelled when other scoring starts, and asking for it again scores
+    /// it afresh rather than joining the cancelled task.
+    @MainActor
+    func testCancellingOneCallerAndRestartingAfterCancellation() async throws {
+        let (transcription, events) = try barsFixtureTranscription("etude_4_4")
+        let saved = Saved()
+        let scores = session(transcription, events: events, saved: saved)
+        let first = Task { try await scores.sheet(title: "Etude", corrections: ScoreCorrections(), priority: .utility) }
+        let second = Task { try await scores.sheet(title: "Etude", corrections: ScoreCorrections()) }
+        try await Task.sleep(for: .milliseconds(100))
+        first.cancel()
+        let sheet = try await second.value
+        XCTAssertFalse(sheet.document.isEmpty)
+        XCTAssertEqual(scores.scoringsStarted, 1)
+
+        var pinned = ScoreCorrections()
+        pinned.sections = [.init(start: 0, pins: .init(timeSignature: "3/4"))]
+        let abandoned = Task { try await scores.sheet(title: "Etude", corrections: pinned) }
+        try await Task.sleep(for: .milliseconds(50))
+        abandoned.cancel()
+        _ = try? await abandoned.value
+        // Other corrections start: the abandoned scoring is cancelled and left.
+        var halved = ScoreCorrections()
+        halved.sections = [.init(start: 0, pins: .init(beatScale: 0.5))]
+        _ = try await scores.sheet(title: "Etude", corrections: halved)
+        let started = scores.scoringsStarted
+        let again = try await scores.sheet(title: "Etude", corrections: pinned)
+        XCTAssertFalse(again.document.isEmpty, "asked again, it is scored afresh")
+        XCTAssertGreaterThanOrEqual(scores.scoringsStarted, started)
+        XCTAssertEqual(saved.beats.count, 1)
     }
 }
 
@@ -464,7 +566,7 @@ final class RollBarsLibraryTests: XCTestCase {
     /// A store written before the new properties opens with them empty; they save and reopen; a
     /// deleted record takes them with it.
     @MainActor
-    func testAnOlderStoreOpensAndKeepsWhatIsSaved() throws {
+    func testAnOlderStoreOpensAndKeepsWhatIsSaved() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "RollBarsStore-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -504,7 +606,13 @@ final class RollBarsLibraryTests: XCTestCase {
             XCTAssertEqual(record.scoreBars, barsData)
             XCTAssertEqual(record.scorerBeats, beatsData)
             XCTAssertFalse(blobFiles().isEmpty, "the large blob is stored beside the store")
+            // Read off the main actor, in a context of its own.
+            let load = library.scorerBeatsLoader(for: record)
+            let offMain = await Task.detached { await load() }.value
+            XCTAssertEqual(offMain, beatsData)
             try library.delete(record)
+            let afterDelete = await Task.detached { await load() }.value
+            XCTAssertNil(afterDelete, "a deleted record reads as nothing")
             XCTAssertNoThrow(try library.saveScoreBars(barsData, for: record), "saving for a deleted record does nothing")
             XCTAssertTrue(try container.mainContext.fetch(FetchDescriptor<TranscriptionRecord>()).isEmpty)
         }

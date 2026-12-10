@@ -262,12 +262,17 @@ struct StoredScorerBeats: Codable, Equatable, Sendable {
 // MARK: - Engine
 
 extension SheetMusicEngine {
-    /// What `bars(for:...)` computed: the bars, and the beat tracker output to store when the
-    /// stored one was missing, stale or replaced (nil when it was used or was already current).
-    struct BarsOutcome: Sendable {
-        var bars: ScoreBars
+    /// What `scoredSheet(for:...)` computed: the sheet, and the beat tracker output to store when
+    /// the stored one was missing, stale or replaced (nil when it was used or was already current).
+    struct ScoringOutcome: Sendable {
+        var sheet: ScoredSheet
         var beatsToStore: SheetMusicPipeline.FoundBeats?
         var restoredBeats: Bool
+    }
+
+    /// True if this engine holds `transcription`'s beat tracker output (read with `noteOffsets`).
+    func hasBeats(for transcription: Transcription, noteOffsets: NoteOffsets) -> Bool {
+        beats.map { $0.transcription == transcription.id && $0.offsets == noteOffsets } ?? false
     }
 
     /// Makes `stored` (checked against `key`) the beat tracker output this engine reuses for
@@ -275,7 +280,7 @@ extension SheetMusicEngine {
     @discardableResult
     func restoreBeats(_ stored: StoredScorerBeats?, key: Data, for transcription: Transcription,
                       noteOffsets: NoteOffsets) -> Bool {
-        if let cached = beats, cached.transcription == transcription.id, cached.offsets == noteOffsets { return false }
+        if hasBeats(for: transcription, noteOffsets: noteOffsets) { return false }
         guard let stored, stored.key == key, let found = stored.foundBeats(for: transcription, offsets: noteOffsets) else {
             return false
         }
@@ -283,22 +288,25 @@ extension SheetMusicEngine {
         return true
     }
 
-    /// The printed bars of `transcription` scored with `corrections`, exactly as the sheet would
-    /// score it (the same `sheet` call), in one step on this actor: the stored beat tracker output
-    /// (if it matches `beatsKey`) is used, and a freshly computed one is returned for storing.
-    func bars(for transcription: Transcription, noteOffsets: NoteOffsets, title: String, corrections: ScoreCorrections,
-              storedBeats: StoredScorerBeats?, beatsKey: Data) async throws -> BarsOutcome {
-        let wasCached = beats.map { $0.transcription == transcription.id && $0.offsets == noteOffsets } ?? false
+    /// `transcription` scored with `corrections` (the `sheet` call), in one step on this actor:
+    /// `storedBeats` (if it matches `beatsKey`) is used, and the beat tracker output the engine
+    /// holds afterwards is returned for storing unless it is what is stored (`storedKey`: the key
+    /// it is stored under, nil if none). That includes output that an earlier, cancelled or failed,
+    /// scoring computed and never stored.
+    func scoredSheet(for transcription: Transcription, noteOffsets: NoteOffsets, title: String, corrections: ScoreCorrections,
+                     storedBeats: StoredScorerBeats?, storedKey: Data?, beatsKey: Data,
+                     progress: @escaping @Sendable (SheetMusicProgress) -> Void = { _ in }) async throws -> ScoringOutcome {
+        let wasCached = hasBeats(for: transcription, noteOffsets: noteOffsets)
         let restored = restoreBeats(storedBeats, key: beatsKey, for: transcription, noteOffsets: noteOffsets)
         let sheet = try await sheet(for: transcription, noteOffsets: noteOffsets, title: title, corrections: corrections,
-                                    progress: { _ in })
+                                    progress: progress)
         // After a CPU fallback the engine dropped what it had (restored or not) and ran Model 1 again.
         let replaced = lastTimings?.usedCPUFallback == true
         var toStore: SheetMusicPipeline.FoundBeats?
-        if replaced || (!restored && !(wasCached && storedBeats?.key == beatsKey)), let cached = beats,
+        if replaced || (!restored && !(wasCached && storedKey == beatsKey)), let cached = beats,
            cached.transcription == transcription.id, cached.offsets == noteOffsets {
             toStore = cached.beats
         }
-        return BarsOutcome(bars: ScoreBars(sheet: sheet), beatsToStore: toStore, restoredBeats: restored && !replaced)
+        return ScoringOutcome(sheet: sheet, beatsToStore: toStore, restoredBeats: restored && !replaced)
     }
 }

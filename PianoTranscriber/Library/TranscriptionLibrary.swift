@@ -329,18 +329,21 @@ final class TranscriptionLibrary {
 
     // MARK: - Reading
 
-    func events(for record: TranscriptionRecord) async throws -> TranscriptionEvents {
+    /// The record's events, decoded from `eventsData` (the record's own when nil).
+    func events(for record: TranscriptionRecord, eventsData: Data? = nil) async throws -> TranscriptionEvents {
         do {
-            return try await TranscriptionEvents.decodeInBackground(record.eventsData)
+            return try await TranscriptionEvents.decodeInBackground(eventsData ?? record.eventsData)
         } catch {
             throw LibraryError.eventsUnreadable(error)
         }
     }
 
-    /// The record as a playable transcription, backed by the library's audio file.
-    func transcription(for record: TranscriptionRecord) async throws -> Transcription {
+    /// The record as a playable transcription, backed by the library's audio file; decoded from
+    /// `eventsData` (bytes read from the record) when given, so a caller keying saved data by
+    /// the bytes has the ones decoded.
+    func transcription(for record: TranscriptionRecord, eventsData: Data? = nil) async throws -> Transcription {
         let audioURL = audioURL(for: record)
-        let events = try await events(for: record)
+        let events = try await events(for: record, eventsData: eventsData)
         return Transcription(audioFileUrl: audioURL, notes: events.notes, pedals: events.pedals, noteEnd: events.noteEnd)
     }
 
@@ -371,6 +374,18 @@ final class TranscriptionLibrary {
         guard !record.isDeleted, record.modelContext != nil, record.scoreBars != data else { return }
         record.scoreBars = data
         try save()
+    }
+
+    /// Reads the record's saved beat tracker output off the main actor (it is megabytes): in a
+    /// context of its own on the library's container, so the main context is not touched. A
+    /// record deleted meanwhile reads as nothing; a read racing a save may see the older bytes,
+    /// which their key and checksum then refuse or accept as they are.
+    func scorerBeatsLoader(for record: TranscriptionRecord) -> @Sendable () async -> Data? {
+        let container = modelContext.container
+        let id = record.persistentModelID
+        return {
+            await ScorerBeatsReader(modelContainer: container).scorerBeats(of: id)
+        }
     }
 
     /// Stores the scorer's beat tracker output (`StoredScorerBeats`) with the record, replacing any.
@@ -450,5 +465,15 @@ final class TranscriptionLibrary {
             modelContext.rollback()
             throw LibraryError.saveFailed(error)
         }
+    }
+}
+
+/// Reads `TranscriptionRecord.scorerBeats` in its own context (off the main actor).
+@ModelActor
+actor ScorerBeatsReader {
+    func scorerBeats(of id: PersistentIdentifier) -> Data? {
+        var descriptor = FetchDescriptor<TranscriptionRecord>(predicate: #Predicate { $0.persistentModelID == id })
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor))?.first?.scorerBeats
     }
 }

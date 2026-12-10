@@ -23,12 +23,13 @@ struct PlayerView: View {
     @State private var transcription: Transcription?
     /// The events bytes `transcription` was decoded from (what saved score data is keyed by).
     @State private var loadedEvents: Data?
-    @State private var isOpeningSheet = false
     @State private var loadError: String?
     @State private var playbackError: String?
     @State private var renaming: TranscriptionRecord?
     @State private var showsSheetMusic = false
     @State private var bars = RollBarsSource()
+    /// The scoring the sheet and the roll's bars share (see `SheetScoreSession`).
+    @State private var scores = SheetScoreSession()
     @AppStorage(RollBarsSource.visibilityKey) private var showsBarLines = true
     @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
     @Environment(\.dismiss) private var dismiss
@@ -65,11 +66,11 @@ struct PlayerView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    Task { await openSheetMusic() }
+                    openSheetMusic()
                 } label: {
                     Label("Sheet Music", systemImage: "music.note.list")
                 }
-                .disabled((transcription?.notes.isEmpty ?? true) || isOpeningSheet)
+                .disabled(transcription?.notes.isEmpty ?? true)
                 ShareLink(item: MidiExport(record: record), preview: SharePreview(record.title)) {
                     Label("Share MIDI", systemImage: "square.and.arrow.up")
                 }
@@ -83,9 +84,13 @@ struct PlayerView: View {
         .renameAlert(for: $renaming, library: library)
         .navigationDestination(isPresented: $showsSheetMusic) {
             if let transcription {
+                let title = record.title
                 SheetMusicView(transcription: transcription,
                                noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd),
-                               title: record.title, storedCorrections: record.scoreCorrections) { corrections in
+                               title: title, storedCorrections: record.scoreCorrections,
+                               score: { [scores] corrections, progress in
+                                   try await scores.sheet(title: title, corrections: corrections, progress: progress)
+                               }) { corrections in
                     try library.saveScoreCorrections(corrections, for: record)
                 }
             }
@@ -139,17 +144,9 @@ struct PlayerView: View {
         }
     }
 
-    /// Opens the sheet after handing the scorer the saved beat tracker output (a few ms), so its
-    /// first score skips that network. Not while the roll is scoring: the sheet then waits for
-    /// the engine anyway, and the tap should not.
-    private func openSheetMusic() async {
-        guard !isOpeningSheet else { return }
-        if let transcription, let loadedEvents, isRecordAvailable, !bars.isScoring {
-            isOpeningSheet = true
-            await RollBarsSource.prepareSheet(transcription: transcription, eventsData: loadedEvents,
-                                              storedBeats: record.scorerBeats)
-            isOpeningSheet = false
-        }
+    /// Opens the sheet. Its scoring joins the roll's if that is under way (same corrections), or
+    /// takes the sheet the roll already scored.
+    private func openSheetMusic() {
         guard isRecordAvailable else { return }
         showsSheetMusic = true
     }
@@ -167,26 +164,30 @@ struct PlayerView: View {
     }
 
     private func updateBars() async {
-        guard barsTaskID.isShown, let transcription, let loadedEvents, isRecordAvailable else { return }
-        let request = RollBarsSource.Request(transcription: transcription, title: record.title, eventsData: loadedEvents,
+        guard barsTaskID.isShown, transcription != nil, let loadedEvents, isRecordAvailable else { return }
+        let request = RollBarsSource.Request(title: record.title, eventsData: loadedEvents,
                                              corrections: record.scoreCorrections, storedBars: record.scoreBars)
         let record = record
         let library = library
-        await bars.update(request, storage: RollBarsSource.Storage(
-            loadBeats: { record.isDeleted || record.modelContext == nil ? nil : record.scorerBeats },
-            saveBars: { try? library.saveScoreBars($0, for: record) },
-            saveBeats: { try? library.saveScorerBeats($0, for: record) }))
+        await bars.update(request, session: scores) { try? library.saveScoreBars($0, for: record) }
     }
 
     private func load() async {
         guard transcription == nil, loadError == nil else { return }
         do {
             let events = record.eventsData
-            transcription = try await library.transcription(for: record)
+            let loaded = try await library.transcription(for: record, eventsData: events)
+            let record = record
+            let library = library
+            scores.subject = SheetScoreSession.Subject(
+                transcription: loaded, noteOffsets: SheetMusicPipeline.noteOffsets(for: loaded.noteEnd), eventsData: events,
+                loadBeats: library.scorerBeatsLoader(for: record),
+                saveBeats: { try? library.saveScorerBeats($0, for: record) })
+            transcription = loaded
             loadedEvents = events
             #if DEBUG
             if DebugLaunchOptions.consumeOpenSheetMusic() {
-                await openSheetMusic()
+                openSheetMusic()
             }
             #endif
         } catch {
