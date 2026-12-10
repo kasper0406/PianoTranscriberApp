@@ -1189,10 +1189,15 @@ final class ScoreCorrectionsTests: XCTestCase {
         let layout = MusicXMLWriter.buildLayout(after.result)
         XCTAssertEqual(layout.timeSignatures[2]?.description, "3/4", "the change starts at the tapped measure")
         // Measure 1 stays the first section's bar: in 4/4, three beats long between the bar start at
-        // 0.5 s and the section's bar line (printed with its own time signature, as before the split).
+        // 0.5 s and the section's bar line. Before the split it is printed in the 4/4 of the pickup
+        // and measure 2; after it, measure 2 is 3/4, so measure 1 is printed with the time signature
+        // of its length and the pickup shares it (midi-to-score v0.4.2: OSMD never draws a time
+        // signature on measure 1 when the pickup has its own, so the two print one).
         XCTAssertEqual(after.result.grid.measureTimeSignatures.first { $0.startBar <= 0 && 0 < $0.endBar }?.timeSignature.description, "4/4")
         XCTAssertEqual(after.result.grid.downbeatIndices[1] - after.result.grid.downbeatIndices[0], 3)
-        XCTAssertEqual(layout.timeSignatures[1], MusicXMLWriter.buildLayout(before.result).timeSignatures[1])
+        XCTAssertEqual(MusicXMLWriter.buildLayout(before.result).timeSignatures[1]?.description, "4/4")
+        XCTAssertEqual(layout.timeSignatures[1]?.description, "3/4")
+        XCTAssertEqual(layout.timeSignatures[0], layout.timeSignatures[1])
         XCTAssertEqual(model.sections[0].timeSignature.description, "4/4")
         XCTAssertEqual(model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound, 2,
                        "and the tint starts there")
@@ -1492,6 +1497,191 @@ final class ScoreCorrectionsTests: XCTestCase {
         // Undoing every change gives the uncorrected document again.
         let again = try await engine.sheet(for: transcription, noteOffsets: input.offsets, title: "Modulation", progress: { _ in })
         XCTAssertEqual(again.document, reference)
+    }
+
+    // MARK: - Notation marks with corrections
+
+    /// A generated piece with what the v0.4.3 marks are made of: the right hand two octaves up for
+    /// 16 beats (an 8va bracket), a crescendo, and rolled left-hand chords (four notes 30 ms apart).
+    private func notationPiece(beats: Int) -> ScorerInput {
+        var input = generatedPiece(beats: beats)
+        var notes: [ScorerNote] = []
+        for n in input.notes {
+            var n = n
+            let pair = Int((n.onset - 0.5).rounded(.down))
+            if n.pitch >= 60 && (8..<16).contains(pair) { n.pitch += 24 }
+            if (20..<36).contains(pair) { n.velocity = min(127, 30 + (pair - 20) * 6) }
+            notes.append(n)
+        }
+        for pair in [4, 18, 40] where pair < beats / 2 {
+            let t = 0.5 + Double(pair)
+            notes.removeAll { $0.pitch < 60 && abs($0.onset - t) < 0.01 }
+            for (i, p) in [36, 43, 48, 52].enumerated() {
+                notes.append(ScorerNote(id: "roll\(pair)_\(i)", onset: t + 0.03 * Double(i), offset: t + 0.9, pitch: p, velocity: 80))
+            }
+        }
+        notes.sort { ($0.onset, $0.pitch) < ($1.onset, $1.pitch) }
+        input.notes = notes
+        return input
+    }
+
+    /// Octave brackets and hairpins open and close in pairs (per number), and every roll mark is
+    /// on a sounding note: what OSMD needs to draw them.
+    private func assertMarksBalanced(_ xml: String, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        final class Collector: NSObject, XMLParserDelegate {
+            var open: [String: Int] = [:]
+            var unbalanced: [String] = []
+            var inNote = false, noteHasPitch = false, noteHasArp = false, arpOnRest = 0
+            var counts: [String: Int] = [:]
+            func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                        attributes: [String: String] = [:]) {
+                switch name {
+                case "note": inNote = true; noteHasPitch = false; noteHasArp = false
+                case "pitch": noteHasPitch = true
+                case "arpeggiate": noteHasArp = true; counts["arpeggiate", default: 0] += 1
+                case "octave-shift", "wedge":
+                    let key = "\(name)#\(attributes["number"] ?? "1")"
+                    let type = attributes["type"] ?? ""
+                    if type == "stop" {
+                        if (open[key] ?? 0) == 0 { unbalanced.append("\(key) stop without start") } else { open[key]! -= 1 }
+                    } else if type != "continue" {
+                        if (open[key] ?? 0) > 0 { unbalanced.append("\(key) start inside another") }
+                        open[key, default: 0] += 1
+                        counts[name, default: 0] += 1
+                    }
+                case "dynamics": counts["dynamics", default: 0] += 1
+                default: break
+                }
+            }
+            func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+                if name == "note" {
+                    if noteHasArp && !noteHasPitch { arpOnRest += 1 }
+                    inNote = false
+                }
+            }
+        }
+        let parser = XMLParser(data: Data(xml.utf8))
+        let collector = Collector()
+        parser.delegate = collector
+        XCTAssertTrue(parser.parse(), "\(what): well-formed", file: file, line: line)
+        XCTAssertEqual(collector.unbalanced, [], "\(what)", file: file, line: line)
+        XCTAssertEqual(collector.open.values.filter { $0 != 0 }, [], "\(what): left open \(collector.open)", file: file, line: line)
+        XCTAssertEqual(collector.arpOnRest, 0, "\(what): roll marks on rests", file: file, line: line)
+        print("[ScoreCorrections] \(what): marks \(collector.counts.sorted { $0.key < $1.key })")
+    }
+
+    /// The v0.4.3 marks with corrections: splits inside an 8va bracket and a crescendo, a pinned
+    /// time signature and key, and both clefs pinned (the bracket follows the pinned clef). Every
+    /// document keeps its brackets and hairpins in pairs, and "Reset all" is the uncorrected score.
+    @MainActor
+    func testNotationMarksStayBalancedWithCorrections() async throws {
+        let input = notationPiece(beats: 96)
+        let model = engineModel(input, title: "Marks")
+        await model.load()
+        let reference = try XCTUnwrap(model.document)
+        assertMarksBalanced(reference, "uncorrected")
+        XCTAssertTrue(reference.contains("<octave-shift"), "the high melody is under an 8va bracket")
+        XCTAssertTrue(reference.contains("<arpeggiate"), "the rolled chords are marked")
+        let sheet = try XCTUnwrap(model.sheet)
+        let firstHigh = try XCTUnwrap(sheet.result.notes.first { $0.pitch >= 84 })
+        let bar = try XCTUnwrap(sheet.result.grid.downbeatsSec.lastIndex { $0 <= firstHigh.onsetSec + 1.5 })
+
+        model.split(atBar: bar)
+        await model.waitForUpdate()
+        assertMarksBalanced(try XCTUnwrap(model.document), "split inside the bracket")
+        model.split(atBar: bar + 5)
+        await model.waitForUpdate()
+        model.updatePins(section: 1) {
+            $0.timeSignature = "3/4"
+            $0.key = ScoreKey(fifths: -2, mode: "major")
+            $0.rightHandClef = .bass
+        }
+        await model.waitForUpdate()
+        XCTAssertNil(model.notice)
+        let pinned = try XCTUnwrap(model.document)
+        assertMarksBalanced(pinned, "pinned metre, key and bass clef")
+        model.updatePins(section: 1) { $0.rightHandClef = .treble }
+        await model.waitForUpdate()
+        assertMarksBalanced(try XCTUnwrap(model.document), "pinned treble clef")
+
+        // A tap on a note drawn under the bracket finds it (the page reports sounding pitches; the
+        // bracket only moves where the note is drawn).
+        // The brackets are planned with the pinned clefs, as the document is written.
+        let corrected = try XCTUnwrap(model.sheet)
+        let clefs = try XCTUnwrap(corrected.corrections.clefSegments(sections: corrected.sections, autoClefs: corrected.autoClefs))
+        let plan = MusicXMLWriter.plan(corrected.result, clefSegments: clefs)
+        let bracket = try XCTUnwrap(plan.ottava.first { $0.staff == 1 && $0.shiftType == "down" }, "the 8va survives the corrections")
+        XCTAssertEqual(try XCTUnwrap(model.document).components(separatedBy: "<octave-shift type=\"stop\"").count - 1, plan.ottava.count,
+                       "the document draws the planned brackets")
+        let drawn = corrected.drawn
+        let layout = MusicXMLWriter.buildLayout(drawn)
+        func position(_ n: QuantizedNote) -> (measure: Int, offset: Int) { layout.measureAndOffset(MusicXMLWriter.divs(n.onsetQuarter)) }
+        let inside = try XCTUnwrap(drawn.notes.first { n in
+            let at = position(n)
+            return n.staff == 1 && !n.isGrace && (at.measure, at.offset) >= (bracket.startMeasure, bracket.startDiv)
+                && (at.measure, at.offset) < (bracket.endMeasure, bracket.endDiv)
+        })
+        let measure = position(inside).measure
+        let offset = try XCTUnwrap(layout.resultOffsetQuarters(measure: measure))
+        XCTAssertEqual(model.noteOnset(measure: measure, quarter: inside.onsetQuarter - offset, pitch: inside.pitch)?.seconds,
+                       inside.onsetSec)
+
+        model.resetAll()
+        await model.waitForUpdate()
+        XCTAssertEqual(model.document, reference, "the uncorrected score, byte for byte")
+    }
+
+    /// A tap on any note of a rolled chord finds it where the chord is drawn (on one onset), though
+    /// the result has the later notes up to a dotted eighth after it.
+    @MainActor
+    func testTapOnARolledChordNoteFindsIt() async throws {
+        var result = syntheticResult(bars: 8)
+        func note(_ id: String, _ pitch: Int, _ sec: Double, _ quarter: Double, staff: Int) -> QuantizedNote {
+            QuantizedNote(id: id, pitch: pitch, onsetSec: sec, offsetSec: sec + 0.9, velocity: 70, onsetBeat: quarter, durationBeat: 2,
+                          onsetQuarter: quarter, durationQuarter: 2, measure: Int(quarter / 4) + 1,
+                          beatInMeasure: quarter.truncatingRemainder(dividingBy: 4), staff: staff, underPedal: false, isGrace: false)
+        }
+        // Bar 2 starts at 3 s (quarter 4): C3 E3... rolled 30 ms apart, quantised a 32nd apart.
+        let roll = [48, 55, 60, 64].enumerated().map { i, p in note("r\(i)", p, 3.0 + 0.03 * Double(i), 4 + 0.125 * Double(i), staff: 2) }
+        result.notes = roll + [note("top", 72, 3.0, 4, staff: 1)] + result.notes
+        let scored = result
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
+        await model.load()
+        let drawn = try XCTUnwrap(model.sheet).drawn
+        XCTAssertEqual(drawn.notes.prefix(4).map(\.onsetQuarter), [4, 4, 4, 4], "the roll is drawn on one onset")
+        for n in roll {
+            XCTAssertEqual(model.noteOnset(measure: 2, quarter: 4, pitch: n.pitch)?.seconds, n.onsetSec, n.id)
+        }
+        // Each note keeps its played time, so "already starts a bar" (within 80 ms of the bar line) holds
+        // for the first three notes of the roll and not for the last, 90 ms late.
+        XCTAssertEqual(roll.map { model.noteOnset(measure: 2, quarter: 4, pitch: $0.pitch)?.startsBar }, [true, true, true, false])
+        XCTAssertTrue(MusicXMLWriter.document(for: result).contains("<arpeggiate"))
+    }
+
+    /// A rolled chord at the very end, its notes quantised a 32nd apart and two quarters long, reaches
+    /// into a second bar; drawn on its first note it ends at the bar line, and the document has one
+    /// measure. The sections cover the bars drawn, not the bars before the roll was snapped.
+    @MainActor
+    func testSectionsEndWithTheDrawnBarsAfterAFinalRoll() async throws {
+        var result = syntheticResult(bars: 4)
+        let roll = [48, 55, 60, 64].enumerated().map { i, p in
+            let quarter = 2 + 0.125 * Double(i), sec = 2.0 + 0.03 * Double(i)
+            return QuantizedNote(id: "r\(i)", pitch: p, onsetSec: sec, offsetSec: sec + 1.0, velocity: 70, onsetBeat: quarter,
+                                 durationBeat: 2, onsetQuarter: quarter, durationQuarter: 2, measure: 1, beatInMeasure: quarter,
+                                 staff: 2, underPedal: false, isGrace: false)
+        }
+        result.notes = roll
+        XCTAssertEqual(MusicXMLWriter.buildLayout(result).lastMeasure, 2, "before snapping, the roll reaches bar 2")
+        let drawn = MusicXMLWriter.applyArpeggioDetection(result).result
+        XCTAssertEqual(MusicXMLWriter.buildLayout(drawn).lastMeasure, 1, "drawn, it ends at the bar line")
+        XCTAssertEqual(MusicXMLWriter.document(for: result).components(separatedBy: "<measure ").count - 1, 1)
+        let sections = ScoreSection.derive(result: result, corrections: ScoreCorrections(), autoClefs: syntheticClefs)
+        XCTAssertEqual(sections.last?.endBar, 1)
+        let scored = result
+        let model = SheetMusicModel(stored: nil, score: { c, _ in sheet(scored, c) }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.documentMeasureCount, 1)
+        XCTAssertEqual(model.sections.last?.endBar, 1)
     }
 
     // MARK: - Reset all

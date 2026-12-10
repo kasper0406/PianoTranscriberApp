@@ -2,7 +2,7 @@
 //  BeatMetre.swift
 //  PianoTranscriber
 //
-//  BeatMetreTransformer glue, ported from midi-to-score v0.4.1 `scorer/m2/beat_metre_nnx.py`
+//  BeatMetreTransformer glue, ported from midi-to-score v0.4.3 `scorer/m2/beat_metre_nnx.py`
 //  (`extract_beat_sync_features` with the 96 v4 features, `_bidirectional_lag_cosine`,
 //  `predict_beat_metre`, `_extract_beat_ts_change_peaks`, `refine_grid_with_beat_metre`). The network itself runs in Core ML; the caller passes a closure
 //  that runs one 1024-beat window. Arithmetic follows numpy's dtypes and summation order so the
@@ -502,6 +502,7 @@ enum BeatMetre {
             }
             m1SubbeatAndIBIFeatures(&feats, beatsSec: b, ibis: ibis, m1: m1)
         }
+        feats.canonicalizeZeros()
         return feats
     }
 
@@ -595,15 +596,16 @@ enum BeatMetre {
         var pieceH = [Double](repeating: 0, count: 8)
         for r in 0..<nB { for c in 0..<8 { pieceH[c] += ioiHist[r * 8 + c] } }
         let pieceTot = pyMax(1.0, numpyPairwiseSum(pieceH))
-        let pieceEnt = -entropy(pieceH.map { $0 / pieceTot }) * invLog8
+        // v0.4.2 clips the entropies before they are multiplied by the median IBI.
+        let pieceEnt = clip(-entropy(pieceH.map { $0 / pieceTot }) * invLog8, 0, 1)
         let meanDOn = numpyPairwiseSum(distinctOnCnt) / Double(nB)
         for i in 0..<nB {
             let lo = max(0, i - 2), hi = min(nB, i + 3)
             let winH = (0..<8).map { cs[hi * 8 + $0] - cs[lo * 8 + $0] }
             let winTot = pyMax(1.0, numpyPairwiseSum(winH))
-            let locEnt = -entropy(winH.map { $0 / winTot }) * invLog8
-            feats[i, 74] = Float(clip(locEnt, 0, 1))
-            feats[i, 75] = Float(clip(pieceEnt, 0, 1))
+            let locEnt = clip(-entropy(winH.map { $0 / winTot }) * invLog8, 0, 1)
+            feats[i, 74] = Float(locEnt)
+            feats[i, 75] = Float(pieceEnt)
             feats[i, 76] = Float(p10)
             feats[i, 77] = Float(p50)
             feats[i, 78] = Float(p90)

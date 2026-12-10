@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Expected beat grids with user locks, for the app's `ReconcilerLock` test.
 
-Runs midi-to-score v0.4.1's `reconcile_beats_semi_markov(emissions, locks, config)` (the Rust DP,
+Runs midi-to-score v0.4.3's `reconcile_beats_semi_markov(emissions, locks, config)` (the Rust DP,
 C ABI v5) on the stitched emissions recorded by `make_reference.py` (`stages.json` + `stages.f64z`,
 including `subbeat_probs`) with the calibrated `ReconcilerConfig`, for a set of grouping, downbeat,
 beat, tempo-scale and written-time-signature locks, and writes the resulting grids to one JSON file.

@@ -5,7 +5,7 @@ Feeds every recorded network window of the fixtures written by `make_reference.p
 `MidiToScore_BeatTracker`, `MidiToScore_BeatMetre`, `MidiToScore_NoteRefinerPass1` and
 `MidiToScore_NoteRefinerPass2` (`.mlpackage`) on each compute-unit setting and reports, per output
 head, the max absolute error against the recorded JAX FP32 outputs, whether any output is
-non-finite, and how often the per-row argmax agrees. The fixtures come from midi-to-score v0.4.1
+non-finite, and how often the per-row argmax agrees. The fixtures come from midi-to-score v0.4.3
 (both input modes, sustain-extended and finger-release); the packages are upstream's
 `convert_coreml.py` conversions of the v0.4.0 StableHLO graphs (FP16 weights, float32 I/O).
 

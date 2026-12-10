@@ -46,6 +46,14 @@
         <staff>1</staff>
         <sound tempo="46.66" />
       </direction>
+      <direction placement="below">
+        <direction-type>
+          <dynamics>
+            <mf />
+          </dynamics>
+        </direction-type>
+        <staff>1</staff>
+      </direction>
       <note>
         <pitch>
           <step>D</step>

@@ -49,6 +49,14 @@ func numpyMean<T: BinaryFloatingPoint>(_ values: [T]) -> T {
     numpyPairwiseSum(values) / T(values.count)
 }
 
+/// `_seq_mean_f64(values)` of midi-to-score's voice decoder: an explicit left-to-right float64 sum
+/// (not Python 3.12's compensated `sum`), then one division.
+func sequentialMean(_ values: [Double]) -> Double {
+    var acc = 0.0
+    for v in values { acc += v }
+    return acc / Double(values.count)
+}
+
 /// Python 3.12's built-in `sum` of Python floats (start 0): the first value as is, then Neumaier's
 /// compensated summation of the rest, the compensation added at the end when it is finite and
 /// non-zero (CPython `builtin_sum_impl`). Not a sequential sum: `sum([1/12, 1/4, 1/2])` is
@@ -70,6 +78,10 @@ func pythonSum(_ values: [Double]) -> Double {
     return total
 }
 
+/// `_VOICE_TIE_EPS`: the tie-break epsilon of the voice decoder's lane symmetry breaking and pitch-EMA
+/// penalties (v0.4.2).
+let voiceTieEps = 1e-12
+
 /// `np.clip(x, lo, hi)` of a value (and Python's `min(max(x, lo), hi)`): `x` itself when it is not
 /// outside the bounds, so a -0.0 at a +0.0 bound stays -0.0 (numpy 2.x, every size and dtype); NaN
 /// propagates.
@@ -77,6 +89,16 @@ func pythonSum(_ values: [Double]) -> Double {
 func numpyClip<T: FloatingPoint>(_ x: T, _ lo: T, _ hi: T) -> T {
     x < lo ? lo : (x > hi ? hi : x)
 }
+
+/// Python's `x ** 2` on a float or a numpy float64 scalar: C `pow(x, 2.0)`, which Darwin's libm does not
+/// always round as `x * x` (about 1 value in 750 differs in the last bit). numpy arrays square exactly
+/// (`array ** 2` is `np.square`), so this is only for scalar `** 2`. Kept from the optimiser, which
+/// would turn `pow(x, 2)` into `x * x`.
+@_optimize(none)
+func pyPow(_ x: Double, _ y: Double) -> Double { Foundation.pow(x, y) }
+
+/// `x ** 2` for a Python float (see `pyPow`).
+func pySquare(_ x: Double) -> Double { pyPow(x, 2) }
 
 /// `np.median` of a float64 array.
 func numpyMedian(_ values: [Double]) -> Double {
@@ -95,58 +117,6 @@ func numpyHanning(_ m: Int) -> [Float] {
         let n = (1.0 - mm) + 2.0 * Double(k)
         return Float(0.5 + 0.5 * cos(Double.pi * n / (mm - 1)))
     }
-}
-
-/// `np.argsort(v)` with numpy's default `quicksort` kind on a non-x86 build (`aquicksort_`: median-of-3
-/// introsort, insertion sort below 16 elements), including its order among equal values. Limited to 32
-/// values, where numpy's heapsort fallback cannot trigger. NaN-free input.
-func numpyArgsortQuick(_ v: [Double]) -> [Int] {
-    let n = v.count
-    precondition(n <= 32, "numpyArgsortQuick: the heapsort fallback is not ported")
-    var t = Array(0..<n)
-    if n < 2 { return t }
-    var stack: [(Int, Int)] = []
-    var pl = 0, pr = n - 1
-    while true {
-        while pr - pl > 15 {
-            let pm = pl + ((pr - pl) >> 1)
-            if v[t[pm]] < v[t[pl]] { t.swapAt(pm, pl) }
-            if v[t[pr]] < v[t[pm]] { t.swapAt(pr, pm) }
-            if v[t[pm]] < v[t[pl]] { t.swapAt(pm, pl) }
-            let vp = v[t[pm]]
-            var pi = pl, pj = pr - 1
-            t.swapAt(pm, pj)
-            while true {
-                repeat { pi += 1 } while v[t[pi]] < vp
-                repeat { pj -= 1 } while vp < v[t[pj]]
-                if pi >= pj { break }
-                t.swapAt(pi, pj)
-            }
-            t.swapAt(pi, pr - 1)
-            if pi - pl < pr - pi {
-                stack.append((pi + 1, pr))
-                pr = pi - 1
-            } else {
-                stack.append((pl, pi - 1))
-                pl = pi + 1
-            }
-        }
-        if pl < pr {
-            for pi in (pl + 1)...pr {
-                let vi = t[pi]
-                let vpv = v[vi]
-                var pj = pi
-                while pj > pl && vpv < v[t[pj - 1]] {
-                    t[pj] = t[pj - 1]
-                    pj -= 1
-                }
-                t[pj] = vi
-            }
-        }
-        guard let top = stack.popLast() else { break }
-        (pl, pr) = top
-    }
-    return t
 }
 
 /// Row-major float32 matrix (numpy `float32` 2-D array).
@@ -171,6 +141,12 @@ struct FloatMatrix: Sendable, Equatable {
     subscript(r: Int, c: Int) -> Float {
         get { values[r * cols + c] }
         set { values[r * cols + c] = newValue }
+    }
+
+    /// `x[x == 0.0] = 0.0`: turns every IEEE-754 -0.0 into +0.0 (midi-to-score v0.4.2 does this at the
+    /// end of the Model 1 frame, BeatMetre and Model 2 note-window feature encoders).
+    mutating func canonicalizeZeros() {
+        for i in values.indices where values[i] == 0 { values[i] = 0 }
     }
 }
 

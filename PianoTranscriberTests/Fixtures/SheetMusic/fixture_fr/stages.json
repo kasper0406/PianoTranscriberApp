@@ -16884,6 +16884,7 @@
  "m2_aug_unisons": {
   "kwargs": {
    "default_fifths": 0,
+   "default_mode": "major",
    "divisions_per_quarter": 24
   },
   "key_segments": [
@@ -18660,6 +18661,14 @@
    "hypothesis_kind": "primary"
   }
  },
+ "arpeggios": [
+  {
+   "num_notes": 150,
+   "measure_map_rows": 10,
+   "groups": [],
+   "adjusted_notes": {}
+  }
+ ],
  "clef_segments": {
   "1": [
    [
@@ -18678,6 +18687,37 @@
     3,
     10,
     "bass"
+   ]
+  ]
+ },
+ "dynamics": {
+  "events": [
+   [
+    1,
+    0,
+    1,
+    "f"
+   ],
+   [
+    2,
+    12,
+    1,
+    "mp"
+   ]
+  ],
+  "wedges": []
+ },
+ "ottava": {
+  "num_notes": 150,
+  "spans": [
+   [
+    1,
+    1,
+    0,
+    3,
+    96,
+    "down",
+    8
    ]
   ]
  }

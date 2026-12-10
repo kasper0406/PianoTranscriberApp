@@ -2,7 +2,7 @@
 //  ScoreTypes.swift
 //  PianoTranscriber
 //
-//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.4.1
+//  Data types and vocabularies of the sheet-music scorer, ported from midi-to-score v0.4.3
 //  (`scorer/types.py`, `scorer/m2/vocab.py`, `scorer/m2/beatgrid_v2.py`).
 //
 
@@ -292,6 +292,37 @@ struct BeatGrid: Sendable {
         let lo = Int(beat)
         let frac = beat - Double(lo)
         return beatCumulativeQuarter[lo] + frac * (beatCumulativeQuarter[lo + 1] - beatCumulativeQuarter[lo])
+    }
+
+    /// `quarter_to_beat`: the piecewise-linear inverse of `beatToQuarter`.
+    func quarterToBeat(_ q: Double) -> Double {
+        let cum = beatCumulativeQuarter
+        let n = cum.count
+        if n == 0 { return q }
+        if q <= cum[0] { return (q - cum[0]) / pyMax(1e-6, segment(atBeat: 0).quartersPerBeat) }
+        if q >= cum[n - 1] {
+            return Double(n - 1) + (q - cum[n - 1]) / pyMax(1e-6, segment(atBeat: n - 1).quartersPerBeat)
+        }
+        var lo = 0, hi = n - 1
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2
+            if cum[mid] <= q { lo = mid } else { hi = mid }
+        }
+        return Double(lo) + (q - cum[lo]) / pyMax(1e-6, cum[hi] - cum[lo])
+    }
+
+    /// `beat_to_sec` (`_beat_to_sec_for_grid`): seconds of a continuous beat position, extrapolating
+    /// past either end with the first or last beat interval.
+    func beatToSeconds(_ beat: Double) -> Double {
+        let beats = beatsSec
+        if beats.isEmpty { return beat * (60.0 / pyMax(tempoBPMMedian, 1e-3)) }
+        if beats.count == 1 { return beats[0] + beat * (60.0 / pyMax(tempoBPMMedian, 1e-3)) }
+        let n = beats.count
+        if beat <= 0 { return beats[0] + beat * pyMax(beats[1] - beats[0], 1e-3) }
+        if beat >= Double(n - 1) { return beats[n - 1] + (beat - Double(n - 1)) * pyMax(beats[n - 1] - beats[n - 2], 1e-3) }
+        let idx = Int(beat)
+        let frac = beat - Double(idx)
+        return beats[idx] + frac * (beats[idx + 1] - beats[idx])
     }
 
     /// `(measure, beatInMeasure, segment)` of a continuous beat position (measure 0 is a pickup).

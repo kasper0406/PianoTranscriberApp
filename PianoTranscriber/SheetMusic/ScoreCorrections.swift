@@ -496,14 +496,17 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
     /// none stored, a section wherever the score's time signature or key changes. Tempo and clef
     /// changes do not start sections. A stored section that covers no bars (it and the next fall on
     /// the same bar line) is not shown: the later one has those bars, as it has for the locks and
-    /// the key.
+    /// the key. `drawn` is the result as the writer prints it (rolled chords snapped,
+    /// `MusicXMLWriter.applyArpeggioDetection`); computed when not given.
     static func derive(result: ScoreResult, corrections: ScoreCorrections,
-                       autoClefs: [Int: [MusicXMLWriter.ClefSegment]]) -> [ScoreSection] {
+                       autoClefs: [Int: [MusicXMLWriter.ClefSegment]], drawn: ScoreResult? = nil) -> [ScoreSection] {
         let grid = result.grid
         let lines = grid.downbeatsSec
         // Bars up to the last printed measure (measure m from 1 is bar m - 1): the grid usually has
-        // one more bar line, after the last measure, that starts no bar.
-        let totalBars = max(1, MusicXMLWriter.buildLayout(result).lastMeasure)
+        // one more bar line, after the last measure, that starts no bar. Counted on the drawn notes:
+        // a rolled chord at the end snaps to its first note and can leave the last bar empty.
+        let printed = drawn ?? MusicXMLWriter.applyArpeggioDetection(result).result
+        let totalBars = max(1, MusicXMLWriter.buildLayout(printed).lastMeasure)
         let tsRuns = grid.measureTimeSignatures
         let keyRuns = result.keySegments
 

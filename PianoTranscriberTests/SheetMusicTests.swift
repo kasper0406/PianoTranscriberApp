@@ -299,16 +299,18 @@ private struct SheetMusicFixture {
     }
 
     /// The `ScoreResult` `score_piece_m2` returned (`expected.json`).
-    var expectedResult: ScoreResult {
-        let e = expected
+    var expectedResult: ScoreResult { Self.result(expected, title: title) }
+
+    /// A `ScoreResult` from `expected.json`'s schema (also the writer-only cases in `notation_cases/`).
+    static func result(_ e: JSONValue, title: String) -> ScoreResult {
         let grid = BeatGrid(beatsSec: e["beats_sec"].array.map(\.double), downbeatIndices: e["downbeat_indices"].array.map(\.int),
-                            metreSegments: Self.segments(e["metre_segments"]), pickupBeats: e["pickup_beats"].int,
+                            metreSegments: segments(e["metre_segments"]), pickupBeats: e["pickup_beats"].int,
                             tempoBPMMedian: e["tempo_bpm_median"].double, beatConfidences: e["beat_confidences"].array.map(\.double))
-        var r = ScoreResult(grid: grid, keyFifths: e["key_fifths"].int, keyMode: e["key_mode"].string, notes: Self.qnotes(e["notes"]),
-                            pedalLines: Self.pedalLines(e["pedal_lines"]), title: title, composer: "",
+        var r = ScoreResult(grid: grid, keyFifths: e["key_fifths"].int, keyMode: e["key_mode"].string, notes: qnotes(e["notes"]),
+                            pedalLines: pedalLines(e["pedal_lines"]), title: title, composer: "",
                             pickupQuarters: e["pickup_quarters"].double)
-        r.keySegments = Self.keySegments(e["key_segments"])
-        r.tempoSegments = Self.tempoSegments(e["tempo_segments"])
+        r.keySegments = keySegments(e["key_segments"])
+        r.tempoSegments = tempoSegments(e["tempo_segments"])
         r.metreQPBSegments = e["metre_qpb_segments"].array.map { ($0[0].int, $0[1].int, $0[2].double) }
         r.trimOffsetSec = e["trim_offset_sec"].double
         r.scaleProbs = e["scale_probs"].array.map { Float($0.double) }
@@ -859,9 +861,9 @@ final class SheetMusicTests: XCTestCase {
         }
     }
 
-    /// Python 3.12's built-in float `sum` (compensated), which the coupled decoder's lane means use: a sequential
-    /// sum differs in the last bit on these lists (reference values from Python 3.12.7, as hex floats), enough to
-    /// cross the decoder's 1.8 duration-ratio threshold.
+    /// Python 3.12's built-in float `sum` (compensated), which the octave-bracket span length uses
+    /// (`ottava.py`): a sequential sum differs in the last bit on these lists (reference values from
+    /// Python 3.12.7, as hex floats).
     func testPythonSumIsCompensated() {
         let cases: [([Double], Double)] = [
             ([0x1.5555555555555p-4, 0x1.0000000000000p-2, 0x1.0000000000000p-1], 0x1.aaaaaaaaaaaabp-1),
@@ -885,14 +887,28 @@ final class SheetMusicTests: XCTestCase {
             XCTAssertEqual(pythonSum(values).bitPattern, expected.bitPattern, "\(values)")
         }
         XCTAssertEqual(pythonSum([]), 0)
-        // The ratio from the review: a lane of [1/12, 1/4, 1/2] quarters against one of [1/2].
-        XCTAssertEqual(0.5 / (pythonSum([1.0 / 12, 0.25, 0.5]) / 3), 1.7999999999999998)
     }
 
-    /// Pass-1 pitch rank (column 21) in a cluster of more than 16 notes follows `np.argsort`'s quicksort, which
-    /// does not keep equal pitches in input order: C4 to D♯5 together and a second C♯4 30 ms later rank the later
-    /// C♯4 1/16 and the earlier 2/16 (numpy 2.5.5).
-    func testPass1PitchRankFollowsNumpyArgsort() {
+    /// Python's scalar `x ** 2` is libm's `pow`, which is not always `x * x` (the abrupt-dynamics cost in
+    /// `dynamics.py` squares numpy float64 scalars). Reference bits from Python 3.12 / numpy 2.5.5 on macOS.
+    func testScalarSquareIsLibmPow() {
+        let x = -0x1.bdf02d3e1bd68p+3
+        XCTAssertEqual(pySquare(x).bitPattern, (0x1.84666f4f649d6p+7).bitPattern)
+        XCTAssertEqual((x * x).bitPattern, (0x1.84666f4f649d7p+7).bitPattern, "x * x rounds the other way")
+    }
+
+    /// `_seq_mean_f64` (v0.4.2) adds left to right, unlike Python 3.12's compensated `sum` the decoder used
+    /// before: a lane of [1/12, 1/4, 1/2] quarters against one of [1/2] now reaches the 1.8 separation ratio.
+    func testVoiceLaneMeansAreSequential() {
+        XCTAssertEqual(sequentialMean([1.0 / 12, 0.25, 0.5]) * 3, 0.8333333333333333)
+        XCTAssertEqual(0.5 / sequentialMean([1.0 / 12, 0.25, 0.5]), 1.8000000000000003)
+        XCTAssertEqual(sequentialMean([0x1.1c37937e08000p+53, 1, -0x1.1c37937e08000p+53]), 0)
+    }
+
+    /// Pass-1 pitch rank (column 21) follows `np.argsort(..., kind="stable")` (v0.4.2): in a cluster of more
+    /// than 16 notes, C4 to D♯5 together and a second C♯4 30 ms later rank the earlier C♯4 1/16 and the later
+    /// 2/16 (v0.4.1's quicksort ranked them the other way round).
+    func testPass1PitchRankIsStable() {
         var notes = (0..<16).map { ScorerNote(id: "n\($0)", onset: 1.0, offset: 1.5, pitch: 60 + $0, velocity: 64) }
         notes.append(ScorerNote(id: "n16", onset: 1.03, offset: 1.5, pitch: 61, velocity: 64))
         let grid = BeatGrid(beatsSec: (0..<8).map { 0.5 * Double($0) }, downbeatIndices: [0, 4],
@@ -900,16 +916,30 @@ final class SheetMusicTests: XCTestCase {
         let w = NoteRefinerFeatures.pass1Window(notes: notes, range: 0..<notes.count, pedals: [],
                                                 grid: NoteRefinerFeatures.gridInputs(notes, grid: grid), offsetSemantics: 0)
         let d = ScorerVocab.m2Pass1Dim
-        XCTAssertEqual(w.x[1 * d + 21], 0.125, "the earlier C♯4")
-        XCTAssertEqual(w.x[16 * d + 21], 0.0625, "the later C♯4")
+        XCTAssertEqual(w.x[1 * d + 21], 0.0625, "the earlier C♯4")
+        XCTAssertEqual(w.x[16 * d + 21], 0.125, "the later C♯4")
         XCTAssertEqual(w.x[0 * d + 21], 0)
         XCTAssertEqual(w.x[15 * d + 21], 1)
     }
 
-    /// A four-note chord whose lanes' mean durations sit at the 1.8 separation threshold: `assign_voices_structured`
-    /// gives voices [3, 2, 2, 1] with Python's compensated `sum`, [2, 1, 1, 1] with a sequential one (both checked in
-    /// the reference Python by replacing `m2_decode.sum`). Voice-head log-probabilities as float32 hex.
-    func testVoiceLaneMeansUsePythonSum() {
+    /// Duration top-k with every class scoring the same (flat logits, no regularisation): the smaller
+    /// class id wins each tie (`np.argsort(-sc, kind="stable")`, v0.4.2), as upstream's own test expects.
+    func testDurationTopKTiesGoToTheSmallerClass() {
+        let notes = [ScorerNote(id: "a", onset: 0.0, offset: 0.4, pitch: 60, velocity: 64),
+                     ScorerNote(id: "b", onset: 0.5, offset: 0.9, pitch: 60, velocity: 64)]
+        let grid = BeatGrid(beatsSec: (0..<8).map { 0.5 * Double($0) }, downbeatIndices: [0, 4],
+                            metreSegments: [MetreSegment(startBar: 0, endBar: 2, pulseGroupingID: 2, writtenTSID: 0, quartersPerBeat: 1)])
+        let c = NoteRefinerDecoding.durationCandidates(
+            notes: notes, grid: grid, onsetBeats: [0, 1], durationLogits: [Double](repeating: 0, count: 2 * ScorerVocab.numDurationClasses),
+            durationLogQ: [0, 0], isGrace: [false, false], pedals: [], offsetSemantics: 0, regWeight: 0, topK: 3)
+        XCTAssertEqual(c.topKClasses, [0, 1, 2, 0, 1, 2])
+    }
+
+    /// A four-note chord whose lanes' mean durations sit at the 1.8 separation threshold: v0.4.3's
+    /// `assign_voices_structured` (sequential `_seq_mean_f64`) gives voices [2, 1, 1, 1]; v0.4.1 with Python's
+    /// compensated `sum` gave [3, 2, 2, 1] (both run in the reference Python). Voice-head log-probabilities as
+    /// float32 hex.
+    func testVoiceLaneMeansAtTheSeparationThreshold() {
         let pitches = [60, 64, 67, 72], durations = [0.5, 0.5, 0.25, 1.0 / 12]
         var q = zip(pitches, durations).enumerated().map { i, pd in
             QuantizedNote(id: "n\(i)", pitch: pd.0, onsetSec: 1, offsetSec: 1 + pd.1, velocity: 64, onsetBeat: 0,
@@ -924,7 +954,7 @@ final class SheetMusicTests: XCTestCase {
                                [-0x1.810b38p+0, -0x1.71f7b4p+1, -0x1.810b38p+0]]
         for (i, row) in rows.enumerated() { for (k, v) in row.enumerated() { lookback[i * lags + k] = v } }
         VoiceDecoding.assignVoicesStructured(&q, vSpec: vSpec, voiceLookbackLogp: lookback)
-        XCTAssertEqual(q.map(\.voice), [3, 2, 2, 1])
+        XCTAssertEqual(q.map(\.voice), [2, 1, 1, 1])
     }
 
     /// The lead shift of `predict_piece_model2` on a synthetic grid. The lead_in_4_4 fixture records one lead
@@ -1040,6 +1070,7 @@ final class SheetMusicTests: XCTestCase {
             var respelled = notes
             for i in respelled.indices { (respelled[i].step, respelled[i].alter, respelled[i].octave) = (recordedSpellings[i].step, recordedSpellings[i].alter, recordedSpellings[i].octave) }
             let changed = PitchSpeller.fixSimultaneousAugmentedUnisons(&respelled, defaultFifths: au["kwargs"]["default_fifths"].int,
+                                                                       defaultMode: au["kwargs"]["default_mode"].string,
                                                                        keySegments: recordedSegments)
             XCTAssertEqual(changed, au["changed"].int, "\(name): augmented unisons respelled")
             let finalSpellings = spellings(au["spellings"])
@@ -1091,6 +1122,107 @@ final class SheetMusicTests: XCTestCase {
         // Pickups print as measure 0.
         let pickupXML = try SheetMusicFixture.load("pickup_4_4").expectedMusicXML
         XCTAssertTrue(pickupXML.contains("<measure number=\"0\" implicit=\"yes\">"), "pickup_4_4: pickup measure")
+    }
+
+    /// Writer-only cases (`tools/sheet-music/make_notation_cases.py`): seeded variants of
+    /// `pickup_4_4` with the marks the fixtures lack (a crescendo, a diminuendo, 8va and 8vb brackets,
+    /// rolls across voices drawn as "arp." cues, roll marks), written by upstream v0.4.3 with and without
+    /// simplification. Byte for byte; a plan written twice gives the same document.
+    func testNotationCasesMatchUpstream() throws {
+        var all = ""
+        for name in ["pickup_4_4__fuzz23", "pickup_4_4__fuzz37"] {
+            let e = try SheetMusicFixture.json("notation_cases/\(name).json")
+            let result = SheetMusicFixture.result(e, title: e["title"].string)
+            func reference(_ suffix: String) throws -> String {
+                try String(contentsOf: SheetMusicFixture.url("notation_cases/\(name)\(suffix).musicxml"), encoding: .utf8)
+            }
+            let expected = try reference("")
+            XCTAssertEqual(MusicXMLWriter.document(for: result), expected, name)
+            XCTAssertEqual(MusicXMLWriter.document(for: result, simplify: .clean), try reference(".clean"), "\(name) clean")
+            XCTAssertEqual(MusicXMLWriter.document(for: result, simplify: .easy), try reference(".easy"), "\(name) easy")
+            let plan = MusicXMLWriter.plan(result)
+            let first = MusicXMLWriter.buildTree(plan).serialized(), second = MusicXMLWriter.buildTree(plan).serialized()
+            XCTAssertEqual(first, second, "\(name): a plan written twice")
+            all += expected
+        }
+        for mark in ["<wedge type=\"crescendo\"", "<wedge type=\"diminuendo\"", "<octave-shift type=\"down\"",
+                     "<octave-shift type=\"up\"", ">arp.</words>", "<arpeggiate"] {
+            XCTAssertTrue(all.contains(mark), "the cases cover \(mark)")
+        }
+    }
+
+    /// v0.4.3 notation stages from the recorded `ScoreResult`: the measure map, rolled-chord
+    /// detection (groups and snapped notes, bit for bit), dynamics, hairpins and octave brackets,
+    /// and the "clean" / "easy" simplified documents byte for byte.
+    func testStageNotationAndSimplify() throws {
+        func same(_ a: Double, _ b: Double) -> Bool { a.bitPattern == b.bitPattern || (a == 0 && b == 0) }
+        var rolls = 0, brackets = 0
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            let result = fx.expectedResult
+
+            let rows = MusicXMLWriter.measureMap(result)
+            let refRows = fx.expected["measure_map"].array
+            XCTAssertEqual(rows.count, refRows.count, "\(name): measure map rows")
+            for (a, b) in zip(rows, refRows) {
+                XCTAssertTrue(a.measure == b["measure"].int && a.isPickup == b["is_pickup"].bool
+                              && a.displayTimeSignature == b["display_time_signature"].string
+                              && a.nominalTimeSignature == b["nominal_time_signature"].string
+                              && same(a.startBeat, b["start_beat"].double) && same(a.endBeat, b["end_beat"].double)
+                              && same(a.startQuarter, b["start_quarter"].double) && same(a.endQuarter, b["end_quarter"].double)
+                              && same(a.startSec, b["start_sec"].double) && same(a.endSec, b["end_sec"].double),
+                              "\(name): measure map row \(a.measure)")
+            }
+
+            let call = fx.stages["arpeggios"].array[0]
+            let arp = RolledChords.detect(result.notes, grid: result.grid, pedals: result.pedalLines, measureMap: rows)
+            let groups = call["groups"].array
+            XCTAssertEqual(call["num_notes"].int, result.notes.count, "\(name): rolled-chord input")
+            XCTAssertEqual(arp.groups.count, groups.count, "\(name): rolled chords")
+            for (g, r) in zip(arp.groups, groups) {
+                XCTAssertTrue(g.groupID == r["group_id"].int && g.staff == r["staff"].int && g.direction == r["direction"].string
+                              && g.noteIndices == r["note_indices"].array.map(\.int)
+                              && same(g.anchorOnsetQuarter, r["anchor_onset_quarter"].double)
+                              && g.anchorMeasure == r["anchor_measure"].int && same(g.spanSec, r["span_sec"].double)
+                              && g.pitchSpan == r["pitch_span"].int, "\(name): rolled chord \(g.groupID)")
+            }
+            let adjusted = call["adjusted_notes"]
+            XCTAssertEqual(adjusted.keys.count, arp.groupByIndex.count, "\(name): snapped notes")
+            for k in adjusted.keys {
+                let n = arp.adjustedNotes[Int(k)!], v = adjusted[k].array
+                XCTAssertTrue(same(n.onsetQuarter, v[0].double) && same(n.durationQuarter, v[1].double)
+                              && same(n.onsetBeat, v[2].double) && same(n.durationBeat, v[3].double) && n.measure == v[4].int
+                              && same(n.beatInMeasure, v[5].double) && n.subdivision == v[6].int, "\(name): snapped note \(k)")
+            }
+            rolls += arp.groups.count
+
+            let plan = MusicXMLWriter.plan(result)
+            let dyn = fx.stages["dynamics"]
+            XCTAssertEqual(plan.dynamics.map { "\($0.measure),\($0.onsetDiv),\($0.staff),\($0.marking)" },
+                           dyn["events"].array.map { "\($0[0].int),\($0[1].int),\($0[2].int),\($0[3].string)" }, "\(name): dynamics")
+            XCTAssertEqual(plan.wedges.map { "\($0.startMeasure),\($0.startDiv),\($0.endMeasure),\($0.endDiv),\($0.kind)" },
+                           dyn["wedges"].array.map { "\($0[0].int),\($0[1].int),\($0[2].int),\($0[3].int),\($0[4].string)" },
+                           "\(name): hairpins")
+            XCTAssertEqual(plan.ottava.map { "\($0.staff),\($0.startMeasure),\($0.startDiv),\($0.endMeasure),\($0.endDiv),\($0.shiftType),\($0.size)" },
+                           fx.stages["ottava"]["spans"].array.map {
+                               "\($0[0].int),\($0[1].int),\($0[2].int),\($0[3].int),\($0[4].int),\($0[5].string),\($0[6].int)"
+                           }, "\(name): octave brackets")
+            brackets += plan.ottava.count
+
+            for mode in ScoreSimplify.Mode.allCases {
+                let expected = try String(contentsOf: SheetMusicFixture.url("\(name)/expected_\(mode.rawValue).musicxml"), encoding: .utf8)
+                let xml = MusicXMLWriter.document(for: result, simplify: mode)
+                assertSameDocument(xml, expected, "\(name) (\(mode.rawValue))")
+                try assertValidMusicXML(xml, name: "\(name) (\(mode.rawValue))")
+            }
+        }
+        // The fixtures do exercise the new marks.
+        XCTAssertGreaterThan(rolls, 0)
+        XCTAssertGreaterThan(brackets, 0)
+        let waltz = try SheetMusicFixture.load("waltz_3_4").expectedMusicXML
+        XCTAssertTrue(waltz.contains("<arpeggiate"), "waltz_3_4: rolled chords print")
+        XCTAssertTrue(waltz.contains("<dynamics>"), "waltz_3_4: dynamics print")
+        XCTAssertTrue(try SheetMusicFixture.load("fixture").expectedMusicXML.contains("<octave-shift"), "fixture: an 8va bracket prints")
     }
 
     // MARK: - Runtime configuration

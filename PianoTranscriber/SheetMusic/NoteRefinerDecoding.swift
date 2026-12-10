@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Model 2 (two-pass note refiner) window stitching and structured decoding, ported from
-//  midi-to-score v0.4.1: the stitching (with the full-window voice pointer), lead-shift and quantised-note
+//  midi-to-score v0.4.3: the stitching (with the full-window voice pointer), lead-shift and quantised-note
 //  parts of `predict_piece_model2` (`scorer/m2/train_model2.py`) and `decode_onsets_structured`,
 //  `decode_staves_viterbi`, `compute_duration_candidates`, `refine_durations_by_voice_lane` and
 //  `decode_durations_and_voices_coupled` (`scorer/m2/m2_decode.py`). The voice beam is in VoiceDecoding.swift;
@@ -43,7 +43,7 @@ struct NoteRefinerPass1Stitched: Sendable {
     var scaleProbs: [Float]
 }
 
-/// Stitched Pass-2 outputs (`[n, C]` row-major). The spelling logits are not stitched: v0.4.1 spells with ps13.
+/// Stitched Pass-2 outputs (`[n, C]` row-major). The spelling logits are not stitched: v0.4.3 spells with ps13.
 struct NoteRefinerPass2Stitched: Sendable {
     /// `[n, 25]` float64.
     var durationLogits: [Double]
@@ -787,8 +787,8 @@ enum NoteRefinerDecoding {
                 }
             }
             for c in 0..<nValid { base[i * nValid + c] = sc[c] }
-            // `np.argsort(sc)[::-1][:k]`
-            let order = numpyArgsortQuick(sc).reversed().prefix(k)
+            // `np.argsort(-sc, kind="stable")[:k]`: descending, exact ties to the smaller class id (v0.4.2).
+            let order = sc.indices.sorted { a, b in sc[a] > sc[b] || (sc[a] == sc[b] && a < b) }.prefix(k)
             for (j, c) in order.enumerated() {
                 tkClasses[i * k + j] = c
                 tkDurs[i * k + j] = durVocab[c]

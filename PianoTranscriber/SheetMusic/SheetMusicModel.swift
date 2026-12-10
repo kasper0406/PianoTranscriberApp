@@ -293,20 +293,20 @@ final class SheetMusicModel {
     /// Bars with a bar line that are printed: the grid can have a bar line after the last measure.
     private var barLineCount: Int {
         guard let sheet else { return 0 }
-        return min(sheet.result.grid.downbeatsSec.count, MusicXMLWriter.buildLayout(sheet.result).lastMeasure)
+        return min(sheet.result.grid.downbeatsSec.count, MusicXMLWriter.buildLayout(sheet.drawn).lastMeasure)
     }
 
     /// Measures in the document (the page's measure indices run from 0 to this minus 1).
     var documentMeasureCount: Int {
         guard let sheet else { return 0 }
-        let layout = MusicXMLWriter.buildLayout(sheet.result)
+        let layout = MusicXMLWriter.buildLayout(sheet.drawn)
         return max(0, layout.lastMeasure - layout.firstMeasure + 1)
     }
 
     /// Measure numbers of the document in order (0 is a pickup).
     var firstMeasureNumber: Int {
         guard let sheet else { return 1 }
-        return MusicXMLWriter.buildLayout(sheet.result).firstMeasure
+        return MusicXMLWriter.buildLayout(sheet.drawn).firstMeasure
     }
 
     /// The onset (recording seconds) of the note drawn at `quarter` (quarter notes from the start of
@@ -317,10 +317,11 @@ final class SheetMusicModel {
     func noteOnset(measure: Int, quarter: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
         guard !grace, let sheet else { return nil }
         // The document can start later than the result (a pickup trimmed to its first note, a
-        // silent one dropped): find the note where the result has it.
-        guard let offset = MusicXMLWriter.buildLayout(sheet.result).resultOffsetQuarters(measure: measure) else { return nil }
+        // silent one dropped): find the note where the result has it. A rolled chord is drawn at
+        // one onset, so look among the notes as drawn (their onset times are the played ones).
+        guard let offset = MusicXMLWriter.buildLayout(sheet.drawn).resultOffsetQuarters(measure: measure) else { return nil }
         let target = quarter + offset
-        let candidates = sheet.result.notes.filter { n in
+        let candidates = sheet.drawn.notes.filter { n in
             !n.isGrace && abs(n.onsetQuarter - target) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
         }
         guard let best = candidates.min(by: { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }) else { return nil }

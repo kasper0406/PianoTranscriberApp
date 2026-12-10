@@ -2,7 +2,7 @@
 //  BeatTrackerFeatures.swift
 //  PianoTranscriber
 //
-//  Model 1 (beat tracker) input encoding, ported from midi-to-score v0.4.1 `scorer/m2/features.py`
+//  Model 1 (beat tracker) input encoding, ported from midi-to-score v0.4.3 `scorer/m2/features.py`
 //  (`encode_piece_frames` with v0.4.0's 12 onset-cluster periodicity channels, `_compute_stream_ioi_and_bt`,
 //  `_compute_cluster_index_periodicity`, `extract_global_context_frames`, `slice_model1_window`,
 //  `slice_model1_global_window`). Arithmetic follows numpy's dtypes (float32 vs float64) and summation
@@ -57,7 +57,9 @@ enum BeatTrackerFeatures {
                 preGridFeatures(rawOn: rawOn, safeOff: safeOff, rawPit: rawPit, rawVel: rawVel, x: x, nf: nf)
             }
         }
-        return FloatMatrix(rows: nf, cols: d, values: x)
+        var out = FloatMatrix(rows: nf, cols: d, values: x)
+        out.canonicalizeZeros()
+        return out
     }
 
     /// Channels 0...191: onset velocities, fractional occupancy, per-frame onset statistics.

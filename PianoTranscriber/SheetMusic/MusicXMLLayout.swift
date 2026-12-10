@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Per-staff clef segments and section tempo segments for the MusicXML writer, ported from
-//  midi-to-score v0.4.1 `scorer/musicxml.py` (`estimate_clef_segments`, `_parse_clef_segments_metadata`,
+//  midi-to-score v0.4.3 `scorer/musicxml.py` (`estimate_clef_segments`, `_parse_clef_segments_metadata`,
 //  `estimate_tempo_segments`, `_segment_log_tempo_runs`).
 //
 
@@ -112,8 +112,8 @@ extension MusicXMLWriter {
 
     /// Estimated clefs per staff (1, 2) for a result, as the writer prints them without overrides.
     static func estimateClefSegments(for result: ScoreResult) -> [Int: [ClefSegment]] {
-        let layout = buildLayout(result)
-        return estimateClefSegments(layout: layout, records: realisedRecords(result, layout: layout).records)
+        let printed = printedRecords(result)
+        return estimateClefSegments(layout: printed.layout, records: printed.records)
     }
 
     /// `estimate_clef_segments(notes, layout=, records_by_msv=)`: 2-state (treble/bass) Viterbi per staff

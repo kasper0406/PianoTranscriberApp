@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Hann-window stitching of Model 1 window outputs onto the piece timeline and calibration,
-//  ported from midi-to-score v0.4.1 `predict_piece_model1` (`scorer/m2/train_model1.py`; unchanged
+//  ported from midi-to-score v0.4.3 `predict_piece_model1` (`scorer/m2/train_model1.py`; unchanged
 //  since v0.1.0), and the scorer's runtime configuration (`runtime_config.json`).
 //
 
@@ -48,7 +48,7 @@ struct BeatEmissions: Sendable {
 /// `export_nnx.build_runtime_config`), bundled verbatim. Holds the Model 1 event calibration, the
 /// calibrated `ReconcilerConfig` and the BeatMetre refiner tunables. Every key the app reads is
 /// required (a bundled resource with a missing key is a packaging error, not something to default),
-/// and the file must be for midi-to-score v0.4.0 (the weights v0.4.1 ships) with network shapes matching `ScorerVocab`.
+/// and the file must be for midi-to-score v0.4.0 (the weights v0.4.3 ships) with network shapes matching `ScorerVocab`.
 struct ScorerCalibration: Sendable, Decodable {
     /// `ReconcilerConfig` (`model1.reconciler_config`), all 25 fields.
     struct Reconciler: Sendable, Decodable, Equatable {

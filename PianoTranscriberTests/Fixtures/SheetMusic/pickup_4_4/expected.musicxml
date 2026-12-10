@@ -46,6 +46,14 @@
         <staff>1</staff>
         <sound tempo="47.7" />
       </direction>
+      <direction placement="below">
+        <direction-type>
+          <dynamics>
+            <mf />
+          </dynamics>
+        </direction-type>
+        <staff>1</staff>
+      </direction>
       <note>
         <pitch>
           <step>C</step>
@@ -604,6 +612,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -615,6 +626,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -626,6 +640,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -637,6 +654,9 @@
         <voice>5</voice>
         <type>quarter</type>
         <staff>2</staff>
+        <notations>
+          <arpeggiate direction="up" />
+        </notations>
       </note>
       <note>
         <pitch>

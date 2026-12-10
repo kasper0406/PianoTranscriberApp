@@ -3,7 +3,7 @@
 //  PianoTranscriber
 //
 //  Per-staff beam-search voice assignment (up to three lanes per staff) from the stitched Model 2
-//  full-window voice pointer, ported from midi-to-score v0.4.1 `assign_voices_structured`
+//  full-window voice pointer, ported from midi-to-score v0.4.3 `assign_voices_structured`
 //  (`scorer/m2/m2_decode.py`).
 //
 
@@ -407,8 +407,8 @@ enum VoiceDecoding {
                     }
                 }
 
-                /// `sum(values) / len(values)` with Python's compensated float `sum`.
-                func mean(_ values: [Double]) -> Double { pythonSum(values) / Double(values.count) }
+                /// `_seq_mean_f64(values)` (v0.4.2): left-to-right float64 sum, then one division.
+                func mean(_ values: [Double]) -> Double { sequentialMean(values) }
                 func meanPitch(_ pts: [Int]) -> Double { Double(pts.reduce(0, +)) / Double(pts.count) }
 
                 // State-independent per-candidate scores.
@@ -509,8 +509,8 @@ enum VoiceDecoding {
                         // Symmetry breaking on unopened lanes.
                         if !a1 && !a2 && !a3 {
                             if !g1 { continue }
-                            if g2 && c.pMean[1] > c.pMean[0] { continue }
-                            if g3 && (!g2 || c.pMean[2] > c.pMean[1] || !chordHas3Durs) { continue }
+                            if g2 && c.pMean[1] > c.pMean[0] + voiceTieEps { continue }
+                            if g3 && (!g2 || c.pMean[2] > c.pMean[1] + voiceTieEps || !chordHas3Durs) { continue }
                         } else if g3 && !a3 {
                             // Open lane 3 when lanes 1 and 2 are both held, one is held while two voices of
                             // different lengths enter, or the chord brings three distinct durations.
@@ -558,17 +558,17 @@ enum VoiceDecoding {
 
                         let ema = st.lanes.map(\.pitchEMA)
                         if a1 && a2 {
-                            if g1 && !g2 && c.pMean[0] < ema[1] - 2.0 {
+                            if g1 && !g2 && c.pMean[0] < ema[1] - 2.0 - voiceTieEps {
                                 sc -= 0.15
-                            } else if g2 && !g1 && c.pMean[1] > ema[0] + 2.0 {
+                            } else if g2 && !g1 && c.pMean[1] > ema[0] + 2.0 + voiceTieEps {
                                 sc -= 0.15
                             }
                         }
                         if a3 {
-                            if g1 && !g3 && c.pMean[0] < ema[2] - 2.0 { sc -= 0.15 }
-                            if g2 && !g3 && c.pMean[1] < ema[2] - 2.0 { sc -= 0.15 }
-                            if g3 && !g2 && a2 && c.pMean[2] > ema[1] + 2.0 { sc -= 0.15 }
-                            if g3 && !g1 && a1 && c.pMean[2] > ema[0] + 2.0 { sc -= 0.15 }
+                            if g1 && !g3 && c.pMean[0] < ema[2] - 2.0 - voiceTieEps { sc -= 0.15 }
+                            if g2 && !g3 && c.pMean[1] < ema[2] - 2.0 - voiceTieEps { sc -= 0.15 }
+                            if g3 && !g2 && a2 && c.pMean[2] > ema[1] + 2.0 + voiceTieEps { sc -= 0.15 }
+                            if g3 && !g1 && a1 && c.pMean[2] > ema[0] + 2.0 + voiceTieEps { sc -= 0.15 }
                         }
                         nextCands.append(Candidate(score: sc, state: stIdx, pick: ci, still: still))
                     }

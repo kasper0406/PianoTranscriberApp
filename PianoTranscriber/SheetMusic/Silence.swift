@@ -2,7 +2,7 @@
 //  Silence.swift
 //  PianoTranscriber
 //
-//  Leading/trailing silence trimming and timestamp restoration, ported from midi-to-score v0.4.1
+//  Leading/trailing silence trimming and timestamp restoration, ported from midi-to-score v0.4.3
 //  (unchanged since v0.3.0) `scorer/silence.py` and `BeatGridV2.shift_time` / `shift_user_locks` (`scorer/m2/beatgrid_v2.py`).
 //  (v0.3.0's only change, shifting a repeat map's playthrough timeline, does not apply: the app
 //  does not detect repeats.)

@@ -2,7 +2,7 @@
 //  SheetMusicScorer.swift
 //  PianoTranscriber
 //
-//  The on-device midi-to-score v0.4.1 pipeline: transcribed notes and pedals → silence trimming →
+//  The on-device midi-to-score v0.4.3 pipeline: transcribed notes and pedals → silence trimming →
 //  Model 1 beat tracker → reconciler → opening-beat prepend → BeatMetre refiner → Model 2 Pass 1 /
 //  Pass 2 (with the lead shift) → coupled durations and voices, key segments, ps13 spelling,
 //  augmented-unison respelling → `ScoreResult` / MusicXML.
@@ -77,7 +77,7 @@ enum SheetMusicProgress: Equatable, Sendable {
 /// What a transcription's note offsets mean (upstream's `offset_semantics`).
 enum NoteOffsets: Sendable, Hashable {
     /// Key-up times; the sustain pedal is only in the pedal intervals (audio-to-midi v0.5.0
-    /// `--finger-release --emit-pedal-cc`, what midi-to-score v0.4.1 is trained for). `offset_semantics = 0.0`.
+    /// `--finger-release --emit-pedal-cc`, what midi-to-score v0.4.3 is trained for). `offset_semantics = 0.0`.
     case keyRelease
     /// Sounding lengths with the sustain pedal folded in (audio-to-midi v0.4.0, `score_midi.py
     /// --sustain-extended`). `offset_semantics = 1.0`.
@@ -702,6 +702,21 @@ struct ScoredSheet: Sendable {
     var evidence: ScoreEvidence
     /// Wall-clock time of this scoring.
     var seconds: Double
+    /// The result as the document draws it: rolled chords snapped to one onset (where a tap on a
+    /// note lands). Its notes keep their recorded onset times.
+    var drawn: ScoreResult
+
+    init(result: ScoreResult, document: String, corrections: ScoreCorrections, sections: [ScoreSection],
+         autoClefs: [Int: [MusicXMLWriter.ClefSegment]], evidence: ScoreEvidence, seconds: Double, drawn: ScoreResult? = nil) {
+        self.result = result
+        self.document = document
+        self.corrections = corrections
+        self.sections = sections
+        self.autoClefs = autoClefs
+        self.evidence = evidence
+        self.seconds = seconds
+        self.drawn = drawn ?? MusicXMLWriter.applyArpeggioDetection(result).result
+    }
 }
 
 /// Runs the scorer off the main thread; loads the models once and falls back to the CPU if
@@ -834,14 +849,14 @@ actor SheetMusicEngine {
         if !locks.isEmpty && !Self.isUsable(result.grid) {
             throw ReconcilerError.infeasibleLocks
         }
-        let autoClefs = MusicXMLWriter.estimateClefSegments(for: result)
-        let sections = ScoreSection.derive(result: result, corrections: corrections, autoClefs: autoClefs)
-        let document: String
-        if let clefs = corrections.clefSegments(sections: sections, autoClefs: autoClefs) {
-            document = try MusicXMLWriter.document(for: result, clefSegments: clefs)
-        } else {
-            document = MusicXMLWriter.document(for: result)
-        }
+        // Rolled chords are found and the printed records built once: for the automatic clefs, the
+        // bars the sections cover (as drawn) and the document.
+        let printed = MusicXMLWriter.printedRecords(result)
+        let autoClefs = MusicXMLWriter.estimateClefSegments(layout: printed.layout, records: printed.records)
+        let drawn = printed.result
+        let sections = ScoreSection.derive(result: result, corrections: corrections, autoClefs: autoClefs, drawn: drawn)
+        let document = try MusicXMLWriter.document(printed: printed,
+                                                   clefSegments: corrections.clefSegments(sections: sections, autoClefs: autoClefs))
         let evidence = ScoreEvidence(
             writtenTSProbs: BeatMetre.softmax(found.emissions.writtenTSLogits, cols: ScorerVocab.numWrittenTS),
             tokens: found.emissions.tokens, trimOffsetSec: found.trimOffsetSec, notes: notes)
@@ -851,6 +866,6 @@ actor SheetMusicEngine {
         lastTimings = Timings(computeUnits: units, seconds: seconds, usedCPUFallback: usedFallback, reusedBeats: reusedBeats)
         Self.logger.notice("Scored: notes=\(notes.count) computeUnits=\(TranscriptionEngine.describe(units), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) cpuFallback=\(usedFallback) reusedBeats=\(reusedBeats) locks=\(locks.count) keys=\(keyOverrides.count) memoHits=\(self.models?.hits ?? 0) memoMisses=\(self.models?.misses ?? 0)")
         return ScoredSheet(result: result, document: document, corrections: corrections, sections: sections,
-                           autoClefs: autoClefs, evidence: evidence, seconds: seconds)
+                           autoClefs: autoClefs, evidence: evidence, seconds: seconds, drawn: drawn)
     }
 }
