@@ -94,6 +94,10 @@
 		C0DEC0DE0000000000000085 /* BeatMetre.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000084 /* BeatMetre.swift */; };
 		C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000086 /* VoiceDecoding.swift */; };
 		C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */; };
+		C0DEC0DE00000000000000A1 /* ScoreOrnaments.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A0 /* ScoreOrnaments.swift */; };
+		C0DEC0DE00000000000000A3 /* ScoreDynamics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A2 /* ScoreDynamics.swift */; };
+		C0DEC0DE00000000000000A5 /* MusicXMLDirections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A4 /* MusicXMLDirections.swift */; };
+		C0DEC0DE00000000000000A7 /* ScoreSimplify.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A6 /* ScoreSimplify.swift */; };
 		E3A70E0E0000000000000007 /* ModelledPianoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000006 /* ModelledPianoTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -210,6 +214,10 @@
 		C0DEC0DE0000000000000084 /* BeatMetre.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatMetre.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000086 /* VoiceDecoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDecoding.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLLayout.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A0 /* ScoreOrnaments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreOrnaments.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A2 /* ScoreDynamics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreDynamics.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A4 /* MusicXMLDirections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLDirections.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A6 /* ScoreSimplify.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreSimplify.swift; sourceTree = "<group>"; };
 		E3A70E0E0000000000000006 /* ModelledPianoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelledPianoTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -408,6 +416,10 @@
 			isa = PBXGroup;
 			children = (
 				C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */,
+				C0DEC0DE00000000000000A0 /* ScoreOrnaments.swift */,
+				C0DEC0DE00000000000000A2 /* ScoreDynamics.swift */,
+				C0DEC0DE00000000000000A4 /* MusicXMLDirections.swift */,
+				C0DEC0DE00000000000000A6 /* ScoreSimplify.swift */,
 				C0DEC0DE0000000000000086 /* VoiceDecoding.swift */,
 				C0DEC0DE0000000000000084 /* BeatMetre.swift */,
 				C0DEC0DE0000000000000082 /* Silence.swift */,
@@ -568,6 +580,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */,
+				C0DEC0DE00000000000000A1 /* ScoreOrnaments.swift in Sources */,
+				C0DEC0DE00000000000000A3 /* ScoreDynamics.swift in Sources */,
+				C0DEC0DE00000000000000A5 /* MusicXMLDirections.swift in Sources */,
+				C0DEC0DE00000000000000A7 /* ScoreSimplify.swift in Sources */,
 				C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */,
 				C0DEC0DE0000000000000085 /* BeatMetre.swift in Sources */,
 				C0DEC0DE0000000000000083 /* Silence.swift in Sources */,
