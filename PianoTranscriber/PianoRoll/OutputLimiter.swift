@@ -47,9 +47,13 @@ import Synchronization
 ///
 /// The contract (pinned by tests that reconstruct the output with a long windowed sinc, not with
 /// this detector): for input band-limited to 20 kHz the output's true peak is at most the
-/// ceiling; for input band-limited to 22 kHz it stays below full scale. The detector under-reads
-/// a band-limited peak by at most `detectorTolerance` below 20 kHz (two tones at 18 and 20 kHz
-/// with coinciding maxima between samples), and the target sits that far under the ceiling.
+/// ceiling, to within 0.01 dB. The detector under-reads a band-limited peak by at most
+/// `detectorTolerance` below 20 kHz (two tones at 18 and 20 kHz with coinciding maxima between
+/// samples), and the target sits that far under the ceiling; a periodic signal built to defeat it
+/// reaches -0.998 dBTP at a -1 dBTP ceiling. Above 20 kHz nothing is promised: 24 taps cannot
+/// resolve a peak near Nyquist, and a strong 22 kHz tone with a weaker 18 kHz one has been shown to
+/// reach +0.6 dBTP. The piano puts next to nothing there (measured on five reference pieces at the
+/// app's level: 88 to 94 dB under their total power, peaks under -71 dBFS).
 /// Non-finite input is treated as silence and anything beyond ±`inputLimit` as that limit, so
 /// neither can reach the output or the limiter's state.
 struct PeakLimiter: ~Copyable {
@@ -499,6 +503,9 @@ private struct BusRenderState: ~Copyable {
     var seenCuts: UInt64 = 0
     /// Whether the sources' audio is played (no cut under way), for this buffer and the last.
     var live = true
+    /// The frame of this buffer from which the sources are played: a cut that ends at a host time
+    /// within the buffer ends on that frame.
+    var liveFromFrame = 0
     /// A cut began since the last buffer: fade out what is committed, then start afresh.
     var startFadeOut = false
     /// The fade's length, and a raised-cosine ramp from 0 to 1 over it.
@@ -513,8 +520,11 @@ private struct BusRenderState: ~Copyable {
     /// Scratch for the delay line's last frames when a fade begins.
     var committedLeft: UnsafeMutablePointer<Float>?
     var committedRight: UnsafeMutablePointer<Float>?
-    /// The fade-in is armed: it starts at the first input frame that is not silent.
+    /// The fade-in is armed: it starts where the cut ends, or, for a cut that ended without a host
+    /// time (`fadeInAtSound`: sources that start when they can, not on a given frame), at the
+    /// first input frame that is not silent.
     var fadeInArmed = false
+    var fadeInAtSound = false
     var fadeInPosition = 0
     /// `fadeLength` frames of silence, to flush the delay line.
     var zeros: UnsafeMutablePointer<Float>?
@@ -551,8 +561,9 @@ private struct BusRenderState: ~Copyable {
 /// at the first buffer after `beginCut()` the bus fades out what it had committed (the 3 ms in its
 /// delay line, limited as they would have been) and starts afresh, without the gain reduction of
 /// what came before, and until the cut ends it plays nothing of its input, whatever the sources
-/// render meanwhile. After the cut it plays its input again, optionally faded in from the first
-/// frame that is not silent (a recording started mid-signal, or a change of what is heard).
+/// render meanwhile. After the cut it plays its input again, optionally faded in (a recording
+/// started mid-signal, or a change of what is heard): from the frame the cut ends on, if it ends
+/// at a host time, otherwise from the first frame that is not silent.
 final class OutputLimiterUnit: PTOutputBusAudioUnitBase {
     static let componentDescription = AudioComponentDescription(
         componentType: kAudioUnitType_Effect,
@@ -678,11 +689,12 @@ final class OutputLimiterUnit: PTOutputBusAudioUnitBase {
     }
 
     /// The sources are in their new state: the bus plays its input again, starting afresh.
-    /// `fadeIn`: fade it in over the bus's fade length from its first frame that is not silent
-    /// (for a source that starts mid-signal); otherwise it is played as it comes (sources that
+    /// `fadeIn`: fade it in over the bus's fade length (for a source that starts mid-signal), from
+    /// the frame for `hostTime` if given, else from its first frame that is not silent (a source
+    /// that starts when it can); otherwise it is played as it comes (sources that
     /// start from silence, such as the piano after its all-off). `hostTime` (`mach_absolute_time`
-    /// ticks, 0: now): the cut lasts until the first buffer that starts at or after it, so that
-    /// sources started at that time are heard from it together.
+    /// ticks, 0: now): the cut lasts until the frame rendered for that time, so that sources
+    /// started at that time are heard from it together.
     func endCut(fadeIn: Bool, atHostTime hostTime: UInt64 = 0) {
         state.pointee.fadeInRequest.store(fadeIn, ordering: .releasing)
         state.pointee.liveAtHostTime.store(hostTime, ordering: .releasing)
@@ -743,13 +755,24 @@ public func ptBusPrepare(_ raw: UnsafeMutableRawPointer, _ frameCount: AUAudioFr
         state.pointee.startFadeOut = true
     }
     let wasLive = state.pointee.live
-    // A cut can end at a host time (the original audio's start): until the buffer that starts
-    // there, it lasts. Without host times (offline), or if that is unreasonably far, it ends now.
+    // A cut can end at a host time (the sources' common start): it lasts until the frame rendered
+    // for that time. Without host times (offline), or if that is unreasonably far, it ends now.
     let liveAt = state.pointee.liveAtHostTime.load(ordering: .acquiring)
-    let waiting = liveAt != 0 && hostTime != 0 && hostTime < liveAt && liveAt - hostTime < state.pointee.maximumWaitTicks
+    var waiting = false
+    state.pointee.liveFromFrame = 0
+    if liveAt != 0, hostTime != 0, hostTime < liveAt, liveAt - hostTime < state.pointee.maximumWaitTicks {
+        // Rounded to the nearest frame, as the transport rounds the player's start.
+        let frame = (Double(liveAt - hostTime) / state.pointee.ticksPerFrame).rounded()
+        if frame >= Double(frameCount) {
+            waiting = true
+        } else {
+            state.pointee.liveFromFrame = Int(frame)
+        }
+    }
     state.pointee.live = ended == begun && !waiting
     if state.pointee.live, state.pointee.startFadeOut || !wasLive {
         state.pointee.fadeInArmed = state.pointee.fadeInRequest.load(ordering: .acquiring)
+        state.pointee.fadeInAtSound = liveAt == 0 || hostTime == 0
         state.pointee.fadeInPosition = 0
     }
 
@@ -796,6 +819,15 @@ public func ptBusProcess(_ raw: UnsafeMutableRawPointer, _ frameCount: AUAudioFr
     let frames = Int(frameCount)
     let fadeLength = state.pointee.fadeLength
 
+    // A cut that began while the input was pulled: the sources may have changed in the middle of
+    // it, so none of it is played; what was committed before fades out as for any cut.
+    let begunNow = state.pointee.cutsBegun.load(ordering: .acquiring)
+    if begunNow != state.pointee.seenCuts {
+        state.pointee.seenCuts = begunNow
+        state.pointee.startFadeOut = true
+        state.pointee.live = false
+    }
+
     if state.pointee.startFadeOut {
         state.pointee.startFadeOut = false
         // What is committed: the delay line, limited as it would have been (the gain for it is
@@ -824,12 +856,22 @@ public func ptBusProcess(_ raw: UnsafeMutableRawPointer, _ frameCount: AUAudioFr
     if state.pointee.live {
         var sourceLeft = UnsafePointer(pulledLeft)
         var sourceRight = UnsafePointer(pulledRight)
-        if state.pointee.fadeInArmed {
+        let liveFrom = state.pointee.liveFromFrame
+        if state.pointee.fadeInArmed || liveFrom > 0 {
             if pulledLeft != ownLeft { ownLeft.update(from: pulledLeft, count: frames) }
             if pulledRight != ownRight { ownRight.update(from: pulledRight, count: frames) }
-            var i = 0
+            // Before the cut's end, within this buffer: nothing of the sources.
+            if liveFrom > 0 {
+                ownLeft.update(repeating: 0, count: liveFrom)
+                ownRight.update(repeating: 0, count: liveFrom)
+            }
+            sourceLeft = UnsafePointer(ownLeft)
+            sourceRight = UnsafePointer(ownRight)
+        }
+        if state.pointee.fadeInArmed {
+            var i = liveFrom
             var position = state.pointee.fadeInPosition
-            if position == 0 {
+            if position == 0, state.pointee.fadeInAtSound {
                 // The fade starts with the first frame that is not silent.
                 while i < frames, ownLeft[i] == 0, ownRight[i] == 0 { i += 1 }
             }
@@ -841,8 +883,6 @@ public func ptBusProcess(_ raw: UnsafeMutableRawPointer, _ frameCount: AUAudioFr
             }
             state.pointee.fadeInPosition = position
             state.pointee.fadeInArmed = position < fadeLength
-            sourceLeft = UnsafePointer(ownLeft)
-            sourceRight = UnsafePointer(ownRight)
         }
         limiter.pointee.process(left: sourceLeft, right: sourceRight, into: outLeft, outRight, frames: frames)
     } else {
