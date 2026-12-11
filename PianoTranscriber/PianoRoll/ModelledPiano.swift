@@ -10,19 +10,19 @@
 //  its engine as an `AVAudioUnitMIDIInstrument` and points the sequencer's tracks at it, so the
 //  sequencer stays the clock and its MIDI arrives in the render block's event list.
 //
-//  The engine plays at its calibrated level (0 dB), where it is clean and its safety clipper
-//  is idle; the app's output bus raises it to the sampler's loudness and limits its peaks
-//  (`OutputLimiter.swift`).
+//  The engine plays at its calibrated level (0 dB), where it is clean and its safety clipper is
+//  idle; the unit raises its output to the app's loudness by the gain measured for the preset
+//  (`PianoVoicing`), after the engine and before the mixer, and the app's output bus holds the
+//  mix under its ceiling (`OutputLimiter.swift`).
 //
 //  The thread contract of the C ABI shapes the code:
 //  - `pe_create` and `pe_load_preset_toml` allocate and take about 0.12 s each (Mac), so the
 //    engine is built once on a dedicated thread and published to the render block with a release
 //    store. An engine replaced by a later build is retired and destroyed with the unit, never under a render.
 //  - `pe_render_events`, `pe_event`, `pe_set_pedals_silent` and `pe_active_voices` are
-//    audio-thread calls. The render block captures one raw pointer (`RenderState`) and touches
-//    no Swift object: no allocation, no lock, no logging. (The bridge from the Swift closure to
-//    the AU's render block still retains and releases the closure's context on every call; a
-//    render block written in C or Objective-C would not.)
+//    audio-thread calls. The render block is Objective-C (`AudioRenderShim.m`): it calls
+//    `pt_piano_render` below with one raw pointer (`RenderState`), which touches no Swift object:
+//    no allocation, no reference counting, no lock, no logging.
 //  - The render block hands a buffer's MIDI to `pe_render_events` with frame offsets (ABI 4).
 //    The engine applies events at the starts of its 128-frame blocks; the render block tracks
 //    where that grid falls and moves each event to the next block start, so an event takes
@@ -33,6 +33,7 @@
 //    the state at the new position, not a pedal being pressed). `pe_post_event` is not used.
 //
 
+import Accelerate
 import AVFoundation
 import AudioToolbox
 import Foundation
@@ -71,18 +72,28 @@ struct ModelledPianoLoad: Sendable {
     }
 }
 
+/// An engine and the gain its output is played at, published to the render block together.
+private struct Instrument {
+    let engine: OpaquePointer
+    /// Linear gain applied to the engine's output (1: none, and the output is the engine's bit for bit).
+    let gain: Float
+}
+
 /// Everything the render block touches, in one allocation. The atomics are the only state the
 /// main thread and the audio thread share; the scratch buffers are written only while no render
 /// can be in flight (`allocateRenderResources`).
 private struct RenderState: ~Copyable {
-    /// The engine the render block plays; nil until the first build has finished.
-    let engine = Atomic<OpaquePointer?>(nil)
+    /// The instrument the render block plays; nil until the first build has finished.
+    let instrument = Atomic<UnsafeMutablePointer<Instrument>?>(nil)
     /// Main thread → audio thread, applied before the next buffer's events: `allOffBit` (silence
     /// everything, pedals up), then `sustainBit` with a pedal position in the low 32 bits (Float
     /// bits). One word, so a seek's all-off and the pedal restored after it are taken together.
     let request = Atomic<UInt64>(0)
-    /// Counts the all-offs the render block has applied, for the output bus (`SilenceCount`).
-    let silences: UnsafeMutablePointer<Atomic<UInt64>>
+    /// Main thread → audio thread: the volume of what is heard (Float bits), applied with the
+    /// voicing's gain from the next buffer, without the mixer's ramp.
+    let volumeBits = Atomic<UInt32>(Float(1).bitPattern)
+    /// Render-clock ticks per frame, for the load.
+    let ticksPerFrame: Double
 
     // Load, accumulated by the audio thread and taken (reset) by the main thread.
     let buffers = Atomic<UInt64>(0)
@@ -101,10 +112,10 @@ private struct RenderState: ~Copyable {
     // Audio thread only.
     /// One render call's events for `pe_render_events`.
     let timedEvents = UnsafeMutablePointer<pe_timed_event_t>.allocate(capacity: RenderState.eventCapacity)
-    /// Where the next buffer starts within the engine's 128-frame block, and the engine that
+    /// Where the next buffer starts within the engine's 128-frame block, and the instrument that
     /// holds for (a newly published engine starts on a block boundary).
     var blockPhase: AUAudioFrameCount = 0
-    var phaseEngine: OpaquePointer?
+    var phaseInstrument: UnsafeMutablePointer<Instrument>?
     /// Events whose engine block starts after the last buffer, at offsets into the next one.
     let pendingEvents = UnsafeMutablePointer<pe_timed_event_t>.allocate(capacity: RenderState.eventCapacity)
     var pendingCount = 0
@@ -115,6 +126,9 @@ private struct RenderState: ~Copyable {
     static let eventCapacity = 256
     /// The engine's block (`DECISIONS.md` 55 in piano-emulator): events take effect at its starts.
     static let engineBlock: AUAudioFrameCount = 128
+    /// Release velocity of a note-off without one (the sequencer sends 0); 64 is what the engine
+    /// asks for when nothing was measured.
+    static let defaultReleaseVelocity: UInt32 = 64
 }
 
 /// The render state and the engines, owned jointly by the unit and a build in progress, so
@@ -124,22 +138,19 @@ private final class RenderResources: @unchecked Sendable {
     private let condition = NSCondition()
     /// Guarded by `condition`.
     private var isBuilding = false
-    private var retired: [OpaquePointer] = []
+    private var retired: [UnsafeMutablePointer<Instrument>] = []
 
-    /// What the output bus watches to start afresh after a silence.
-    let silences = SilenceCount()
-
-    init() {
+    init(ticksPerFrame: Double) {
         state = .allocate(capacity: 1)
-        state.initialize(to: RenderState(silences: silences.value))
+        state.initialize(to: RenderState(ticksPerFrame: ticksPerFrame))
     }
 
     deinit {
         // The unit is gone, so no render is in flight, and neither is a build (it holds us).
-        if let engine = state.pointee.engine.load(ordering: .acquiring) {
-            pe_destroy(engine)
+        if let instrument = state.pointee.instrument.load(ordering: .acquiring) {
+            Self.destroy(instrument)
         }
-        retired.forEach { pe_destroy($0) }
+        retired.forEach(Self.destroy)
         state.pointee.scratchLeft?.deallocate()
         state.pointee.scratchRight?.deallocate()
         state.pointee.timedEvents.deallocate()
@@ -148,30 +159,41 @@ private final class RenderResources: @unchecked Sendable {
         state.deallocate()
     }
 
-    var hasEngine: Bool { state.pointee.engine.load(ordering: .acquiring) != nil }
+    private static func destroy(_ instrument: UnsafeMutablePointer<Instrument>) {
+        pe_destroy(instrument.pointee.engine)
+        instrument.deinitialize(count: 1)
+        instrument.deallocate()
+    }
 
-    /// Builds an engine on a dedicated thread and publishes it to the render block. `preset` is
-    /// TOML (nil: the library's built-in instrument). Does nothing while a build is under way.
-    func build(preset: String?) {
+    var hasEngine: Bool { state.pointee.instrument.load(ordering: .acquiring) != nil }
+
+    /// The gain, in dB, of the instrument the render block plays (nil: none built yet).
+    var gainDB: Float? {
+        state.pointee.instrument.load(ordering: .acquiring).map { 20 * log10($0.pointee.gain) }
+    }
+
+    /// Builds an engine with `voicing` on a dedicated thread and publishes it to the render block
+    /// with its gain. Does nothing while a build is under way.
+    func build(_ voicing: PianoVoicing) {
         let starts = condition.withLock {
             guard !isBuilding else { return false }
             isBuilding = true
             return true
         }
         if starts {
-            startBuild(preset: preset)
+            startBuild(voicing)
         }
     }
 
-    private func startBuild(preset: String?) {
+    private func startBuild(_ voicing: PianoVoicing) {
         // `pe_create` wants more stack than a secondary thread gets by default.
         let thread = Thread { [self] in
             let start = ContinuousClock.now
-            let engine = Self.makeEngine(preset: preset)
+            let instrument = Self.makeInstrument(voicing)
             let seconds = (ContinuousClock.now - start).seconds
-            if let engine {
+            if let instrument {
                 ModelledPianoUnit.logger.notice("Piano built in \(seconds, format: .fixed(precision: 3)) s")
-                let previous = state.pointee.engine.exchange(engine, ordering: .acquiringAndReleasing)
+                let previous = state.pointee.instrument.exchange(instrument, ordering: .acquiringAndReleasing)
                 condition.withLock {
                     // A render may still be using it; freed with the unit.
                     if let previous { retired.append(previous) }
@@ -188,25 +210,34 @@ private final class RenderResources: @unchecked Sendable {
         thread.start()
     }
 
-    private static func makeEngine(preset: String?) -> OpaquePointer? {
+    /// An engine playing `voicing`'s preset at its gain, or, if the preset is missing or refused,
+    /// the library's built-in instrument at the gain measured for that.
+    private static func makeInstrument(_ voicing: PianoVoicing) -> UnsafeMutablePointer<Instrument>? {
         guard let engine = pe_create(ModelledPianoUnit.sampleRate, ModelledPianoUnit.maximumFrames) else {
             ModelledPianoUnit.logger.error("pe_create failed")
             return nil
         }
-        if let preset = preset ?? ModelledPianoUnit.defaultPreset, !preset.isEmpty {
+        var gainDB = voicing.builtInGainDB
+        if let preset = voicing.preset, !preset.isEmpty {
             var bytes = Array(preset.utf8)
             let status = bytes.withUnsafeMutableBufferPointer { buffer in
                 buffer.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buffer.count) {
                     pe_load_preset_toml(engine, $0, buffer.count)
                 }
             }
-            if status != PE_OK.rawValue {
+            if status == PE_OK.rawValue {
+                gainDB = voicing.gainDB
+            } else {
                 // The engine is still the built-in instrument and playable.
                 let message = String(cString: pe_last_error(engine))
                 ModelledPianoUnit.logger.error("The preset was refused: \(message, privacy: .public)")
             }
+        } else {
+            ModelledPianoUnit.logger.error("No preset: playing the built-in instrument")
         }
-        return engine
+        let instrument = UnsafeMutablePointer<Instrument>.allocate(capacity: 1)
+        instrument.initialize(to: Instrument(engine: engine, gain: Float(pow(10, Double(gainDB) / 20))))
+        return instrument
     }
 
     /// Blocks until no build is under way. True if an engine is ready.
@@ -220,28 +251,52 @@ private final class RenderResources: @unchecked Sendable {
     }
 }
 
-/// The modelled piano as an in-process music-device audio unit, played by the sequencer.
-final class ModelledPianoUnit: AUAudioUnit {
+/// The instrument the app plays and how loud, measured together: the gain is a property of this
+/// preset at this engine version, applied after the engine (whose output level stays at its
+/// calibrated 0 dB, where its safety clipper is idle) and before the mixer.
+struct PianoVoicing: Sendable, Equatable {
+    /// The preset's TOML (nil: the library's built-in instrument).
+    let preset: String?
+    /// Gain after the engine with the preset, in dB.
+    let gainDB: Float
+    /// Gain after the engine if the preset is missing or refused and the built-in instrument
+    /// plays instead, in dB.
+    let builtInGainDB: Float
+
+    /// What the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano, its
+    /// `salamander-c5.toml`), whose upper partials last as a real piano's do, at piano-emulator
+    /// 9fb5fb4 (`build/engine-update-2/` has the measurements).
+    ///
+    /// The gain matches the integrated loudness (BS.1770) of the sampler the app played before.
+    /// At the engine's 0 dB (whose refitted salamander-c5 plays about 2 dB quieter than 3210a4e's),
+    /// eight transcriptions need +14.3 to +15.8 dB for that (median +15.5): Ballade +15.4, Hedwig
+    /// +15.5 and +15.5 (two transcriptions), Chopin's Nocturne +15.8, Clair de Lune +15.4 and +15.7
+    /// (two), La Campanella +15.5, and Rush E +14.3 (on the sampler it clipped 3,160 samples). At
+    /// +15 they play 0.3 to 0.8 LU below the sampler; the output bus limits Rush E, which would
+    /// peak at +7.8 dBFS, by up to 8.8 dB, La Campanella by up to 4.2 dB, the others by at most
+    /// 2.7 dB on at most 2 % of their frames.
+    ///
+    /// The built-in instrument (if the preset is missing or refused) plays the reference passage
+    /// 4.2 dB louder than this preset at 0 dB (-21.2 against -25.4 LUFS at +15 dB); its gain of
+    /// +10.8 dB brings it to the same loudness.
+    static let app = PianoVoicing(preset: bundledPreset(named: "salamander-c5"), gainDB: 15, builtInGainDB: 10.8)
+
+    /// The preset `name`.toml from the app's resources, if it is there.
+    static func bundledPreset(named name: String) -> String? {
+        Bundle.main.url(forResource: name, withExtension: "toml").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    /// The same instrument with no gain after the engine: the engine's own output, for measurements.
+    var atEngineLevel: PianoVoicing { PianoVoicing(preset: preset, gainDB: 0, builtInGainDB: 0) }
+}
+
+/// The modelled piano as an in-process music-device audio unit, played by the sequencer. Its
+/// render block is Objective-C (`PTModelledPianoAudioUnitBase`) and calls `pt_piano_render`.
+final class ModelledPianoUnit: PTModelledPianoAudioUnitBase {
     /// The engine's own rate: its boundary resampler is bypassed there. The app's mixer and
     /// output bus run at it too, so the output node converts at most once, at the very end.
     static let sampleRate = Double(PE_ENGINE_SAMPLE_RATE)
     static let maximumFrames: AUAudioFrameCount = 4096
-    /// Release velocity of a note-off without one (the sequencer sends 0); 64 is what the engine
-    /// asks for when nothing was measured.
-    static let defaultReleaseVelocity: UInt32 = 64
-
-    // The engine plays at its calibrated level, 0 dB (its default: `pe_set_output_level` is not
-    // called). There its safety limiter, a memoryless tanh soft clipper from -1 dBFS (`soft_clip`
-    // in piano-emulator), is idle on everything transcribed so far: Rush E, the densest and
-    // loudest transcription measured, peaks at -7.66 dBFS. Raised ahead of it (+9 to +15 dB, as
-    // the app did before), dense fortissimo reached the clipper and rattled; the makeup gain and
-    // a transparent limiter are on the app's output bus instead (`PeakLimiter.Settings.app`).
-
-    /// The instrument the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano),
-    /// whose upper partials last as a real piano's do. Nil (the library's built-in instrument)
-    /// only if the file is missing.
-    static let defaultPreset: String? = Bundle.main.url(forResource: "salamander-c5", withExtension: "toml")
-        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
     static let componentDescription = AudioComponentDescription(
         componentType: kAudioUnitType_MusicDevice,
@@ -268,7 +323,7 @@ final class ModelledPianoUnit: AUAudioUnit {
         return (node, unit)
     }
 
-    private let resources = RenderResources()
+    private let resources: RenderResources
     private var state: UnsafeMutablePointer<RenderState> { resources.state }
     private let outputBus: AUAudioUnitBus
     private var _inputBusses: AUAudioUnitBusArray!
@@ -285,7 +340,9 @@ final class ModelledPianoUnit: AUAudioUnit {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         secondsPerTick = Double(timebase.numer) / Double(timebase.denom) * 1e-9
+        resources = RenderResources(ticksPerFrame: 1 / (Self.sampleRate * secondsPerTick))
         try super.init(componentDescription: componentDescription, options: options)
+        renderState = UnsafeMutableRawPointer(resources.state)
         _inputBusses = AUAudioUnitBusArray(audioUnit: self, busType: .input, busses: [])
         _outputBusses = AUAudioUnitBusArray(audioUnit: self, busType: .output, busses: [outputBus])
         maximumFramesToRender = Self.maximumFrames
@@ -314,12 +371,12 @@ final class ModelledPianoUnit: AUAudioUnit {
 
     // MARK: - Control (any thread but the audio thread)
 
-    /// Builds the engine off the main thread unless it is built or being built. `preset` is a
-    /// preset's TOML (nil: the built-in instrument); building again with another one replaces the
-    /// instrument without stopping the audio.
-    func prepareEngine(preset: String? = nil) {
-        guard !resources.hasEngine || preset != nil else { return }
-        resources.build(preset: preset)
+    /// Builds the engine off the main thread unless it is built or being built. Building again
+    /// with another voicing replaces the instrument, and its gain with it, without stopping the
+    /// audio (`voicing` nil: the app's, and only if there is no engine yet).
+    func prepareEngine(voicing: PianoVoicing? = nil) {
+        guard !resources.hasEngine || voicing != nil else { return }
+        resources.build(voicing ?? .app)
     }
 
     /// Waits for a build under way (about 0.1 s). True if the piano can play.
@@ -329,13 +386,25 @@ final class ModelledPianoUnit: AUAudioUnit {
 
     var hasEngine: Bool { resources.hasEngine }
 
-    /// Raised each time the render block applies an all-off (`allOff`): the output bus watches it.
-    var silences: SilenceCount { resources.silences }
+    /// The gain after the engine of the instrument playing, in dB (nil until one is built): the
+    /// voicing's, or its built-in instrument's if the preset was missing or refused.
+    var gainDB: Float? { resources.gainDB }
+
+    /// How loud the piano is heard (0 ... 1), with the voicing's gain, from the next buffer: the
+    /// audio modes' volume, applied here rather than at the mixer, whose input volume ramps over
+    /// about 25 ms, so that a change of what is heard is complete when the output bus's cut ends.
+    var volume: Float {
+        get { Float(bitPattern: state.pointee.volumeBits.load(ordering: .relaxed)) }
+        // Released and acquired: a render that sees the new volume also sees the output bus's
+        // cut begun before it (`AudioManager.selectAudio`).
+        set { state.pointee.volumeBits.store(min(max(newValue, 0), 1).bitPattern, ordering: .releasing) }
+    }
 
     /// Releases the pedal and silences every string, before the next buffer's MIDI: what pause,
     /// seek and a new piece need. `PE_EVENT_ALL_OFF` is MIDI's all sound off (CC 120) with the
     /// pedals up as well; `sustain` is the pedal of the position played from, restored right
-    /// after in the same request (nil: leave it up until `setSustain`).
+    /// after in the same request (nil: leave it up until `setSustain`), so no buffer is rendered
+    /// between the two.
     func allOff(thenSustain sustain: Float? = nil) {
         let pedal = sustain.map { RenderState.sustainBit | UInt64(min(max($0, 0), 1).bitPattern) } ?? 0
         state.pointee.request.store(RenderState.allOffBit | pedal, ordering: .releasing)
@@ -358,8 +427,8 @@ final class ModelledPianoUnit: AUAudioUnit {
     /// Sets the built engine's master output level, in dB ahead of its safety limiter, in place
     /// of its calibrated 0 dB (a later build starts at 0 dB again). For measurements.
     func setOutputLevel(_ db: Float) {
-        if let engine = state.pointee.engine.load(ordering: .acquiring) {
-            _ = pe_set_output_level(engine, db)
+        if let instrument = state.pointee.instrument.load(ordering: .acquiring) {
+            _ = pe_set_output_level(instrument.pointee.engine, db)
         }
     }
 
@@ -375,29 +444,34 @@ final class ModelledPianoUnit: AUAudioUnit {
             peakVoices: Int(state.pointee.peakVoices.exchange(0, ordering: .relaxed)),
             bufferFrames: Int(state.pointee.bufferFrames.exchange(0, ordering: .relaxed)))
     }
+}
 
-    // MARK: - Render (audio thread)
+// MARK: - Render (audio thread)
 
-    override var internalRenderBlock: AUInternalRenderBlock {
-        let state = self.state
-        let ticksPerFrame = 1 / (Self.sampleRate * secondsPerTick)
-        return { _, timestamp, frameCount, _, outputData, events, _ in
-            ModelledPianoUnit.render(state: state, ticksPerFrame: ticksPerFrame, timestamp: timestamp,
-                                     frameCount: frameCount, outputData: outputData, events: events)
-        }
-    }
+/// Renders `frameCount` frames of the piano with the buffer's MIDI: called by the render block of
+/// `PTModelledPianoAudioUnitBase` (AudioRenderShim.m) with the unit's `RenderState`. Raw pointers
+/// only; no allocation, reference counting, Objective-C messaging or lock. The render path is
+/// optimised in every build (`@_optimize(speed)`): unoptimised Swift allocates in generic code.
+@_cdecl("pt_piano_render") @_optimize(speed)
+public func ptPianoRender(_ raw: UnsafeMutableRawPointer, _ timestamp: UnsafePointer<AudioTimeStamp>, _ frameCount: AUAudioFrameCount,
+                          _ outputData: UnsafeMutablePointer<AudioBufferList>, _ events: UnsafePointer<AURenderEvent>?) -> AUAudioUnitStatus {
+    PianoRenderer.render(state: raw.assumingMemoryBound(to: RenderState.self), timestamp: timestamp,
+                         frameCount: frameCount, outputData: outputData, events: events)
+}
 
-    private static func render(
+/// The piano's render, as plain functions over the render state.
+private enum PianoRenderer {
+    @inline(__always) @_optimize(speed)
+    static func render(
         state: UnsafeMutablePointer<RenderState>,
-        ticksPerFrame: Double,
         timestamp: UnsafePointer<AudioTimeStamp>,
         frameCount: AUAudioFrameCount,
         outputData: UnsafeMutablePointer<AudioBufferList>,
         events: UnsafePointer<AURenderEvent>?
     ) -> AUAudioUnitStatus {
         let start = mach_absolute_time()
-        let buffers = UnsafeMutableAudioBufferListPointer(outputData)
-        guard buffers.count >= 2 else { return kAudioUnitErr_FormatNotSupported }
+        let buffers = PTAudioBuffers(outputData)
+        guard outputData.pointee.mNumberBuffers >= 2 else { return kAudioUnitErr_FormatNotSupported }
         let left: UnsafeMutablePointer<Float>
         let right: UnsafeMutablePointer<Float>
         if let l = buffers[0].mData, let r = buffers[1].mData {
@@ -418,26 +492,25 @@ final class ModelledPianoUnit: AUAudioUnit {
         buffers[0].mDataByteSize = byteCount
         buffers[1].mDataByteSize = byteCount
 
-        guard let engine = state.pointee.engine.load(ordering: .acquiring) else {
+        guard let instrument = state.pointee.instrument.load(ordering: .acquiring) else {
             left.update(repeating: 0, count: Int(frameCount))
             right.update(repeating: 0, count: Int(frameCount))
             return noErr
         }
+        let engine = instrument.pointee.engine
 
         // Requests from the main thread come before this buffer's MIDI: a seek silences the old
         // position, restores the pedal of the new one, and then the sequencer plays it.
         let block = RenderState.engineBlock
-        if engine != state.pointee.phaseEngine {
+        if instrument != state.pointee.phaseInstrument {
             // A new engine starts on a block boundary, and nothing carried over belongs to it.
-            state.pointee.phaseEngine = engine
+            state.pointee.phaseInstrument = instrument
             state.pointee.blockPhase = 0
             state.pointee.pendingCount = 0
         }
         let request = state.pointee.request.exchange(0, ordering: .acquiring)
         if request & RenderState.allOffBit != 0 {
             pe_event(engine, pe_event_t(kind: PE_EVENT_ALL_OFF.rawValue, key: 0, vel: 0, value: 0))
-            // The output bus, which pulled this buffer, drops the gain it held for what was cut.
-            state.pointee.silences.pointee.add(1, ordering: .releasing)
             // A hard silence empties the engine's block: its next one starts here. Events carried
             // over from the last buffer came before the all-off.
             state.pointee.blockPhase = 0
@@ -446,10 +519,16 @@ final class ModelledPianoUnit: AUAudioUnit {
         if request & RenderState.sustainBit != 0 {
             pe_set_pedals_silent(engine, Float(bitPattern: UInt32(truncatingIfNeeded: request)), 0, 0)
             // Pedal moves carried over from the last buffer are older than this position's pedal.
+            // (`while`, not `for in`, on the render path: unoptimised builds iterate a range through
+            // generic code that allocates.)
             var kept = 0
-            for index in 0..<state.pointee.pendingCount where state.pointee.pendingEvents[index].event.kind != PE_EVENT_SUSTAIN.rawValue {
-                state.pointee.pendingEvents[kept] = state.pointee.pendingEvents[index]
-                kept += 1
+            var index = 0
+            while index < state.pointee.pendingCount {
+                if state.pointee.pendingEvents[index].event.kind != PE_EVENT_SUSTAIN.rawValue {
+                    state.pointee.pendingEvents[kept] = state.pointee.pendingEvents[index]
+                    kept += 1
+                }
+                index += 1
             }
             state.pointee.pendingCount = kept
         }
@@ -466,9 +545,11 @@ final class ModelledPianoUnit: AUAudioUnit {
         // Carried events come first: they are at the first block start of this buffer.
         let carried = state.pointee.pendingCount
         state.pointee.pendingCount = 0
-        for index in 0..<carried {
+        var index = 0
+        while index < carried {
             let event = state.pointee.pendingEvents[index]
             batch.add(event.event, at: event.frame_offset, state: state, engine: engine, left: left, right: right)
+            index += 1
         }
         let now = AUEventSampleTime(timestamp.pointee.mSampleTime)
         var cursor = events
@@ -490,9 +571,17 @@ final class ModelledPianoUnit: AUAudioUnit {
         // block there.
         state.pointee.blockPhase = batch.silencedAtEnd ? 0 : (phase + frameCount) % block
 
+        // The voicing's gain, after the engine (whose clipper it therefore never drives), and the
+        // volume of what is heard.
+        var gain = instrument.pointee.gain * Float(bitPattern: state.pointee.volumeBits.load(ordering: .acquiring))
+        if gain != 1 {
+            vDSP_vsmul(left, 1, &gain, left, 1, vDSP_Length(frameCount))
+            vDSP_vsmul(right, 1, &gain, right, 1, vDSP_Length(frameCount))
+        }
+
         let voices = pe_active_voices(engine)
         let ticks = mach_absolute_time() &- start
-        let load = Double(ticks) / (Double(frameCount) * ticksPerFrame)
+        let load = Double(ticks) / (Double(frameCount) * state.pointee.ticksPerFrame)
         state.pointee.buffers.wrappingAdd(1, ordering: .relaxed)
         state.pointee.frames.wrappingAdd(UInt64(frameCount), ordering: .relaxed)
         state.pointee.renderTicks.wrappingAdd(ticks, ordering: .relaxed)
@@ -524,7 +613,7 @@ final class ModelledPianoUnit: AUAudioUnit {
         /// past the buffer's end it is carried over to the next buffer. If the carry-over list is
         /// full, everything in it and the event go to the engine at the buffer's end instead, in
         /// order (up to a block early, never reordered).
-        @inline(__always)
+        @inline(__always) @_optimize(speed)
         mutating func add(_ event: pe_event_t, at offset: AUAudioFrameCount, state: UnsafeMutablePointer<RenderState>,
                           engine: OpaquePointer, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
             if offset > frameCount {
@@ -535,14 +624,16 @@ final class ModelledPianoUnit: AUAudioUnit {
                 }
                 let pending = state.pointee.pendingCount
                 state.pointee.pendingCount = 0
-                for index in 0..<pending {
+                var index = 0
+                while index < pending {
                     append(state.pointee.pendingEvents[index].event, at: frameCount, state: state, engine: engine, left: left, right: right)
+                    index += 1
                 }
             }
             append(event, at: min(offset, frameCount), state: state, engine: engine, left: left, right: right)
         }
 
-        @inline(__always)
+        @inline(__always) @_optimize(speed)
         private mutating func append(_ event: pe_event_t, at offset: AUAudioFrameCount, state: UnsafeMutablePointer<RenderState>,
                                      engine: OpaquePointer, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
             if offset == frameCount, event.kind == PE_EVENT_ALL_SOUND_OFF.rawValue {
@@ -559,7 +650,7 @@ final class ModelledPianoUnit: AUAudioUnit {
         }
 
         /// Renders the rest of the buffer with the events not yet rendered.
-        @inline(__always)
+        @inline(__always) @_optimize(speed)
         mutating func finish(state: UnsafeMutablePointer<RenderState>, engine: OpaquePointer,
                              left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
             pe_render_events(engine, left + Int(rendered), right + Int(rendered), frameCount - rendered, state.pointee.timedEvents, count)
@@ -571,7 +662,7 @@ final class ModelledPianoUnit: AUAudioUnit {
     /// The engine event for one MIDI 1.0 channel message: note on and off, CC 64 (sustain,
     /// continuous), CC 120 (all sound off: silence, pedals kept) and CC 123 (all notes off: keys
     /// released, pedals kept). Nil for anything else.
-    @inline(__always)
+    @inline(__always) @_optimize(speed)
     private static func translate(status: UInt8, _ data1: UInt8, _ data2: UInt8) -> pe_event_t? {
         let key = UInt32(data1)
         let value = UInt32(data2)
@@ -580,7 +671,7 @@ final class ModelledPianoUnit: AUAudioUnit {
             return pe_event_t(kind: PE_EVENT_NOTE_ON.rawValue, key: key, vel: value, value: 0)
         case 0x80, 0x90:
             return pe_event_t(kind: PE_EVENT_NOTE_OFF.rawValue, key: key,
-                              vel: value > 0 ? value : defaultReleaseVelocity, value: 0)
+                              vel: value > 0 ? value : RenderState.defaultReleaseVelocity, value: 0)
         case 0xB0 where data1 == 64:
             return pe_event_t(kind: PE_EVENT_SUSTAIN.rawValue, key: 0, vel: 0, value: Float(value) / 127)
         case 0xB0 where data1 == 120:

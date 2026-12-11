@@ -106,6 +106,7 @@
 		BA41E500000000000000000A /* RollBarsSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000009 /* RollBarsSource.swift */; };
 		BA41E500000000000000000C /* RollBarsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000B /* RollBarsTests.swift */; };
 		BA41E500000000000000000E /* SheetScoreSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000D /* SheetScoreSession.swift */; };
+		A0D105110000000000000003 /* AudioRenderShim.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D105110000000000000002 /* AudioRenderShim.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -233,6 +234,8 @@
 		BA41E5000000000000000009 /* RollBarsSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsSource.swift; sourceTree = "<group>"; };
 		BA41E500000000000000000B /* RollBarsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsTests.swift; sourceTree = "<group>"; };
 		BA41E500000000000000000D /* SheetScoreSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetScoreSession.swift; sourceTree = "<group>"; };
+		A0D105110000000000000001 /* AudioRenderShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AudioRenderShim.h; sourceTree = "<group>"; };
+		A0D105110000000000000002 /* AudioRenderShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AudioRenderShim.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -394,6 +397,8 @@
 			children = (
 				BA41E5000000000000000009 /* RollBarsSource.swift */,
 				BA41E5000000000000000003 /* RollBarLines.swift */,
+				A0D105110000000000000002 /* AudioRenderShim.m */,
+				A0D105110000000000000001 /* AudioRenderShim.h */,
 				7468210F2C06095F00CB4015 /* PianoRollView.swift */,
 				C0DEC0DE0000000000000023 /* PlaybackClock.swift */,
 				C0DEC0DE0000000000000025 /* RollPlayback.swift */,
@@ -605,6 +610,7 @@
 				BA41E5000000000000000008 /* ScoreStore.swift in Sources */,
 				BA41E5000000000000000006 /* ScoreBars.swift in Sources */,
 				BA41E5000000000000000004 /* RollBarLines.swift in Sources */,
+				A0D105110000000000000003 /* AudioRenderShim.m in Sources */,
 				C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */,
 				C0DEC0DE00000000000000A1 /* ScoreOrnaments.swift in Sources */,
 				C0DEC0DE00000000000000A3 /* ScoreDynamics.swift in Sources */,
