@@ -4,7 +4,8 @@
 //
 //  Gets the printed score's bars for the piano roll: from what was saved with the transcription
 //  when that is current, otherwise from the player's `SheetScoreSession` (the sheet the sheet
-//  screen scored or shows, or one scored in the background for the roll) and saving the result.
+//  screen scored or shows, or one scored in the background for the roll, written with the piece's
+//  options as the sheet screen reads it) and saving the result.
 //  Never on the main actor beyond publishing; never blocks playback or drawing; bars that do not
 //  belong to the current transcription and corrections are never shown.
 //
@@ -27,7 +28,7 @@ final class RollBarsSource {
 
     /// What `bars` were computed for (the events bytes and stored corrections, compared as is),
     /// and their key; the request that failed (not retried until something changes).
-    @ObservationIgnored private var shownInput: (events: Data, corrections: Data?)?
+    @ObservationIgnored private var shownInput: (events: Data, corrections: Data?, options: ScoreOptions)?
     @ObservationIgnored private var barsKey: Data?
     @ObservationIgnored private var failedKey: Data?
     /// The latest `update`: an older one that resumes after a newer started changes nothing.
@@ -36,6 +37,9 @@ final class RollBarsSource {
     /// What the bars are for. Plain values (read from the record on the main actor).
     struct Request: Sendable {
         var title: String
+        /// The piece's options and composer (the bars of the score as the sheet screen reads it).
+        var options = ScoreOptions()
+        var composer = ""
         /// The events bytes the session's transcription was decoded from.
         var eventsData: Data
         /// The record's stored corrections.
@@ -57,7 +61,8 @@ final class RollBarsSource {
         isScoring = false
         func isCurrent() -> Bool { !Task.isCancelled && generation == self.generation }
         // Bars for other input are hidden before anything is awaited.
-        if let shown = shownInput, shown.events != request.eventsData || shown.corrections != request.corrections {
+        if let shown = shownInput,
+           shown.events != request.eventsData || shown.corrections != request.corrections || shown.options != request.options {
             hide()
         }
         let keys = await Self.keys(for: request)
@@ -71,7 +76,7 @@ final class RollBarsSource {
         }
         // Scored already (by the sheet, or earlier here): even after this request failed before.
         if let sheet = session.finishedSheet(title: request.title, corrections: keys.corrections) {
-            await show(sheet, keys: keys, request: request, isCurrent: isCurrent, saveBars: saveBars)
+            await show(sheet, keys: keys, request: request, session: session, isCurrent: isCurrent, saveBars: saveBars)
             return
         }
         hide()
@@ -88,15 +93,17 @@ final class RollBarsSource {
             // threads (measured: joining utility work took up to twice as long as scoring afresh).
             let sheet = try await session.sheet(title: request.title, corrections: keys.corrections, priority: .userInitiated)
             guard isCurrent() else { return }
-            await show(sheet, keys: keys, request: request, isCurrent: isCurrent, saveBars: saveBars)
+            await show(sheet, keys: keys, request: request, session: session, isCurrent: isCurrent, saveBars: saveBars)
         } catch {
             if isCurrent(), !(error is CancellationError) { failedKey = keys.bars }
         }
     }
 
-    private func show(_ sheet: ScoredSheet, keys: Keys, request: Request, isCurrent: () -> Bool,
+    private func show(_ sheet: ScoredSheet, keys: Keys, request: Request, session: SheetScoreSession, isCurrent: () -> Bool,
                       saveBars: @MainActor (Data) -> Void) async {
-        let (bars, data) = await Self.bars(of: sheet, key: keys.bars)
+        let key = SheetRendition.Key(notes: request.options.notes, title: request.title, composer: request.composer)
+        guard let rendition = try? await session.rendition(of: sheet, key), isCurrent() else { return }
+        let (bars, data) = await Self.bars(of: rendition, key: keys.bars)
         guard isCurrent() else { return }
         publish(bars, key: keys.bars, input: request)
         if let data { saveBars(data) }
@@ -110,7 +117,7 @@ final class RollBarsSource {
 
     private func publish(_ new: ScoreBars, key: Data, input: Request) {
         barsKey = key
-        shownInput = (input.eventsData, input.corrections)
+        shownInput = (input.eventsData, input.corrections, input.options)
         failedKey = nil
         guard new != bars else { return }
         bars = new
@@ -125,7 +132,8 @@ final class RollBarsSource {
     @concurrent
     static func keys(for request: Request) async -> Keys {
         let corrections = ScoreStoreKey.appliedCorrections(request.corrections)
-        return Keys(bars: ScoreStoreKey.bars(eventsData: request.eventsData, corrections: corrections), corrections: corrections)
+        return Keys(bars: ScoreStoreKey.bars(eventsData: request.eventsData, corrections: corrections, options: request.options),
+                    corrections: corrections)
     }
 
     @concurrent
@@ -133,10 +141,17 @@ final class RollBarsSource {
         StoredScoreBars.bars(from: data, key: key)
     }
 
-    /// The printed bars of `sheet`, and them encoded for saving.
+    /// The printed bars of `sheet` (every note), and them encoded for saving.
     @concurrent
     static func bars(of sheet: ScoredSheet, key: Data) async -> (ScoreBars, Data?) {
         let bars = ScoreBars(sheet: sheet)
+        return (bars, try? StoredScoreBars(key: key, bars: bars).encoded())
+    }
+
+    /// The printed bars of `rendition`, and them encoded for saving.
+    @concurrent
+    static func bars(of rendition: SheetRendition, key: Data) async -> (ScoreBars, Data?) {
+        let bars = ScoreBars(rendition: rendition)
         return (bars, try? StoredScoreBars(key: key, bars: bars).encoded())
     }
 }

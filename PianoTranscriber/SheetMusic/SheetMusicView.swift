@@ -11,10 +11,13 @@ import WebKit
 /// in a web view with the bundled renderer (OpenSheetMusicDisplay) and shares it as PDF or
 /// MusicXML. "Adjust" opens the correction UI: a strip of sections, the score (tap a bar line or a
 /// note) and an inspector for the selected section. Corrections are saved with the transcription
-/// and every score, PDF and MusicXML is written from the notes plus the corrections.
+/// and every score, PDF and MusicXML is written from the notes plus the corrections. The options
+/// menu picks which notes the score prints (saved with the transcription); the screen, the PDF and
+/// the MusicXML file all show that choice, while adjusting shows every note.
 struct SheetMusicView: View {
     let transcription: Transcription
     let title: String
+    let composer: String
 
     @State private var model: SheetMusicModel
     @State private var renderError: String?
@@ -38,18 +41,26 @@ struct SheetMusicView: View {
     /// that was scored successfully (if it throws, the change is undone). `score` scores the
     /// transcription with given corrections (the player's `SheetScoreSession`, shared with the
     /// roll); without it the shared engine is asked directly.
-    init(transcription: Transcription, noteOffsets: NoteOffsets, title: String, storedCorrections: Data? = nil,
-         score: SheetMusicModel.Score? = nil, saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in }) {
+    /// `options` and `composer` are the transcription's; `saveOptions` stores the options after
+    /// a change (if it throws, the change is not made). `render` writes a scored sheet for reading
+    /// (the session's cache); without it the sheet is written here.
+    init(transcription: Transcription, noteOffsets: NoteOffsets, title: String, composer: String = "",
+         storedCorrections: Data? = nil, options: ScoreOptions = ScoreOptions(),
+         score: SheetMusicModel.Score? = nil, render: SheetMusicModel.Render? = nil,
+         saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in },
+         saveOptions: @escaping (ScoreOptions) throws -> Void = { _ in }) {
         self.transcription = transcription
         self.title = title
-        _model = State(initialValue: SheetMusicModel(stored: storedCorrections, score: { corrections, progress in
+        self.composer = composer
+        _model = State(initialValue: SheetMusicModel(stored: storedCorrections, options: options, title: title, composer: composer,
+                                                     score: { corrections, progress in
             #if DEBUG
             try await DebugLaunchOptions.delaySheetMusicScoring()
             #endif
             if let score { return try await score(corrections, progress) }
             return try await SheetMusicEngine.shared.sheet(for: transcription, noteOffsets: noteOffsets, title: title,
                                                           corrections: corrections, progress: progress)
-        }, save: saveCorrections))
+        }, render: render, save: saveCorrections, saveOptions: saveOptions))
     }
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -84,11 +95,19 @@ struct SheetMusicView: View {
                 DebugLaunchOptions.applySheetMusicAdjust(model)
                 #endif
             }
+            // A rename while the sheet is open writes the score with the new title and composer.
+            .onChange(of: [title, composer]) { _, names in
+                model.setNames(title: names[0], composer: names[1])
+            }
             .onChange(of: model.document) { _, document in
-                guard let document else { return }
+                guard document != nil else { return }
                 renderError = nil
+            }
+            .onChange(of: model.readingDocument) { _, document in
+                guard let document else { return }
                 #if DEBUG
                 DebugLaunchOptions.writeSheetMusicOutput(document, transcription: transcription)
+                if let result = model.sheet?.result { DebugLaunchOptions.writeSheetMusicResult(result) }
                 Task { await DebugLaunchOptions.writeSheetMusicPDF(SheetMusicPDFExport(title: title, document: document)) }
                 #endif
             }
@@ -109,7 +128,9 @@ struct SheetMusicView: View {
                     tapChoice = nil
                 }
                 .fontWeight(.semibold)
-            } else if case .ready = model.phase, let document = model.document {
+            } else if case .ready = model.phase, let document = model.readingDocument {
+                optionsMenu
+                    .disabled(pdfRequest != nil)
                 Button {
                     // Corrections saved by a newer version stay as they are: editing them here
                     // would replace them with what this version understands.
@@ -130,6 +151,29 @@ struct SheetMusicView: View {
                 }
             }
         }
+    }
+
+    /// The piece's options: which notes the score prints, each with a line saying what it does.
+    private var optionsMenu: some View {
+        Menu {
+            Section("Notes") {
+                ForEach(ScoreOptions.Notes.allCases, id: \.self) { notes in
+                    // A toggle draws the checkmark and keeps the explanation under the title.
+                    Toggle(isOn: Binding(get: { model.options.notes == notes }, set: { isOn in
+                        guard isOn else { return }
+                        var options = model.options
+                        options.notes = notes
+                        model.setOptions(options)
+                    })) {
+                        Text(notes.title)
+                        Text(notes.explanation)
+                    }
+                }
+            }
+        } label: {
+            Label("Score Options", systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .accessibilityIdentifier("sheet-music-options")
     }
 
     @ViewBuilder
@@ -166,6 +210,14 @@ struct SheetMusicView: View {
                     SectionStrip(model: model) { index in
                         model.selectedSection = index
                         revealRequest += 1
+                    }
+                    if !model.options.isDefault {
+                        Text("While adjusting, the score shows every note.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                            .accessibilityIdentifier("sheet-music-adjust-all-notes")
                     }
                     Divider()
                 }
@@ -208,9 +260,9 @@ struct SheetMusicView: View {
     @ViewBuilder
     private var statusOverlay: some View {
         VStack(spacing: 6) {
-            if let updating = model.updating {
+            if model.updating != nil || model.isWriting {
                 HStack(spacing: 10) {
-                    ProgressView(value: updating.fraction)
+                    ProgressView(value: model.updating?.fraction ?? 0.9)
                         .frame(width: 80)
                     Text("Updating the score…")
                         .font(.footnote)
@@ -248,7 +300,7 @@ struct SheetMusicView: View {
             }
         }
         .padding(.top, 8)
-        .animation(.default, value: model.updating == nil)
+        .animation(.default, value: model.updating == nil && !model.isWriting)
         .animation(.default, value: pdfRequest == nil)
         .animation(.default, value: model.notice)
     }
@@ -775,7 +827,8 @@ struct ScoreWebView: UIViewRepresentable {
                 // "a result of an unsupported type"); the termination handler reloads instead.
                 // Give WebKit a moment to report the termination if it hasn't yet.
                 try? await Task.sleep(for: .milliseconds(500))
-                guard process == processGeneration, !Self.isProcessTermination(error) else { return }
+                // Not when another document (other options, or adjusting) was asked for meanwhile.
+                guard process == processGeneration, page == pageRevision, !Self.isProcessTermination(error) else { return }
                 onError("The score could not be drawn.")
             }
         }
@@ -872,12 +925,18 @@ extension DebugLaunchOptions {
         if seconds > 0 { try await Task.sleep(for: .seconds(seconds)) }
     }
 
-    /// Once per launch, after the first scoring: `-PTAdjust YES` opens adjust mode and
-    /// `-PTAdjustSection <n>` selects section n (0-based).
+    /// Once per launch, after the first scoring: `-PTScoreNotes all|clean|easy` sets (and saves)
+    /// the piece's notes option, `-PTAdjust YES` opens adjust mode and `-PTAdjustSection <n>`
+    /// selects section n (0-based).
     @MainActor
     static func applySheetMusicAdjust(_ model: SheetMusicModel) {
         guard !didApplyAdjust, case .ready = model.phase else { return }
         didApplyAdjust = true
+        var options = model.options
+        if let raw = UserDefaults.standard.string(forKey: "PTScoreNotes"), let notes = ScoreOptions.Notes(rawValue: raw) {
+            options.notes = notes
+        }
+        model.setOptions(options)
         if UserDefaults.standard.bool(forKey: "PTAdjust"), !model.isReadOnly { model.isAdjusting = true }
         if UserDefaults.standard.object(forKey: "PTAdjustSection") != nil {
             model.selectedSection = UserDefaults.standard.integer(forKey: "PTAdjustSection")
@@ -901,6 +960,41 @@ extension DebugLaunchOptions {
         ]
         if let data = try? JSONSerialization.data(withJSONObject: events, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: URL(filePath: path + ".events.json"), options: .atomic)
+        }
+    }
+
+    /// `-PTSheetMusicResultOutput <path>` writes the scored result (before simplifying or folding)
+    /// in the schema of the fixtures' `expected.json`, for upstream's writer to write from
+    /// (`build/scorer-features/real_docs.py`): checks the documents on a real transcription.
+    static func writeSheetMusicResult(_ r: ScoreResult) {
+        guard let path = UserDefaults.standard.string(forKey: "PTSheetMusicResultOutput") else { return }
+        let g = r.grid
+        let json: [String: Any] = [
+            "beats_sec": g.beatsSec, "beat_confidences": g.beatConfidences, "downbeat_indices": g.downbeatIndices,
+            "pickup_beats": g.pickupBeats, "tempo_bpm_median": g.tempoBPMMedian,
+            "metre_segments": g.metreSegments.map {
+                ["start_bar": $0.startBar, "end_bar": $0.endBar, "pulse_grouping_id": $0.pulseGroupingID,
+                 "written_ts_id": $0.writtenTSID, "quarters_per_beat": $0.quartersPerBeat] as [String: Any]
+            },
+            "key_fifths": r.keyFifths, "key_mode": r.keyMode, "pickup_quarters": r.pickupQuarters,
+            "trim_offset_sec": r.trimOffsetSec, "scale_probs": r.scaleProbs.map(Double.init),
+            "key_segments": r.keySegments.map { [$0.startBar, $0.endBar, $0.fifths, $0.mode] as [Any] },
+            "tempo_segments": r.tempoSegments.map { [$0.startBar, $0.endBar, $0.bpm] as [Any] },
+            "metre_qpb_segments": r.metreQPBSegments.map { [$0.startBar, $0.endBar, $0.quartersPerBeat] as [Any] },
+            "notes": r.notes.map {
+                ["id": $0.id, "pitch": $0.pitch, "onset_sec": $0.onsetSec, "offset_sec": $0.offsetSec, "velocity": $0.velocity,
+                 "onset_beat": $0.onsetBeat, "duration_beat": $0.durationBeat, "onset_quarter": $0.onsetQuarter,
+                 "duration_quarter": $0.durationQuarter, "measure": $0.measure, "beat_in_measure": $0.beatInMeasure,
+                 "subdivision": $0.subdivision, "staff": $0.staff, "voice": $0.voice, "step": $0.step, "alter": $0.alter,
+                 "octave": $0.octave, "under_pedal": $0.underPedal, "is_grace": $0.isGrace] as [String: Any]
+            },
+            "pedal_lines": r.pedalLines.map {
+                ["onset_beat": $0.onsetBeat, "offset_beat": $0.offsetBeat, "onset_quarter": $0.onsetQuarter,
+                 "offset_quarter": $0.offsetQuarter]
+            },
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) {
+            try? data.write(to: URL(filePath: path), options: .atomic)
         }
     }
 

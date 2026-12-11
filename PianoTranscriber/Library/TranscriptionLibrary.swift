@@ -357,6 +357,33 @@ final class TranscriptionLibrary {
         try save()
     }
 
+    /// Sets the title and the composer together (an empty composer clears it). Saves only when
+    /// something changed; an empty title leaves the title as it is.
+    func rename(_ record: TranscriptionRecord, to newTitle: String, composer newComposer: String) throws {
+        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = newComposer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let composer = trimmed.isEmpty ? nil : trimmed
+        var changed = false
+        if !title.isEmpty, title != record.title {
+            record.title = title
+            changed = true
+        }
+        if composer != record.composer {
+            record.composer = composer
+            changed = true
+        }
+        if changed { try save() }
+    }
+
+    /// Stores the piece's sheet music options (nil for the default). Writes only when they change.
+    func saveScoreOptions(_ options: ScoreOptions, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil else { return }
+        let data = options.isDefault ? nil : try options.encoded()
+        guard data != record.scoreOptions else { return }
+        record.scoreOptions = data
+        try save()
+    }
+
     /// Stores the sheet music corrections with the record (none when they are empty). Corrections a
     /// newer version of the app stored are never replaced.
     func saveScoreCorrections(_ corrections: ScoreCorrections, for record: TranscriptionRecord) throws {

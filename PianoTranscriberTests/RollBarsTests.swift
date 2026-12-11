@@ -440,6 +440,53 @@ final class RollBarsTests: XCTestCase {
         XCTAssertEqual(source.bars, newest)
     }
 
+    /// Options other than the default are part of the bars' key; the default adds nothing, so
+    /// bars saved before options existed keep their key.
+    func testBarsKeyFollowsTheOptions() throws {
+        let events = Data("events".utf8)
+        let plain = ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections())
+        XCTAssertEqual(ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions()), plain)
+        let easy = ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions(notes: .easy))
+        let clean = ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions(notes: .clean))
+        XCTAssertEqual(Set([plain, easy, clean]).count, 3)
+    }
+
+    /// The roll shows the bars of the score as the sheet reads it (the piece's notes option);
+    /// changing the option hides the bars before anything is awaited and never shows the other
+    /// option's bars; the scoring is shared.
+    @MainActor
+    func testSourceShowsTheBarsOfThePiecesOptions() async throws {
+        let (transcription, events) = try barsFixtureTranscription("etude_4_4")
+        let saved = Saved()
+        let scores = session(transcription, events: events, saved: saved)
+        let source = RollBarsSource()
+        source.coldStartDelay = .zero
+        var request = RollBarsSource.Request(title: "Etude", options: ScoreOptions(notes: .easy), eventsData: events,
+                                             corrections: nil, storedBars: nil)
+        await source.update(request, session: scores) { saved.bars.append($0) }
+        let sheet = try await scores.sheet(title: "Etude", corrections: ScoreCorrections())
+        let easy = try await scores.rendition(of: sheet, .init(notes: .easy, title: "Etude", composer: ""))
+        XCTAssertEqual(source.bars, ScoreBars(rendition: easy))
+        let easyKey = ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions(notes: .easy))
+        XCTAssertEqual(StoredScoreBars.bars(from: saved.bars.last, key: easyKey), source.bars, "saved under the option's key")
+        XCTAssertNil(StoredScoreBars.bars(from: saved.bars.last, key: ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections())))
+
+        // Back to every note: the easy bars are hidden at once, then the sheet's own are shown.
+        request.options = ScoreOptions()
+        let task = Task { await source.update(request, session: scores) { saved.bars.append($0) } }
+        await Task.yield()
+        XCTAssertNil(source.bars, "bars for another option are hidden before anything is awaited")
+        await task.value
+        XCTAssertEqual(source.bars, ScoreBars(sheet: sheet))
+        XCTAssertEqual(scores.scoringsStarted, 1, "one scoring for both")
+
+        // The easy bars saved are used again without writing.
+        request.options = ScoreOptions(notes: .easy)
+        request.storedBars = try XCTUnwrap(saved.bars.first)
+        await source.update(request, session: scores) { saved.bars.append($0) }
+        XCTAssertEqual(source.bars, ScoreBars(rendition: easy))
+    }
+
     /// The roll scores; the sheet, opened while that scoring runs (the roll stops waiting when it
     /// is covered), joins it; opened after, it takes the sheet scored. One scoring either way, and
     /// the roll's bars are that sheet's printed measures.
@@ -563,6 +610,95 @@ private enum StoreBeforeBars {
             noteCount = 1
             modelIdentifier = "v0.4.0"
             self.eventsData = eventsData
+        }
+    }
+}
+
+/// The record as stored before sheet music options and the composer existed.
+private enum StoreBeforeOptions {
+    @Model
+    final class TranscriptionRecord {
+        @Attribute(.unique) var id: UUID
+        var title: String
+        var createdAt: Date
+        var duration: Double
+        var sourceRawValue: String
+        var audioFilename: String
+        var noteCount: Int
+        var modelIdentifier: String
+        @Attribute(.externalStorage) var eventsData: Data
+        var isTranscribed: Bool = true
+        var scoreCorrections: Data?
+        var scoreBars: Data?
+        @Attribute(.externalStorage) var scorerBeats: Data?
+
+        init(id: UUID, eventsData: Data, corrections: Data, bars: Data) {
+            self.id = id
+            title = "Old"
+            createdAt = .now
+            duration = 10
+            sourceRawValue = TranscriptionSource.imported.rawValue
+            audioFilename = "old.m4a"
+            noteCount = 1
+            modelIdentifier = "v0.4.0"
+            self.eventsData = eventsData
+            scoreCorrections = corrections
+            scoreBars = bars
+        }
+    }
+}
+
+final class ScoreOptionsLibraryTests: XCTestCase {
+    /// A store from before options and the composer opens with every note and no composer, its
+    /// corrections and bars kept; options and composer save, reopen and clear.
+    @MainActor
+    func testAStoreFromBeforeOptionsOpensWithTheDefaults() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "OptionsStore-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "default.store")
+        let id = UUID()
+        let events = try TranscriptionEvents(notes: [TranscribedNote(onset: 1, offset: 2, key: 60, velocity: 80)], pedals: []).encoded()
+        var corrections = ScoreCorrections()
+        corrections.sections = [.init(start: 0, pins: .init(timeSignature: "3/4"))]
+        let correctionsData = try corrections.encoded()
+        let barsData = try StoredScoreBars(key: Data(repeating: 2, count: 32), bars: .empty).encoded()
+        do {
+            let old = try ModelContainer(for: Schema([StoreBeforeOptions.TranscriptionRecord.self]), configurations: ModelConfiguration(url: url))
+            old.mainContext.insert(StoreBeforeOptions.TranscriptionRecord(id: id, eventsData: events, corrections: correctionsData, bars: barsData))
+            try old.mainContext.save()
+        }
+        let audio = folder.appending(path: "Audio", directoryHint: .isDirectory)
+        do {
+            let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(url: url))
+            let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: audio)
+            let record = try XCTUnwrap(try container.mainContext.fetch(FetchDescriptor<TranscriptionRecord>()).first)
+            XCTAssertEqual(record.id, id)
+            XCTAssertNil(record.scoreOptions)
+            XCTAssertNil(record.composer)
+            XCTAssertEqual(ScoreOptions.decode(record.scoreOptions), ScoreOptions(), "every note")
+            XCTAssertEqual(record.scoreCorrections, correctionsData, "corrections kept")
+            XCTAssertEqual(try ScoreCorrections.decode(try XCTUnwrap(record.scoreCorrections)), corrections)
+            XCTAssertEqual(record.scoreBars, barsData)
+            try library.saveScoreOptions(ScoreOptions(notes: .easy), for: record)
+            try library.rename(record, to: "  Rondo alla Turca ", composer: " W. A. Mozart ")
+        }
+        do {
+            let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(url: url))
+            let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: audio)
+            let record = try XCTUnwrap(try container.mainContext.fetch(FetchDescriptor<TranscriptionRecord>()).first)
+            XCTAssertEqual(ScoreOptions.decode(record.scoreOptions), ScoreOptions(notes: .easy))
+            XCTAssertEqual(record.title, "Rondo alla Turca")
+            XCTAssertEqual(record.composer, "W. A. Mozart")
+            XCTAssertEqual(record.scoreCorrections, correctionsData)
+            // Only the composer changes; an empty one clears it; an empty title is ignored.
+            try library.rename(record, to: "Rondo alla Turca", composer: "Mozart")
+            XCTAssertEqual(record.composer, "Mozart")
+            try library.rename(record, to: "  ", composer: "")
+            XCTAssertNil(record.composer)
+            XCTAssertEqual(record.title, "Rondo alla Turca")
+            try library.saveScoreOptions(ScoreOptions(), for: record)
+            XCTAssertNil(record.scoreOptions, "the default is stored as nothing")
         }
     }
 }

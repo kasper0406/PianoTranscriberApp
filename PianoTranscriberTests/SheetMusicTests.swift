@@ -2379,3 +2379,189 @@ private final class NavigationWaiter: NSObject, WKNavigationDelegate {
         finish(.failure(error))
     }
 }
+
+// MARK: - Score options (which notes the score prints) and renditions
+
+/// A sheet scored from a fixture's `expected.json` as the engine assembles it, without corrections.
+private func scoredFixture(_ name: String) throws -> ScoredSheet {
+    let fx = try SheetMusicFixture.load(name)
+    let result = fx.expectedResult
+    let printed = MusicXMLWriter.printedRecords(result)
+    let autoClefs = MusicXMLWriter.estimateClefSegments(layout: printed.layout, records: printed.records)
+    let drawn = printed.result
+    let sections = ScoreSection.derive(result: result, corrections: ScoreCorrections(), autoClefs: autoClefs, drawn: drawn)
+    let document = try MusicXMLWriter.document(printed: printed, clefSegments: nil)
+    return ScoredSheet(result: result, document: document, corrections: ScoreCorrections(), sections: sections, autoClefs: autoClefs,
+                       evidence: ScoreEvidence(writtenTSProbs: [], tokens: 0, trimOffsetSec: 0, notes: []), seconds: 0, drawn: drawn)
+}
+
+private func measureNumbers(_ document: String) -> [Int] {
+    Array(Set(document.components(separatedBy: "<measure number=\"").dropFirst().compactMap { Int($0.prefix { $0.isNumber }) })).sorted()
+}
+
+@MainActor
+final class ScoreOptionsTests: XCTestCase {
+    private final class Saved {
+        var options: [ScoreOptions] = []
+        var fails = false
+    }
+
+    func testOptionsAreSavedVersionedAndReadBackTolerantly() throws {
+        for notes in ScoreOptions.Notes.allCases {
+            let options = ScoreOptions(notes: notes)
+            XCTAssertEqual(ScoreOptions.decode(try options.encoded()), options)
+        }
+        XCTAssertEqual(String(decoding: try ScoreOptions(notes: .easy).encoded(), as: UTF8.self), #"{"formatVersion":1,"notes":"easy"}"#)
+        XCTAssertTrue(ScoreOptions().isDefault)
+        XCTAssertFalse(ScoreOptions(notes: .clean).isDefault)
+        // Nothing saved, a value from another version, missing fields and damaged bytes read as every note.
+        XCTAssertEqual(ScoreOptions.decode(nil), ScoreOptions())
+        XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":7,"notes":"expert"}"#.utf8)), ScoreOptions())
+        XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":2,"notes":"clean","other":true}"#.utf8)), ScoreOptions(notes: .clean))
+        XCTAssertEqual(ScoreOptions.decode(Data("{}".utf8)), ScoreOptions())
+        XCTAssertEqual(ScoreOptions.decode(Data([0xFF, 0x00])), ScoreOptions())
+        for notes in ScoreOptions.Notes.allCases {
+            XCTAssertFalse(notes.title.isEmpty)
+            XCTAssertFalse(notes.explanation.isEmpty)
+        }
+    }
+
+    /// Every fixture written with each choice of notes is upstream's document byte for byte
+    /// (`build_musicxml_tree(simplify=)`), and its bars are the measures that document prints.
+    func testRenditionsAreUpstreamsDocumentsForEveryChoiceOfNotes() throws {
+        for name in SheetMusicFixture.names {
+            let fx = try SheetMusicFixture.load(name)
+            let sheet = try scoredFixture(name)
+            XCTAssertEqual(sheet.document, fx.expectedMusicXML, name)
+            for notes in ScoreOptions.Notes.allCases {
+                let rendition = try sheet.rendition(.init(notes: notes, title: fx.title, composer: ""))
+                let expected = notes == .all ? fx.expectedMusicXML
+                    : try String(contentsOf: SheetMusicFixture.url("\(name)/expected_\(notes.rawValue).musicxml"), encoding: .utf8)
+                XCTAssertTrue(rendition.document == expected, "\(name) (\(notes.rawValue)): byte-identical")
+                XCTAssertTrue(rendition.matches(sheet: sheet, key: .init(notes: notes, title: fx.title, composer: "")))
+                let bars = ScoreBars(rendition: rendition)
+                XCTAssertTrue(bars.isWellFormed, "\(name) (\(notes.rawValue))")
+                XCTAssertEqual(bars.bars.map(\.number), measureNumbers(rendition.document), "\(name) (\(notes.rawValue)): bars are the printed measures")
+                XCTAssertEqual(rendition.drawn.grid.beatsSec, sheet.result.grid.beatsSec, "\(name): the same grid, so the same times")
+            }
+        }
+    }
+
+    /// The title and composer are written into the header (and drawn and printed from it); the
+    /// music is the same.
+    func testTitleAndComposerChangeOnlyTheHeader() throws {
+        let fx = try SheetMusicFixture.load("etude_4_4")
+        let sheet = try scoredFixture("etude_4_4")
+        let named = try sheet.rendition(.init(notes: .all, title: "Étude in C", composer: "Carl Czerny"))
+        XCTAssertTrue(named.document.contains("<work-title>Étude in C</work-title>"))
+        XCTAssertTrue(named.document.contains("<creator type=\"composer\">Carl Czerny</creator>"))
+        let plain = fx.expectedMusicXML.split(separator: "\n"), withNames = named.document.split(separator: "\n")
+        XCTAssertEqual(withNames.count, plain.count + 1, "one line more: the composer")
+        let differing = withNames.filter { !plain.contains($0) }
+        XCTAssertEqual(differing.map { $0.trimmingCharacters(in: .whitespaces) },
+                       ["<work-title>Étude in C</work-title>", "<creator type=\"composer\">Carl Czerny</creator>"])
+        // Simplified with a composer: the simplified music under the same header.
+        let easy = try sheet.rendition(.init(notes: .easy, title: "Étude in C", composer: "Carl Czerny"))
+        let expectedEasy = try String(contentsOf: SheetMusicFixture.url("etude_4_4/expected_easy.musicxml"), encoding: .utf8)
+        XCTAssertEqual(easy.document.split(separator: "\n").filter { !$0.contains("creator") && !$0.contains("work-title") },
+                       expectedEasy.split(separator: "\n").filter { !$0.contains("creator") && !$0.contains("work-title") })
+    }
+
+    func testClefSegmentsAreFittedToTheMeasuresWritten() {
+        let segs: [Int: [MusicXMLWriter.ClefSegment]] = [1: [.init(startBar: 0, endBar: 4, clef: .treble), .init(startBar: 4, endBar: 10, clef: .bass)]]
+        XCTAssertEqual(ScoredSheet.fitted(segs, numBars: 6)[1], [.init(startBar: 0, endBar: 4, clef: .treble), .init(startBar: 4, endBar: 6, clef: .bass)])
+        XCTAssertEqual(ScoredSheet.fitted(segs, numBars: 3)[1], [.init(startBar: 0, endBar: 3, clef: .treble)])
+        XCTAssertEqual(ScoredSheet.fitted(segs, numBars: 12)[1], [.init(startBar: 0, endBar: 4, clef: .treble), .init(startBar: 4, endBar: 12, clef: .bass)])
+    }
+
+    /// The screen, the shared file and the roll never show a rendition of other options: a change
+    /// of options is saved, then written; meanwhile the older rendition stays on screen but is not
+    /// up to date (sharing waits). Adjusting shows the sheet as scored, every note.
+    func testOptionChangesNeverShowAStaleScore() async throws {
+        let fx = try SheetMusicFixture.load("etude_4_4")
+        let sheet = try scoredFixture("etude_4_4")
+        let easyXML = try String(contentsOf: SheetMusicFixture.url("etude_4_4/expected_easy.musicxml"), encoding: .utf8)
+        let cleanXML = try String(contentsOf: SheetMusicFixture.url("etude_4_4/expected_clean.musicxml"), encoding: .utf8)
+        let saved = Saved()
+        let model = SheetMusicModel(stored: nil, options: ScoreOptions(notes: .easy), title: fx.title,
+                                    score: { _, _ in sheet }, save: { _ in },
+                                    saveOptions: { options in
+                                        if saved.fails { throw CocoaError(.fileWriteNoPermission) }
+                                        saved.options.append(options)
+                                    })
+        await model.load()
+        XCTAssertTrue(model.isUpToDate, "the first score shown is written with the piece's options")
+        XCTAssertEqual(model.document, easyXML)
+        XCTAssertEqual(model.readingDocument, easyXML)
+        let revision = model.sheetRevision
+
+        model.isAdjusting = true
+        XCTAssertEqual(model.document, sheet.document, "adjusting shows every note")
+        XCTAssertEqual(model.readingDocument, easyXML, "sharing is still the score as read")
+        XCTAssertGreaterThan(model.sheetRevision, revision, "the view redraws")
+        XCTAssertTrue(model.canEdit)
+        model.isAdjusting = false
+        XCTAssertEqual(model.document, easyXML)
+
+        model.setOptions(ScoreOptions(notes: .clean))
+        XCTAssertEqual(saved.options, [ScoreOptions(notes: .clean)], "saved before it is written")
+        XCTAssertFalse(model.isUpToDate, "nothing is shared until the new choice is written")
+        XCTAssertTrue(model.isWriting)
+        await model.waitForRendition()
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertFalse(model.isWriting)
+        XCTAssertEqual(model.document, cleanXML)
+
+        // A rename while the sheet is open.
+        model.setNames(title: "Renamed", composer: "Someone")
+        XCTAssertFalse(model.isUpToDate)
+        await model.waitForRendition()
+        XCTAssertTrue(try XCTUnwrap(model.readingDocument).contains("<work-title>Renamed</work-title>"))
+        XCTAssertTrue(try XCTUnwrap(model.readingDocument).contains("<creator type=\"composer\">Someone</creator>"))
+
+        // The shared MusicXML file is the score as read.
+        let url = try MusicXMLExport(title: "Renamed", document: try XCTUnwrap(model.readingDocument)).writeTemporaryFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), model.readingDocument)
+
+        // Options that can't be saved are not taken.
+        saved.fails = true
+        let before = model.document
+        model.setOptions(ScoreOptions(notes: .all))
+        XCTAssertEqual(model.options, ScoreOptions(notes: .clean))
+        XCTAssertNotNil(model.notice)
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertEqual(model.document, before)
+    }
+
+    /// A change of options while another is being written: only the newest is shown.
+    func testOnlyTheNewestRenditionIsShown() async throws {
+        let fx = try SheetMusicFixture.load("waltz_3_4")
+        let sheet = try scoredFixture("waltz_3_4")
+        let model = SheetMusicModel(stored: nil, title: fx.title, score: { _, _ in sheet }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.document, fx.expectedMusicXML)
+        model.setOptions(ScoreOptions(notes: .easy))
+        model.setOptions(ScoreOptions(notes: .clean))
+        model.setOptions(ScoreOptions(notes: .all))
+        await model.waitForRendition()
+        XCTAssertTrue(model.isUpToDate)
+        XCTAssertEqual(model.document, fx.expectedMusicXML)
+    }
+
+    /// The session keeps renditions by sheet and key: asked again it writes nothing; another
+    /// scoring of the same piece (other corrections) is another sheet.
+    func testSessionKeepsRenditionsBySheetAndKey() async throws {
+        let session = SheetScoreSession()
+        let sheet = try scoredFixture("jig_6_8")
+        let key = SheetRendition.Key(notes: .easy, title: "Jig", composer: "")
+        XCTAssertNil(session.finishedRendition(of: sheet, key))
+        let first = try await session.rendition(of: sheet, key)
+        XCTAssertEqual(session.finishedRendition(of: sheet, key)?.document, first.document)
+        let again = try await session.rendition(of: sheet, key)
+        XCTAssertEqual(again.document, first.document)
+        XCTAssertNil(session.finishedRendition(of: sheet, .init(notes: .clean, title: "Jig", composer: "")))
+        let rescored = try scoredFixture("jig_6_8")
+        XCTAssertNil(session.finishedRendition(of: rescored, key), "a rendition belongs to the sheet it was written from")
+    }
+}

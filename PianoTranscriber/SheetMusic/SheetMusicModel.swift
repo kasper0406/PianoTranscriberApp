@@ -6,6 +6,10 @@
 //  re-scoring after each change. Changes are made one at a time: while one is being scored no
 //  other change is accepted, and one that fails puts back the corrections last scored.
 //
+//  The score is read as a rendition of the scored sheet (`SheetRendition`: the piece's options,
+//  title and composer); adjusting always shows the sheet itself, every note, in the bars the
+//  corrections are made in.
+//
 
 import Foundation
 import Observation
@@ -15,6 +19,8 @@ import os
 @Observable
 final class SheetMusicModel {
     typealias Score = @Sendable (ScoreCorrections, @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> ScoredSheet
+    /// Writes a scored sheet for reading (the player's `SheetScoreSession` caches them).
+    typealias Render = @Sendable (ScoredSheet, SheetRendition.Key) async throws -> SheetRendition
 
     enum Phase {
         case scoring(SheetMusicProgress?)
@@ -39,7 +45,20 @@ final class SheetMusicModel {
     private(set) var updating: SheetMusicProgress?
     /// A short message about the last change, such as a change that was undone because it can't work.
     var notice: String?
-    var isAdjusting = false
+    /// Adjusting shows the sheet as scored (every note); reading shows the rendition.
+    var isAdjusting = false {
+        didSet { if isAdjusting != oldValue { displayChanged() } }
+    }
+    /// The piece's options (what the score prints when read, shared and exported).
+    private(set) var options: ScoreOptions
+    /// The title and composer the score is written with (a nil title: the one it was scored with).
+    private(set) var title: String?
+    private(set) var composer: String
+    /// The sheet written for reading with the options, title and composer: always of `sheet`
+    /// once it is current (`isRenditionCurrent`), else the last one while the next is written.
+    private(set) var rendition: SheetRendition?
+    /// True while a rendition is being written after the options, title or composer changed.
+    private(set) var isWriting = false
     var selectedSection = 0
     /// Seconds the last re-score after a change took.
     private(set) var lastUpdateSeconds: Double?
@@ -47,11 +66,16 @@ final class SheetMusicModel {
     /// never changed or overwritten (Adjust is unavailable).
     private(set) var ignoredNewerCorrections = false
     var isReadOnly: Bool { ignoredNewerCorrections }
-    /// Bumped whenever a new sheet is shown, so the view can tell when it has drawn it.
+    /// Bumped whenever `document` changes (a new sheet or rendition, adjusting or not), so the
+    /// view can tell when it has drawn it.
     private(set) var sheetRevision = 0
 
     private let score: Score
+    private let render: Render
     private let save: (ScoreCorrections) throws -> Void
+    private let saveOptions: (ScoreOptions) throws -> Void
+    private var renditionTask: Task<Void, Never>?
+    private var renditionGeneration = 0
     private var scoreTask: Task<Void, Never>?
     private var generation = 0
     /// The scoring now running (load or change), nil when none is; progress from any other is dropped.
@@ -63,9 +87,18 @@ final class SheetMusicModel {
 
     /// `stored` is what the library holds for the transcription (nil for none). `save` stores the
     /// corrections after a change was scored; if it throws, the change is undone.
-    init(stored: Data?, score: @escaping Score, save: @escaping (ScoreCorrections) throws -> Void) {
+    /// `options` are the piece's (`saveOptions` stores a change; if it throws, the change is not
+    /// made). `render` writes a sheet for reading (default: here, off the main actor).
+    init(stored: Data?, options: ScoreOptions = ScoreOptions(), title: String? = nil, composer: String = "",
+         score: @escaping Score, render: Render? = nil, save: @escaping (ScoreCorrections) throws -> Void,
+         saveOptions: @escaping (ScoreOptions) throws -> Void = { _ in }) {
         self.score = score
+        self.render = render ?? { sheet, key in try await Self.write(sheet, key) }
         self.save = save
+        self.saveOptions = saveOptions
+        self.options = options
+        self.title = title
+        self.composer = composer
         if let stored {
             do {
                 corrections = try ScoreCorrections.decode(stored)
@@ -80,17 +113,31 @@ final class SheetMusicModel {
     }
 
     var sections: [ScoreSection] { sheet?.sections ?? [] }
-    var document: String? { sheet?.document }
+    /// The document on screen: the sheet while adjusting, its rendition while reading.
+    var document: String? { isAdjusting ? sheet?.document : rendition?.document }
+    /// The document to share and export: the rendition for reading.
+    var readingDocument: String? { rendition?.document }
     var canUndo: Bool { !undoStack.isEmpty && canEdit }
-    /// The score on screen includes every change made: nothing is still being scored. Sharing
-    /// waits for this, so a PDF or MusicXML never leaves out a change.
-    var isUpToDate: Bool {
+    /// The sheet includes every change made: nothing is still being scored.
+    var isSheetUpToDate: Bool {
         guard case .ready = phase, sheet != nil else { return false }
         return pending == nil && updating == nil
     }
+    /// The rendition is of the current sheet with the current options, title and composer.
+    var isRenditionCurrent: Bool {
+        guard let sheet, let rendition else { return false }
+        return rendition.matches(sheet: sheet, key: renditionKey(for: sheet))
+    }
+    /// The score for reading includes every change and option: sharing waits for this, so a PDF
+    /// or MusicXML never leaves out a change.
+    var isUpToDate: Bool { isSheetUpToDate && isRenditionCurrent }
     /// A change can be made now: the score is ready, nothing is being scored, and the corrections
     /// are this version's. (The view also waits for the score to be drawn.)
-    var canEdit: Bool { isUpToDate && !isReadOnly }
+    var canEdit: Bool { isSheetUpToDate && !isReadOnly }
+
+    func renditionKey(for sheet: ScoredSheet) -> SheetRendition.Key {
+        SheetRendition.Key(notes: options.notes, title: title ?? sheet.result.title, composer: composer)
+    }
 
     var selected: ScoreSection? {
         let all = sections
@@ -114,6 +161,9 @@ final class SheetMusicModel {
         abandonPending()
         generation += 1
         running = nil
+        renditionGeneration += 1
+        renditionTask?.cancel()
+        isWriting = false
     }
 
     private func abandonPending() {
@@ -140,6 +190,14 @@ final class SheetMusicModel {
                 }
             }
             guard mine == generation, !Task.isCancelled else { return }
+            // The first score shown, and a change made while reading, wait for their rendition; a
+            // change made while adjusting is shown at once and written for reading after.
+            var written: SheetRendition?
+            if isLoad || !isAdjusting {
+                let key = renditionKey(for: sheet)
+                written = try await render(sheet, key)
+                guard mine == generation, !Task.isCancelled else { return }
+            }
             running = nil
             if !isLoad {
                 // Saved before it is shown: a change that can't be stored is undone.
@@ -153,11 +211,15 @@ final class SheetMusicModel {
                 }
             }
             self.sheet = sheet
-            sheetRevision += 1
+            // Written for the options and names wanted when it started: if they changed while it
+            // was written, the one for the current ones is written below.
+            if let written, written.key == renditionKey(for: sheet) { rendition = written }
             phase = .ready
             updating = nil
             pending = nil
             selectedSection = min(selectedSection, max(0, sheet.sections.count - 1))
+            displayChanged()
+            refreshRendition()
             if !isLoad {
                 let elapsed = ContinuousClock.now - started
                 lastUpdateSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
@@ -181,6 +243,83 @@ final class SheetMusicModel {
     /// Waits for the scoring in flight (tests).
     func waitForUpdate() async {
         await scoreTask?.value
+    }
+
+    /// Waits for the rendition being written (tests).
+    func waitForRendition() async {
+        await renditionTask?.value
+    }
+
+    // MARK: Options
+
+    /// Changes the piece's options: saved first (one that can't be saved is not made), then the
+    /// score is written with them.
+    func setOptions(_ new: ScoreOptions) {
+        guard new != options else { return }
+        do {
+            try saveOptions(new)
+        } catch {
+            Self.logger.error("Score options could not be saved: \(error.localizedDescription, privacy: .public)")
+            notice = "That option couldn't be saved."
+            return
+        }
+        options = new
+        refreshRendition()
+    }
+
+    /// The title and composer the score is written with (the transcription was renamed).
+    func setNames(title: String, composer: String) {
+        guard title != self.title || composer != self.composer else { return }
+        self.title = title
+        self.composer = composer
+        refreshRendition()
+    }
+
+    /// Writes the current sheet for reading if its rendition is not current. The last one stays
+    /// on screen meanwhile; only the newest writing is shown.
+    private func refreshRendition() {
+        guard let sheet else { return }
+        if isRenditionCurrent {
+            // Back to what is shown: a writing still under way is not wanted any more.
+            renditionGeneration += 1
+            renditionTask?.cancel()
+            isWriting = false
+            return
+        }
+        let key = renditionKey(for: sheet)
+        renditionGeneration += 1
+        let mine = renditionGeneration
+        renditionTask?.cancel()
+        isWriting = true
+        let render = render
+        renditionTask = Task { [weak self] in
+            do {
+                let written = try await render(sheet, key)
+                guard let self, mine == self.renditionGeneration, !Task.isCancelled else { return }
+                self.isWriting = false
+                guard self.sheet?.id == sheet.id else { return }
+                self.rendition = written
+                self.displayChanged()
+                // Options or names changed while it was written.
+                self.refreshRendition()
+            } catch {
+                guard let self, mine == self.renditionGeneration else { return }
+                self.isWriting = false
+                guard !(error is CancellationError) else { return }
+                Self.logger.error("The score could not be written: \(error.localizedDescription, privacy: .public)")
+                self.notice = "The score couldn't be written with these options."
+            }
+        }
+    }
+
+    private func displayChanged() {
+        sheetRevision += 1
+    }
+
+    /// Writes `sheet` off the main actor (without a session).
+    @concurrent
+    nonisolated static func write(_ sheet: ScoredSheet, _ key: SheetRendition.Key) async throws -> SheetRendition {
+        try sheet.rendition(key)
     }
 
     // MARK: Changes

@@ -692,6 +692,8 @@ final class MemoizingScoreModelRunner: ScoreModelRunner, @unchecked Sendable {
 
 /// A transcription scored with the user's corrections, ready to show and share.
 struct ScoredSheet: Sendable {
+    /// Identifies this scoring (its renditions are cached by it).
+    let id = UUID()
     var result: ScoreResult
     /// The MusicXML document (byte-identical to the uncorrected writer output without corrections).
     var document: String

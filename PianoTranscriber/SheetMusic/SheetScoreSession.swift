@@ -104,6 +104,48 @@ final class SheetScoreSession {
         }
     }
 
+    // MARK: Renditions
+
+    /// How many renditions are kept (each holds a MusicXML document).
+    static let renditionCapacity = 4
+    private var renditions: [SheetRendition] = []
+    private var writing: [RenditionKey: Task<SheetRendition, any Error>] = [:]
+
+    private struct RenditionKey: Hashable {
+        var sheet: UUID
+        var key: SheetRendition.Key
+    }
+
+    /// `sheet` written with `key` (see `ScoredSheet.rendition`): the one written last for them, the
+    /// writing under way, or a new writing off the main actor. A cancelled caller stops waiting; the
+    /// writing goes on (it takes well under a second) and is kept for the next request.
+    func rendition(of sheet: ScoredSheet, _ key: SheetRendition.Key) async throws -> SheetRendition {
+        if let hit = renditions.last(where: { $0.matches(sheet: sheet, key: key) }) { return hit }
+        let id = RenditionKey(sheet: sheet.id, key: key)
+        let task = writing[id] ?? Task.detached(priority: .userInitiated) { try sheet.rendition(key) }
+        writing[id] = task
+        let rendition: SheetRendition
+        do {
+            rendition = try await task.value
+        } catch {
+            if writing[id] == task { writing[id] = nil }
+            throw error
+        }
+        if writing[id] == task {
+            writing[id] = nil
+            renditions.removeAll { $0.matches(sheet: sheet, key: key) }
+            renditions.append(rendition)
+            if renditions.count > Self.renditionCapacity { renditions.removeFirst(renditions.count - Self.renditionCapacity) }
+        }
+        try Task.checkCancellation()
+        return rendition
+    }
+
+    /// The rendition of `sheet` with `key` if it is held. Writes nothing.
+    func finishedRendition(of sheet: ScoredSheet, _ key: SheetRendition.Key) -> SheetRendition? {
+        renditions.last { $0.matches(sheet: sheet, key: key) }
+    }
+
     // MARK: Jobs
 
     /// A scoring's identity: the transcription (a decoded value's id; its events are the
@@ -231,6 +273,8 @@ final class SheetScoreSession {
         jobs = [:]
         running.cancelAll()
         finished = []
+        renditions = []
+        writing = [:]
         savedBeats = .unknown
     }
 

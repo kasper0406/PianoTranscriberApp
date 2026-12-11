@@ -55,8 +55,9 @@ enum ScoreStoreKey {
     }
 
     /// Key of the printed bars of the transcription stored as `eventsData`, scored with `corrections`
-    /// (the corrections the sheet applies, see `appliedCorrections`).
-    static func bars(eventsData: Data, corrections: ScoreCorrections) -> Data {
+    /// (the corrections the sheet applies, see `appliedCorrections`) and written with `options`
+    /// (the default adds nothing, so bars saved before options existed keep their key).
+    static func bars(eventsData: Data, corrections: ScoreCorrections, options: ScoreOptions = ScoreOptions()) -> Data {
         var hash = SHA256()
         hash.update(data: Data("score-bars/1".utf8))
         hash.update(data: scorerFingerprint)
@@ -65,6 +66,10 @@ enum ScoreStoreKey {
             hash.update(data: Data(SHA256.hash(data: data)))
         } else {
             hash.update(data: Data("no corrections".utf8))
+        }
+        if !options.isDefault, let data = try? options.encoded() {
+            hash.update(data: Data("options".utf8))
+            hash.update(data: data)
         }
         return Data(hash.finalize())
     }

@@ -116,6 +116,11 @@ extension ScoreBars {
         self.init(drawn: sheet.drawn)
     }
 
+    /// The printed measures of a sheet as written for reading (simplified, if it is).
+    init(rendition: SheetRendition) {
+        self.init(drawn: rendition.drawn)
+    }
+
     /// The printed measures of `drawn`, the result as the document draws it (`ScoredSheet.drawn`:
     /// rolled chords snapped, as `MusicXMLWriter.printedRecords` lays it out), in recording time.
     /// Read from the writer's measure map (`MusicXMLWriter.measureMap`, upstream's

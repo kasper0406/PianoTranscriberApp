@@ -49,6 +49,12 @@ final class TranscriptionRecord {
     /// (opening the sheet in a later session, a correction) skips the slowest network; nil until
     /// first computed, and used only while its key matches. Optional, as `scoreBars`.
     @Attribute(.externalStorage) var scorerBeats: Data?
+    /// The sheet music options chosen for this piece (`ScoreOptions.encoded()`), nil for the
+    /// default (every note). Optional, as `scoreBars`.
+    var scoreOptions: Data?
+    /// The composer shown on the sheet music (and written into its MusicXML), nil for none.
+    /// Optional, as `scoreBars`.
+    var composer: String?
 
     var source: TranscriptionSource {
         TranscriptionSource(rawValue: sourceRawValue) ?? .imported

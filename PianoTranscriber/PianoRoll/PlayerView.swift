@@ -87,12 +87,14 @@ struct PlayerView: View {
                 let title = record.title
                 SheetMusicView(transcription: transcription,
                                noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd),
-                               title: title, storedCorrections: record.scoreCorrections,
+                               title: title, composer: record.composer ?? "", storedCorrections: record.scoreCorrections,
+                               options: ScoreOptions.decode(record.scoreOptions),
                                score: { [scores] corrections, progress in
                                    try await scores.sheet(title: title, corrections: corrections, progress: progress)
-                               }) { corrections in
-                    try library.saveScoreCorrections(corrections, for: record)
-                }
+                               },
+                               render: { [scores] sheet, key in try await scores.rendition(of: sheet, key) },
+                               saveCorrections: { corrections in try library.saveScoreCorrections(corrections, for: record) },
+                               saveOptions: { options in try library.saveScoreOptions(options, for: record) })
             }
         }
         .alert(
@@ -154,18 +156,20 @@ struct PlayerView: View {
     private struct BarsTaskID: Equatable {
         var transcription: UUID?
         var corrections: Data?
+        var options: Data?
         var isShown: Bool
     }
 
     private var barsTaskID: BarsTaskID {
         let shown = showsBarLines && RollDesignID.resolved(storedDesign).showsBarLines && !(transcription?.notes.isEmpty ?? true)
         return BarsTaskID(transcription: transcription?.id, corrections: isRecordAvailable ? record.scoreCorrections : nil,
-                          isShown: shown)
+                          options: isRecordAvailable ? record.scoreOptions : nil, isShown: shown)
     }
 
     private func updateBars() async {
         guard barsTaskID.isShown, transcription != nil, let loadedEvents, isRecordAvailable else { return }
-        let request = RollBarsSource.Request(title: record.title, eventsData: loadedEvents,
+        let request = RollBarsSource.Request(title: record.title, options: ScoreOptions.decode(record.scoreOptions),
+                                             composer: record.composer ?? "", eventsData: loadedEvents,
                                              corrections: record.scoreCorrections, storedBars: record.scoreBars)
         let record = record
         let library = library
