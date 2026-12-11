@@ -180,7 +180,15 @@ struct RollCanvasView: View {
             parts.append(String(localized: "Playing \(names)"))
         }
         if let bar = shownBars?.bar(at: position) {
-            parts.append(bar.isPickup ? String(localized: "Pickup bar") : String(localized: "Bar \(bar.number)"))
+            if bar.isPickup {
+                parts.append(String(localized: "Pickup bar"))
+            } else if bar.pass == 2 {
+                parts.append(String(localized: "Bar \(bar.printedNumber), second time"))
+            } else if bar.pass == 1 {
+                parts.append(String(localized: "Bar \(bar.printedNumber), first time"))
+            } else {
+                parts.append(String(localized: "Bar \(bar.printedNumber)"))
+            }
         }
         if let summary = design.accessibilitySummary {
             parts.append(summary)

@@ -108,6 +108,7 @@
 		BA41E500000000000000000E /* SheetScoreSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000D /* SheetScoreSession.swift */; };
 		A0D105110000000000000003 /* AudioRenderShim.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D105110000000000000002 /* AudioRenderShim.m */; };
 		BA41E5000000000000000010 /* ScoreOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000F /* ScoreOptions.swift */; };
+		BA41E5000000000000000012 /* ScoreRepeats.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000011 /* ScoreRepeats.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -238,6 +239,7 @@
 		A0D105110000000000000001 /* AudioRenderShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AudioRenderShim.h; sourceTree = "<group>"; };
 		A0D105110000000000000002 /* AudioRenderShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AudioRenderShim.m; sourceTree = "<group>"; };
 		BA41E500000000000000000F /* ScoreOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreOptions.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000011 /* ScoreRepeats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreRepeats.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -440,6 +442,7 @@
 		C0DEC0DE0000000000000056 /* SheetMusic */ = {
 			isa = PBXGroup;
 			children = (
+				BA41E5000000000000000011 /* ScoreRepeats.swift */,
 				BA41E500000000000000000F /* ScoreOptions.swift */,
 				BA41E500000000000000000D /* SheetScoreSession.swift */,
 				BA41E5000000000000000007 /* ScoreStore.swift */,
@@ -608,6 +611,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA41E5000000000000000012 /* ScoreRepeats.swift in Sources */,
 				BA41E5000000000000000010 /* ScoreOptions.swift in Sources */,
 				BA41E500000000000000000E /* SheetScoreSession.swift in Sources */,
 				BA41E500000000000000000A /* RollBarsSource.swift in Sources */,

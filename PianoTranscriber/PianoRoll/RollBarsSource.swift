@@ -101,7 +101,8 @@ final class RollBarsSource {
 
     private func show(_ sheet: ScoredSheet, keys: Keys, request: Request, session: SheetScoreSession, isCurrent: () -> Bool,
                       saveBars: @MainActor (Data) -> Void) async {
-        let key = SheetRendition.Key(notes: request.options.notes, title: request.title, composer: request.composer)
+        let key = SheetRendition.Key(notes: request.options.notes, foldRepeats: request.options.foldRepeats,
+                                     title: request.title, composer: request.composer)
         guard let rendition = try? await session.rendition(of: sheet, key), isCurrent() else { return }
         let (bars, data) = await Self.bars(of: rendition, key: keys.bars)
         guard isCurrent() else { return }

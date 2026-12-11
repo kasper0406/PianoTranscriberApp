@@ -153,6 +153,15 @@ struct SheetMusicView: View {
         }
     }
 
+    /// Says what adjusting shows that reading does not.
+    private var adjustNote: String {
+        switch (model.options.notes != .all, model.options.foldRepeats) {
+        case (true, true): "While adjusting, the score shows every note, with repeats written out."
+        case (false, true): "While adjusting, repeats are written out."
+        default: "While adjusting, the score shows every note."
+        }
+    }
+
     /// The piece's options: which notes the score prints, each with a line saying what it does.
     private var optionsMenu: some View {
         Menu {
@@ -168,6 +177,16 @@ struct SheetMusicView: View {
                         Text(notes.title)
                         Text(notes.explanation)
                     }
+                }
+            }
+            Section {
+                Toggle(isOn: Binding(get: { model.options.foldRepeats }, set: { fold in
+                    var options = model.options
+                    options.foldRepeats = fold
+                    model.setOptions(options)
+                })) {
+                    Text(ScoreOptions.foldRepeatsTitle)
+                    Text(ScoreOptions.foldRepeatsExplanation)
                 }
             }
         } label: {
@@ -212,7 +231,7 @@ struct SheetMusicView: View {
                         revealRequest += 1
                     }
                     if !model.options.isDefault {
-                        Text("While adjusting, the score shows every note.")
+                        Text(adjustNote)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
@@ -925,8 +944,8 @@ extension DebugLaunchOptions {
         if seconds > 0 { try await Task.sleep(for: .seconds(seconds)) }
     }
 
-    /// Once per launch, after the first scoring: `-PTScoreNotes all|clean|easy` sets (and saves)
-    /// the piece's notes option, `-PTAdjust YES` opens adjust mode and `-PTAdjustSection <n>`
+    /// Once per launch, after the first scoring: `-PTScoreNotes all|clean|easy` and
+    /// `-PTFoldRepeats YES|NO` set (and save) the piece's options, `-PTAdjust YES` opens adjust mode and `-PTAdjustSection <n>`
     /// selects section n (0-based).
     @MainActor
     static func applySheetMusicAdjust(_ model: SheetMusicModel) {
@@ -935,6 +954,9 @@ extension DebugLaunchOptions {
         var options = model.options
         if let raw = UserDefaults.standard.string(forKey: "PTScoreNotes"), let notes = ScoreOptions.Notes(rawValue: raw) {
             options.notes = notes
+        }
+        if UserDefaults.standard.object(forKey: "PTFoldRepeats") != nil {
+            options.foldRepeats = UserDefaults.standard.bool(forKey: "PTFoldRepeats")
         }
         model.setOptions(options)
         if UserDefaults.standard.bool(forKey: "PTAdjust"), !model.isReadOnly { model.isAdjusting = true }

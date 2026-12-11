@@ -2565,3 +2565,180 @@ final class ScoreOptionsTests: XCTestCase {
         XCTAssertNil(session.finishedRendition(of: rescored, key), "a rendition belongs to the sheet it was written from")
     }
 }
+
+// MARK: - Repeats folded (upstream's detect_repeats)
+
+@MainActor
+final class ScoreRepeatsTests: XCTestCase {
+    static let repeatCases = ["etude_4_4", "modulation_4_4", "sections_4_4", "pickup_4_4", "etude_4_4__rep2_4_1",
+                              "etude_4_4__rep3_4_2", "jig_6_8__rep1_4_0", "sections_4_4__rep3_4_0", "sections_4_4__rep2_4_1",
+                              "fixture_fr__rep1_4_1", "waltz_3_4__two", "etude_4_4__both_treble"]
+
+    private func clefs(_ e: JSONValue) -> [Int: [MusicXMLWriter.ClefSegment]]? {
+        guard e.has("clef_segments") else { return nil }
+        var out: [Int: [MusicXMLWriter.ClefSegment]] = [:]
+        for k in e["clef_segments"].keys {
+            out[Int(k)!] = e["clef_segments"][k].array.map {
+                .init(startBar: $0[0].int, endBar: $0[1].int, clef: MusicXMLWriter.Clef(rawValue: $0[2].string)!)
+            }
+        }
+        return out
+    }
+
+    /// Writer cases (`tools/sheet-music/make_repeat_cases.py`): fixtures as they are and with
+    /// passages copied (first and second endings of one and two bars, two repeats in a piece, next
+    /// to a key change, key-release pedalling, explicit clefs), folded by upstream v0.4.3 with
+    /// `detect_repeats=True`, with and without simplification. Byte for byte, and the repeat map
+    /// (passes, endings, measures printed, the playthrough's times) exactly.
+    func testRepeatCasesMatchUpstream() throws {
+        var folded = 0, voltas = 0
+        for name in Self.repeatCases {
+            let e = try SheetMusicFixture.json("repeat_cases/\(name).json")
+            let result = SheetMusicFixture.result(e, title: e["title"].string)
+            func reference(_ suffix: String) throws -> String {
+                try String(contentsOf: SheetMusicFixture.url("repeat_cases/\(name).rep\(suffix).musicxml"), encoding: .utf8)
+            }
+            let clefs = clefs(e)
+            for mode in [nil] + ScoreSimplify.Mode.allCases.map(Optional.some) {
+                let suffix = mode.map { ".\($0.rawValue)" } ?? ""
+                let doc = try MusicXMLWriter.document(for: result, clefSegments: clefs, autoClefs: true, simplify: mode, detectRepeats: true)
+                XCTAssertTrue(doc == (try reference(suffix)), "\(name)\(suffix): byte-identical")
+            }
+            let map = MusicXMLWriter.printedRecords(result, detectRepeats: true).repeats
+            let ref = try SheetMusicFixture.json("repeat_cases/\(name).map.json")
+            let refReps = ref.isNull ? [] : ref["repeats"].array
+            XCTAssertEqual(map.repeats.count, refReps.count, name)
+            func pair(_ v: JSONValue) -> ClosedRange<Int>? { v.isNull ? nil : v[0].int...v[1].int }
+            for (a, b) in zip(map.repeats, refReps) {
+                XCTAssertEqual(a.section.pass1, pair(b["unfolded_pass1"]), name)
+                XCTAssertEqual(a.section.pass2, pair(b["unfolded_pass2"]), name)
+                XCTAssertEqual(a.section.volta1, pair(b["volta1_unfolded"]), name)
+                XCTAssertEqual(a.section.volta2, pair(b["volta2_unfolded"]), name)
+                XCTAssertEqual(a.visualBody, pair(b["visual_body"]), name)
+                XCTAssertEqual(pyRoundDigits(a.section.pitchF1, 6), b["similarity"]["pitch_f1"].double, name)
+                if a.section.volta1 != nil { voltas += 1 }
+            }
+            if !ref.isNull {
+                folded += 1
+                let timeline = ref["playthrough_timeline"].array
+                XCTAssertEqual(map.timeline.count, timeline.count, name)
+                for (a, b) in zip(map.timeline, timeline) {
+                    XCTAssertEqual(a.pass, b["pass_index"].int, name)
+                    XCTAssertEqual(a.unfolded, pair(b["unfolded_measures"]), name)
+                    XCTAssertEqual(a.visual, pair(b["visual_measures"]), name)
+                    XCTAssertEqual(a.startSec.bitPattern, b["start_sec"].double.bitPattern, name)
+                    XCTAssertEqual(a.endSec.bitPattern, b["end_sec"].double.bitPattern, name)
+                }
+                for k in ref["unfolded_to_visual"].keys {
+                    XCTAssertEqual(map.unfoldedToVisual[Int(k)!], ref["unfolded_to_visual"][k].int, "\(name) bar \(k)")
+                }
+            } else {
+                XCTAssertFalse(map.isFolded, name)
+                XCTAssertEqual(try reference(""), try MusicXMLWriter.document(for: result, clefSegments: clefs), "\(name): nothing folded")
+            }
+        }
+        XCTAssertGreaterThanOrEqual(folded, 10, "the cases fold")
+        XCTAssertGreaterThanOrEqual(voltas, 3, "the cases have endings")
+    }
+
+    /// The app may refuse a repeat found; refusing all writes the piece out as it was played.
+    func testARefusedRepeatIsWrittenOut() throws {
+        let fx = try SheetMusicFixture.load("etude_4_4")
+        let result = fx.expectedResult
+        let none = MusicXMLWriter.printedRecords(result, detectRepeats: true, keepRepeat: { _ in false })
+        XCTAssertFalse(none.repeats.isFolded)
+        XCTAssertEqual(try MusicXMLWriter.document(printed: none, clefSegments: nil), fx.expectedMusicXML)
+        let first = MusicXMLWriter.printedRecords(result, detectRepeats: true, keepRepeat: { $0.pass1.lowerBound == 5 })
+        XCTAssertEqual(first.repeats.repeats.map(\.section.pass1), [5...8])
+    }
+
+    /// A repeat whose passes would print with different pinned clefs is not folded.
+    func testPinnedClefsThatDifferBetweenPassesKeepTheRepeatWrittenOut() {
+        let section = ScoreRepeats.Section(pass1: 5...8, pass2: 9...12, volta1: nil, volta2: nil,
+                                           pitchOnsetF1: 1, pitchF1: 1, rhF1: 1, lhF1: 1, minBarF1: 1)
+        let same: [Int: [MusicXMLWriter.ClefSegment]] = [2: [.init(startBar: 0, endBar: 20, clef: .bass)]]
+        XCTAssertTrue(ScoredSheet.samePinnedClefs(same, section))
+        // Bars 9-12 are 0-based bars 8-11: a treble pin there differs from bass in bars 4-7.
+        let second: [Int: [MusicXMLWriter.ClefSegment]] = [2: [.init(startBar: 0, endBar: 10, clef: .bass),
+                                                              .init(startBar: 10, endBar: 20, clef: .treble)]]
+        XCTAssertFalse(ScoredSheet.samePinnedClefs(second, section))
+        // A change after both passes does not matter.
+        let after: [Int: [MusicXMLWriter.ClefSegment]] = [1: [.init(startBar: 0, endBar: 12, clef: .treble),
+                                                             .init(startBar: 12, endBar: 20, clef: .bass)]]
+        XCTAssertTrue(ScoredSheet.samePinnedClefs(after, section))
+    }
+
+    /// Folded, the reading score is upstream's folded document; its bars stay in recording order
+    /// (one per measure played, so tap, seek and follow keep their times) with the number printed
+    /// and the pass; adjusting shows the score as played.
+    func testFoldedRenditionAndItsBars() async throws {
+        let sheet = try scoredFixture("etude_4_4")
+        let expected = try String(contentsOf: SheetMusicFixture.url("repeat_cases/etude_4_4.rep.musicxml"), encoding: .utf8)
+        let key = SheetRendition.Key(notes: .all, foldRepeats: true, title: "etude_4_4", composer: "")
+        let rendition = try sheet.rendition(key)
+        XCTAssertTrue(rendition.document == expected, "byte-identical to upstream's folded document")
+        XCTAssertTrue(rendition.repeats.isFolded)
+        let bars = ScoreBars(rendition: rendition)
+        let plain = ScoreBars(sheet: sheet)
+        XCTAssertTrue(bars.isWellFormed)
+        XCTAssertEqual(bars.bars.map(\.number), plain.bars.map(\.number), "every measure played, in order")
+        XCTAssertEqual(bars.bars.map(\.start), plain.bars.map(\.start), "at the times played")
+        XCTAssertNotEqual(bars.digest, plain.digest)
+        // Bars 5-8 and 9-12 print as 5-8, first and second time; bar 13 is printed 9.
+        for m in 5...8 {
+            XCTAssertEqual(bars.bar(numbered: m)?.printedNumber, m)
+            XCTAssertEqual(bars.bar(numbered: m)?.pass, 1)
+            XCTAssertEqual(bars.bar(numbered: m + 4)?.printedNumber, m)
+            XCTAssertEqual(bars.bar(numbered: m + 4)?.pass, 2)
+        }
+        XCTAssertEqual(bars.bar(numbered: 13)?.printedNumber, 9)
+        XCTAssertEqual(bars.bar(numbered: 4)?.pass, nil)
+        XCTAssertEqual(Set(bars.bars.map(\.printedNumber)).count, measureNumbers(rendition.document).count)
+        // Numbers a fold can't give are not well formed.
+        var odd = bars
+        odd.bars[5].printed = 0
+        XCTAssertFalse(odd.isWellFormed)
+        odd = bars
+        odd.bars[5].printed = odd.bars[5].number + 1
+        XCTAssertFalse(odd.isWellFormed)
+        odd = bars
+        odd.bars[5].pass = 3
+        XCTAssertFalse(odd.isWellFormed)
+        // Stored and read back with its numbers.
+        let stored = try StoredScoreBars(key: Data(repeating: 1, count: 32), bars: bars).encoded()
+        XCTAssertEqual(StoredScoreBars.bars(from: stored, key: Data(repeating: 1, count: 32)), bars)
+        // The roll numbers bars by the number printed.
+        XCTAssertTrue(RollBarLines.isNumbered(try XCTUnwrap(bars.bar(numbered: 12)), stride: 4))
+        XCTAssertFalse(RollBarLines.isNumbered(try XCTUnwrap(bars.bar(numbered: 16)), stride: 8))
+
+        // Simplified and folded: upstream's easy folded document.
+        let easy = try sheet.rendition(.init(notes: .easy, foldRepeats: true, title: "etude_4_4", composer: ""))
+        XCTAssertTrue(easy.document == (try String(contentsOf: SheetMusicFixture.url("repeat_cases/etude_4_4.rep.easy.musicxml"), encoding: .utf8)))
+    }
+
+    func testFoldingIsAnOptionOffByDefault() async throws {
+        XCTAssertFalse(ScoreOptions().foldRepeats)
+        XCTAssertEqual(String(decoding: try ScoreOptions(notes: .all, foldRepeats: true).encoded(), as: UTF8.self),
+                       #"{"foldRepeats":true,"formatVersion":1,"notes":"all"}"#)
+        XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":1,"notes":"clean","foldRepeats":true}"#.utf8)),
+                       ScoreOptions(notes: .clean, foldRepeats: true))
+        XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":1,"notes":"clean","foldRepeats":"yes"}"#.utf8)),
+                       ScoreOptions(notes: .clean))
+        let events = Data("events".utf8)
+        XCTAssertNotEqual(ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions(foldRepeats: true)),
+                          ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections()))
+
+        let sheet = try scoredFixture("etude_4_4")
+        let folded = try String(contentsOf: SheetMusicFixture.url("repeat_cases/etude_4_4.rep.musicxml"), encoding: .utf8)
+        let model = SheetMusicModel(stored: nil, title: "etude_4_4", score: { _, _ in sheet }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.document, sheet.document)
+        model.setOptions(ScoreOptions(foldRepeats: true))
+        await model.waitForRendition()
+        XCTAssertEqual(model.document, folded)
+        XCTAssertEqual(model.readingDocument, folded)
+        model.isAdjusting = true
+        XCTAssertEqual(model.document, sheet.document, "adjusting shows the score as played")
+        XCTAssertEqual(model.readingDocument, folded)
+    }
+}

@@ -7,6 +7,10 @@
 //  its beats and its time signature. The piano roll draws them; a bar-based jump or loop can use
 //  them. Times are real recording times, so rubato spaces the bars unevenly.
 //
+//  With repeats folded the bars stay in recording order, one per measure played: a repeated
+//  passage has its bars twice, each with the number the sheet prints (`printed`, which repeats)
+//  and its pass (1 or 2).
+//
 //  Read from the result the MusicXML is drawn from (`ScoredSheet.drawn`) through the writer's
 //  measure map (`MusicXMLWriter.measureMap`, built on its own layout), so a number is the measure
 //  the sheet prints: a pickup is measure 0, bars between the grid's downbeats follow from 1 (after
@@ -18,7 +22,7 @@ import CryptoKit
 import Foundation
 
 struct ScoreBar: Codable, Equatable, Sendable {
-    /// The printed measure number; 0 is a pickup.
+    /// The measure number in recording order (as printed when repeats are written out); 0 is a pickup.
     var number: Int
     /// Recording seconds where the bar starts (a pickup starts at its first note, as printed).
     var start: Double
@@ -29,6 +33,27 @@ struct ScoreBar: Codable, Equatable, Sendable {
     /// The time signature the sheet writes for this bar (an irregular bar has its own).
     var numerator: Int
     var denominator: Int
+    /// With repeats folded: the measure number the sheet prints for this bar (a repeated passage's
+    /// two passes share theirs). Nil when the sheet prints `number`.
+    var printed: Int?
+    /// With repeats folded, for a bar of a repeated passage or an ending: 1 the first time
+    /// through, 2 the second. Nil elsewhere.
+    var pass: Int?
+
+    init(number: Int, start: Double, end: Double, beats: [Double], numerator: Int, denominator: Int,
+         printed: Int? = nil, pass: Int? = nil) {
+        self.number = number
+        self.start = start
+        self.end = end
+        self.beats = beats
+        self.numerator = numerator
+        self.denominator = denominator
+        self.printed = printed
+        self.pass = pass
+    }
+
+    /// The number the sheet prints for this bar.
+    var printedNumber: Int { printed ?? number }
 
     var isPickup: Bool { number == 0 }
     var timeSignatureLabel: String { "\(numerator)/\(denominator)" }
@@ -62,7 +87,8 @@ struct ScoreBars: Codable, Equatable, Sendable {
         return bars[index]
     }
 
-    /// The bar printed as measure `number`.
+    /// The bar that is measure `number` in recording order (`ScoreBar.number`, not the printed
+    /// number when repeats are folded).
     func bar(numbered number: Int) -> ScoreBar? {
         guard let first = bars.first, number >= first.number else { return nil }
         let index = number - first.number
@@ -95,7 +121,10 @@ struct ScoreBars: Codable, Equatable, Sendable {
         for (i, bar) in bars.enumerated() {
             guard bar.start.isFinite, bar.end.isFinite, bar.start < bar.end, (0...100_000).contains(bar.number),
                   (1...64).contains(bar.numerator), (1...64).contains(bar.denominator),
-                  bar.number > 0 || i == 0 else { return false }
+                  bar.number > 0 || i == 0,
+                  // A folded bar prints a number no later than its own; a pickup is never folded.
+                  bar.printed.map { (1...max(1, bar.number)).contains($0) && bar.number > 0 } ?? true,
+                  bar.pass.map { (1...2).contains($0) && bar.number > 0 } ?? true else { return false }
             if i > 0 {
                 let previous = bars[i - 1]
                 guard bar.number == previous.number + 1, abs(bar.start - previous.end) < 1e-6 else { return false }
@@ -116,9 +145,25 @@ extension ScoreBars {
         self.init(drawn: sheet.drawn)
     }
 
-    /// The printed measures of a sheet as written for reading (simplified, if it is).
+    /// The printed measures of a sheet as written for reading (simplified, if it is), in
+    /// recording order; with repeats folded, each with the number printed and its pass.
     init(rendition: SheetRendition) {
         self.init(drawn: rendition.drawn)
+        let map = rendition.repeats
+        guard map.isFolded else { return }
+        var passes: [Int: Int] = [:]
+        for rep in map.repeats {
+            let s = rep.section
+            for m in s.pass1 { passes[m] = 1 }
+            for m in s.pass2 { passes[m] = 2 }
+            if let v = s.volta1 { for m in v { passes[m] = 1 } }
+            if let v = s.volta2 { for m in v { passes[m] = 2 } }
+        }
+        for i in bars.indices where !bars[i].isPickup {
+            let m = bars[i].number
+            bars[i].printed = map.unfoldedToVisual[m]
+            bars[i].pass = passes[m]
+        }
     }
 
     /// The printed measures of `drawn`, the result as the document draws it (`ScoredSheet.drawn`:
@@ -159,6 +204,9 @@ extension ScoreBars {
             add(Int64(bar.number)); add(bar.start.bitPattern); add(bar.end.bitPattern)
             add(Int64(bar.numerator)); add(Int64(bar.denominator)); add(Int64(bar.beats.count))
             for beat in bar.beats { add(beat.bitPattern) }
+            // Tagged, and only when set, so bars without them keep their digest.
+            if let printed = bar.printed { add(UInt8(1)); add(Int64(printed)) }
+            if let pass = bar.pass { add(UInt8(2)); add(Int64(pass)) }
         }
         return Data(hash.finalize())
     }

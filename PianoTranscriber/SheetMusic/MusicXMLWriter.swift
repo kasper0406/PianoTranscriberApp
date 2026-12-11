@@ -1294,11 +1294,11 @@ enum MusicXMLWriter {
         return records
     }
 
-    /// `_tidy_micro_rests` (no repeat folding): grace notes 1-3 divisions before a chord, beat or bar line
+    /// `_tidy_micro_rests`: grace notes 1-3 divisions before a chord, beat or bar line
     /// move onto it; a short gap after a note (at most `min(6, max(3, beat / 4))` divisions) is absorbed
     /// into a longer, simpler value, marked staccato when the note sounded under 55% of it.
     static func tidyMicroRests(_ records: inout [MSV: [ChordRecord]], _ graces: inout [MSV: GraceOnsets], layout: MeasureLayout,
-                               pedalDivs: [(Int, Int)] = []) {
+                               pedalDivs: [(Int, Int)] = [], blockedCrossBar: Set<Int> = []) {
         // Phase 1: snap grace notes.
         for m in layout.firstMeasure...layout.lastMeasure {
             let mLen = layout.length(m)
@@ -1317,7 +1317,7 @@ enum MusicXMLWriter {
                         if 0 < nextOn - gOn && nextOn - gOn <= 3 { move(to: nextOn) }
                     } else {
                         let nextKey = MSV(measure: m + 1, staff: key.staff, voice: key.voice)
-                        if 0 < mLen - gOn && mLen - gOn <= 2 && m < layout.lastMeasure,
+                        if !blockedCrossBar.contains(m), 0 < mLen - gOn && mLen - gOn <= 2 && m < layout.lastMeasure,
                            let nextRecs = records[nextKey], !nextRecs.isEmpty, nextRecs[0].onset == 0 {
                             let moved = graces[key]!.removeValue(forKey: gOn)!
                             graces[nextKey, default: [:]][0, default: []] += moved
@@ -1519,7 +1519,7 @@ enum MusicXMLWriter {
     }
 
     /// The legacy `BeatGrid.beat_to_sec` (`_beat_to_sec_for_grid` on the grid `score_piece_m2` returns).
-    private static func legacyBeatToSec(_ grid: BeatGrid, _ beatPos: Double) -> Double {
+    static func legacyBeatToSec(_ grid: BeatGrid, _ beatPos: Double) -> Double {
         let beats = grid.beatsSec
         let n = beats.count
         if n == 0 { return beatPos * (60.0 / pyMax(grid.tempoBPMMedian, 1e-3)) }
@@ -2072,10 +2072,16 @@ enum MusicXMLWriter {
         var graces: [MSV: GraceOnsets]
         /// Merged sustain-pedal intervals in layout divisions.
         var pedals: [(Int, Int)]
+        /// The repeats found (`detect_repeats=True`), `.none` when not asked for or none found.
+        var repeats: ScoreRepeats.Map = .none
     }
 
+    /// `detectRepeats` finds repeated sections (`detect_repeats=True`): the records are tidied
+    /// without moving grace notes across the bar lines where a repeat or ending starts or ends.
+    /// `keepRepeat` (the app's, not upstream's) can refuse a repeat found, before anything is laid out by it.
     static func printedRecords(_ result: ScoreResult, tidy: Bool = true, detectArpeggios: Bool = true,
-                               simplify: ScoreSimplify.Config? = nil) -> PrintedRecords {
+                               simplify: ScoreSimplify.Config? = nil, detectRepeats: Bool = false,
+                               keepRepeat: (@Sendable (ScoreRepeats.Section) -> Bool)? = nil) -> PrintedRecords {
         let (work, dirs, gids) = arpeggioWork(result, detectArpeggios: detectArpeggios, simplify: simplify)
         let layout = buildLayout(work)
         var records = chordRecords(splitNotes(work, layout: layout, arpeggiateByIndex: dirs, arpeggiateGroupByIndex: gids),
@@ -2099,32 +2105,72 @@ enum MusicXMLWriter {
                 merged.append((on, off))
             }
         }
-        if tidy { tidyMicroRests(&records, &graces, layout: layout, pedalDivs: merged) }
+        var repeats = ScoreRepeats.Map.none
+        var blockedCrossBar: Set<Int> = []
+        if detectRepeats {
+            repeats = ScoreRepeats.detect(work, layout: layout, arpeggiateByIndex: dirs, keep: keepRepeat)
+            for rep in repeats.repeats {
+                let s = rep.section
+                blockedCrossBar.formUnion([s.pass1.lowerBound - 1, s.pass1.upperBound, s.pass2.lowerBound - 1, s.pass2.upperBound])
+                for v in [s.volta1, s.volta2].compactMap({ $0 }) { blockedCrossBar.formUnion([v.lowerBound - 1, v.upperBound]) }
+            }
+        }
+        if tidy { tidyMicroRests(&records, &graces, layout: layout, pedalDivs: merged, blockedCrossBar: blockedCrossBar) }
         relocateGraceNotesInsideHeldNotes(records, &graces, layout: layout)
-        return PrintedRecords(result: work, layout: layout, records: records, graces: graces, pedals: merged)
+        return PrintedRecords(result: work, layout: layout, records: records, graces: graces, pedals: merged, repeats: repeats)
     }
 
     /// The score `build_musicxml_tree` lays out before accidentals and emission: printed records,
     /// clefs, keys (with same-chord augmented unisons respelled), dynamics, hairpins and octave brackets.
+    /// With repeats folded, the measures printed (`layout`, `records`, `graces`, numbered 1... as
+    /// printed) are the kept ones of `printed` (the unfolded score).
     struct ScorePlan {
         var printed: PrintedRecords
-        var resolvedClefs: [Int: [ClefSegment]]
+        /// The printed measures: `printed`'s, or the folded ones.
+        var layout: MeasureLayout
+        var records: [MSV: [ChordRecord]]
+        var graces: [MSV: GraceOnsets]
         var keyByMeasure: [Int: (fifths: Int, mode: String)]
         var clefByMeasure: [Int: (Clef, Clef)]
+        var tempoByMeasure: [Int: Double]
+        /// Sustain pedal marks per printed measure (offset in the measure, "start" / "stop").
+        var pedalEvents: [Int: [(Int, String)]]
         var dynamics: [ScoreDynamics.DynamicEvent]
         var wedges: [ScoreDynamics.WedgeEvent]
         var ottava: [ScoreOttava.Span]
         /// "arp." cues (measure, onset, staff) for rolls across voices, whose `<arpeggiate>` marks
         /// `reconcileArpeggios` has taken off the records.
         var arpeggioText: [(Int, Int, Int)]
+        /// Repeat and ending bar lines by printed measure (empty unless folded).
+        var leftBarlines: [Int: Barline] = [:]
+        var rightBarlines: [Int: Barline] = [:]
+        /// `repeat_clef_reset_src`: a measure the music returns to (a repeat's start, a second
+        /// ending) and the measure played before it, whose clefs it restates if they differ.
+        var clefResetSource: [Int: Int] = [:]
+        /// The unfolded measure each printed measure shows (identity unless folded).
+        var unfoldedMeasure: [Int: Int] = [:]
+    }
+
+    /// A `<barline>`: bar style, ending (number, type) and repeat direction.
+    struct Barline: Equatable {
+        var style: String?
+        var ending: (number: String, type: String)?
+        var repeatDirection: String?
+
+        static func == (a: Barline, b: Barline) -> Bool {
+            a.style == b.style && a.ending?.number == b.ending?.number && a.ending?.type == b.ending?.type
+                && a.repeatDirection == b.repeatDirection
+        }
     }
 
     static func plan(_ input: ScoreResult, clefSegments explicitClefs: [Int: [ClefSegment]] = [:], autoClefs: Bool = true,
-                     tidyMicroRests tidy: Bool = true, simplify: ScoreSimplify.Config? = nil) -> ScorePlan {
-        plan(printedRecords(input, tidy: tidy, simplify: simplify), clefSegments: explicitClefs, autoClefs: autoClefs)
+                     tidyMicroRests tidy: Bool = true, simplify: ScoreSimplify.Config? = nil, detectRepeats: Bool = false) -> ScorePlan {
+        plan(printedRecords(input, tidy: tidy, simplify: simplify, detectRepeats: detectRepeats), clefSegments: explicitClefs,
+             autoClefs: autoClefs)
     }
 
     static func plan(_ printed: PrintedRecords, clefSegments explicitClefs: [Int: [ClefSegment]], autoClefs: Bool) -> ScorePlan {
+        if printed.repeats.isFolded { return foldedPlan(printed, clefSegments: explicitClefs, autoClefs: autoClefs) }
         let result = printed.result
         let layout = printed.layout
         let firstM = layout.firstMeasure, lastM = layout.lastMeasure
@@ -2152,40 +2198,6 @@ enum MusicXMLWriter {
                                 Clef.forBar(bar, default: .bass, segments: resolvedClefs[2]!))
         }
         fixChordAugmentedUnisons(printed.records, keyByMeasure: keyByMeasure, graces: printed.graces)
-        let (dynamics, wedges) = ScoreDynamics.estimate(result.notes, layout: layout)
-        let ottava = ScoreOttava.estimate(reconciledQNotes(printed.records, printed.graces, layout: layout),
-                                          clefSegments: resolvedClefs, layout: layout)
-        // The last changes to the records (classes, shared with the plan): after this the plan is final
-        // and `buildTree(_:)` only reads it, so a plan can be written more than once.
-        assignAccidentals(printed.records, layout: layout, keyByMeasure: keyByMeasure, graces: printed.graces, ottavaSpans: ottava)
-        let arpeggioText = reconcileArpeggios(printed.records)
-        return ScorePlan(printed: printed, resolvedClefs: resolvedClefs, keyByMeasure: keyByMeasure, clefByMeasure: clefByMeasure,
-                         dynamics: dynamics, wedges: wedges, ottava: ottava, arpeggioText: arpeggioText)
-    }
-
-    /// `build_musicxml_tree(result, auto_clefs, detect_repeats=False, tidy_micro_rests)` with dynamics,
-    /// octave brackets and rolled chords. `clefSegments` plays the part of `metadata["clef_segments"]`
-    /// (already validated); staves without an explicit entry get estimated (or default) clefs.
-    static func buildTree(_ input: ScoreResult, clefSegments explicitClefs: [Int: [ClefSegment]] = [:],
-                          autoClefs: Bool = true, tidyMicroRests tidy: Bool = true, simplify: ScoreSimplify.Mode? = nil) -> XMLNode {
-        buildTree(plan(input, clefSegments: explicitClefs, autoClefs: autoClefs, tidyMicroRests: tidy,
-                       simplify: simplify.map(ScoreSimplify.Config.preset)))
-    }
-
-    static func buildTree(_ plan: ScorePlan) -> XMLNode {
-        let printed = plan.printed
-        let result = printed.result
-        let layout = printed.layout
-        let records = printed.records
-        let graces = printed.graces
-        let firstM = layout.firstMeasure, lastM = layout.lastMeasure
-        let keyByMeasure = plan.keyByMeasure
-        let clefByMeasure = plan.clefByMeasure
-        let (dynamics, wedges, ottava) = (plan.dynamics, plan.wedges, plan.ottava)
-        let tempoByMeasure = resolveTempoByMeasure(result, layout: layout)
-        var qpbByMeasure: [Int: Double] = [:]
-        for m in firstM...lastM { qpbByMeasure[m] = layout.tempoQPB(for: m) }
-
         var pedalEvents: [Int: [(Int, String)]] = [:]
         for (on, off) in printed.pedals {
             let (mOn, relOn) = layout.measureAndOffset(on)
@@ -2193,6 +2205,319 @@ enum MusicXMLWriter {
             pedalEvents[mOn, default: []].append((relOn, "start"))
             pedalEvents[mOff, default: []].append((relOff, "stop"))
         }
+        let (dynamics, wedges) = ScoreDynamics.estimate(result.notes, layout: layout)
+        let ottava = ScoreOttava.estimate(reconciledQNotes(printed.records, printed.graces, layout: layout),
+                                          clefSegments: resolvedClefs, layout: layout)
+        // The last changes to the records (classes, shared with the plan): after this the plan is final
+        // and `buildTree(_:)` only reads it, so a plan can be written more than once.
+        assignAccidentals(printed.records, layout: layout, keyByMeasure: keyByMeasure, graces: printed.graces, ottavaSpans: ottava)
+        let arpeggioText = reconcileArpeggios(printed.records)
+        return ScorePlan(printed: printed, layout: layout, records: printed.records, graces: printed.graces,
+                         keyByMeasure: keyByMeasure, clefByMeasure: clefByMeasure,
+                         tempoByMeasure: resolveTempoByMeasure(result, layout: layout), pedalEvents: pedalEvents,
+                         dynamics: dynamics, wedges: wedges, ottava: ottava, arpeggioText: arpeggioText,
+                         unfoldedMeasure: Dictionary(uniqueKeysWithValues: (firstM...lastM).map { ($0, $0) }))
+    }
+
+    /// `_split_intervals_at_boundaries`.
+    static func splitIntervals(_ intervals: [(Int, Int)], at boundaries: [Int]) -> [(Int, Int)] {
+        if intervals.isEmpty || boundaries.isEmpty { return intervals }
+        var out: [(Int, Int)] = []
+        for (s, e) in intervals {
+            var cur = s
+            for b in boundaries {
+                if b <= cur { continue }
+                if b >= e { break }
+                out.append((cur, b))
+                cur = b
+            }
+            if cur < e { out.append((cur, e)) }
+        }
+        return out
+    }
+
+    /// `_clef_segments_from_by_measure`.
+    static func clefSegments(byMeasure: [Int: (Clef, Clef)], firstMeasure: Int, lastMeasure: Int) -> [Int: [ClefSegment]] {
+        let nBars = max(1, lastMeasure)
+        var out: [Int: [ClefSegment]] = [:]
+        for staff in [1, 2] {
+            let fallback = Clef.defaultClef(staff: staff)
+            func pick(_ c: (Clef, Clef)) -> Clef { staff == 1 ? c.0 : c.1 }
+            let barClefs: [Clef] = (0..<nBars).map { b in
+                if let c = byMeasure[b + 1] { return pick(c) }
+                if b == 0, let c = byMeasure[0] { return pick(c) }
+                return fallback
+            }
+            var segments: [ClefSegment] = []
+            var runStart = 0
+            var runClef = barClefs[0]
+            for b in 1..<max(1, nBars) where barClefs[b] != runClef {
+                segments.append(ClefSegment(startBar: runStart, endBar: b, clef: runClef))
+                runStart = b
+                runClef = barClefs[b]
+            }
+            segments.append(ClefSegment(startBar: runStart, endBar: nBars, clef: runClef))
+            out[staff] = segments
+        }
+        return out
+    }
+
+    /// The `is_folded` branch of `build_musicxml_tree`: each repeat's first pass and its endings
+    /// are printed once, between repeat signs, and its second pass is left out. Ties across a seam
+    /// are cut, pedal marks split at every repeat and ending boundary, dynamics estimated on the
+    /// unfolded score (not across those boundaries) and restated where the printed order differs
+    /// from the played one, hairpins kept only within contiguous measures, and octave brackets
+    /// kept inside one printed run.
+    static func foldedPlan(_ printed: PrintedRecords, clefSegments explicitClefs: [Int: [ClefSegment]], autoClefs: Bool) -> ScorePlan {
+        let result = printed.result
+        let unfolded = printed.layout
+        let uFirst = unfolded.firstMeasure, uLast = unfolded.lastMeasure
+        let totalPieceDivs = unfolded.totalDivs
+        let reps = printed.repeats.repeats.sorted { $0.section.pass1.lowerBound < $1.section.pass1.lowerBound }
+        var repByStart: [Int: ScoreRepeats.Section] = [:]
+        for r in reps { repByStart[r.section.pass1.lowerBound] = r.section }
+
+        var keptPairs: [(v: Int, u: Int)] = []
+        var uToV: [Int: Int] = [:]
+        var dropped: Set<Int> = []
+        var boundaryDivs: Set<Int> = []
+        var visualSpecs: [(body: ClosedRange<Int>, v1: ClosedRange<Int>?, v2: ClosedRange<Int>?)] = []
+        if uFirst == 0 {
+            keptPairs.append((0, 0))
+            uToV[0] = 0
+        }
+        var nextVisual = 1
+        var um = 1
+        while um <= uLast {
+            guard let rep = repByStart[um] else {
+                keptPairs.append((nextVisual, um))
+                uToV[um] = nextVisual
+                nextVisual += 1
+                um += 1
+                continue
+            }
+            for d in rep.pass2 { dropped.insert(d) }
+            boundaryDivs.formUnion([unfolded.starts[rep.pass1.lowerBound]!, unfolded.ends[rep.pass1.upperBound]!,
+                                    unfolded.starts[rep.pass2.lowerBound]!, unfolded.ends[rep.pass2.upperBound]!])
+            for v in [rep.volta1, rep.volta2].compactMap({ $0 }) {
+                boundaryDivs.formUnion([unfolded.starts[v.lowerBound]!, unfolded.ends[v.upperBound]!])
+            }
+            func keep(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
+                let first = nextVisual
+                for k in range {
+                    keptPairs.append((nextVisual, k))
+                    uToV[k] = nextVisual
+                    nextVisual += 1
+                }
+                return first...(nextVisual - 1)
+            }
+            let body = keep(rep.pass1)
+            let v1 = rep.volta1.map(keep)
+            let v2 = rep.volta2.map(keep)
+            visualSpecs.append((body, v1, v2))
+            um = (rep.volta2?.upperBound ?? rep.pass2.upperBound) + 1
+        }
+
+        // The printed measures, end to end.
+        var layout = MeasureLayout(firstMeasure: keptPairs[0].v, lastMeasure: keptPairs[keptPairs.count - 1].v, starts: [:], ends: [:],
+                                   timeSignatures: [:], totalDivs: 0, pickupPhaseDiv: unfolded.pickupPhaseDiv)
+        var cur = 0
+        for (v, u) in keptPairs {
+            let len = unfolded.length(u)
+            layout.starts[v] = cur
+            layout.ends[v] = cur + len
+            layout.timeSignatures[v] = unfolded.timeSignatures[u]!
+            layout.beatDivs[v] = unfolded.beatDivs(for: u)
+            layout.tempoQPB[v] = unfolded.tempoQPB(for: u)
+            layout.gridQPB[v] = unfolded.gridQPB(for: u)
+            cur += len
+        }
+        layout.totalDivs = cur
+        let firstM = layout.firstMeasure, lastM = layout.lastMeasure
+
+        var left: [Int: Barline] = [:], right: [Int: Barline] = [:]
+        var resetSource: [Int: Int] = [:]
+        for spec in visualSpecs {
+            left[spec.body.lowerBound] = Barline(style: "heavy-light", ending: nil, repeatDirection: "forward")
+            if let v1 = spec.v1 {
+                left[v1.lowerBound] = Barline(style: nil, ending: ("1", "start"), repeatDirection: nil)
+                right[v1.upperBound] = Barline(style: "light-heavy", ending: ("1", "stop"), repeatDirection: "backward")
+                resetSource[spec.body.lowerBound] = v1.upperBound
+                if let v2 = spec.v2 {
+                    left[v2.lowerBound] = Barline(style: nil, ending: ("2", "start"), repeatDirection: nil)
+                    right[v2.upperBound] = v2.upperBound == lastM
+                        ? Barline(style: "light-heavy", ending: ("2", "stop"), repeatDirection: nil)
+                        : Barline(style: nil, ending: ("2", "discontinue"), repeatDirection: nil)
+                    resetSource[v2.lowerBound] = spec.body.upperBound
+                }
+            } else {
+                right[spec.body.upperBound] = Barline(style: "light-heavy", ending: nil, repeatDirection: "backward")
+                resetSource[spec.body.lowerBound] = spec.body.upperBound
+            }
+        }
+
+        // Records and grace notes of the kept measures; no tie across a seam.
+        var prevU: [Int: Int?] = [:], nextU: [Int: Int?] = [:]
+        for (i, pair) in keptPairs.enumerated() {
+            prevU[pair.v] = i > 0 ? keptPairs[i - 1].u : nil
+            nextU[pair.v] = i + 1 < keptPairs.count ? keptPairs[i + 1].u : nil
+        }
+        var records: [MSV: [ChordRecord]] = [:]
+        for (key, recs) in printed.records {
+            guard let v = uToV[key.measure] else { continue }
+            let mLen = layout.length(v)
+            let before = prevU[v]! == nil || prevU[v]! != key.measure - 1
+            let after = nextU[v]! == nil || nextU[v]! != key.measure + 1
+            if before || after {
+                for r in recs {
+                    if before && r.onset == 0 {
+                        for seg in r.notes where seg.tieStop {
+                            seg.tieStop = false
+                            seg.arpeggiateDir = nil
+                            seg.arpeggiateGroupID = nil
+                        }
+                    }
+                    if after && r.onset + r.duration == mLen {
+                        for seg in r.notes { seg.tieStart = false }
+                    }
+                }
+            }
+            records[MSV(measure: v, staff: key.staff, voice: key.voice)] = recs
+        }
+        var graces: [MSV: GraceOnsets] = [:]
+        for (key, gmap) in printed.graces {
+            if let v = uToV[key.measure] { graces[MSV(measure: v, staff: key.staff, voice: key.voice)] = gmap }
+        }
+
+        var autoClefSegments: [Int: [ClefSegment]]?
+        if autoClefs && explicitClefs.count < 2 {
+            autoClefSegments = estimateClefSegments(layout: layout, records: records)
+        }
+        let unfoldedTempo = resolveTempoByMeasure(result, layout: unfolded)
+        var tempoByMeasure: [Int: Double] = [:]
+        var keyByMeasure: [Int: (fifths: Int, mode: String)] = [:]
+        var clefByMeasure: [Int: (Clef, Clef)] = [:]
+        var unfoldedMeasure: [Int: Int] = [:]
+        for (v, u) in keptPairs {
+            let uBar = max(0, u - 1), vBar = max(0, v - 1)
+            tempoByMeasure[v] = unfoldedTempo[u]!
+            keyByMeasure[v] = key(forBar: uBar, defaultFifths: result.keyFifths, defaultMode: result.keyMode, segments: result.keySegments)
+            func clef(_ staff: Int) -> Clef {
+                if let explicit = explicitClefs[staff] { return Clef.forBar(uBar, default: Clef.defaultClef(staff: staff), segments: explicit) }
+                if let auto = autoClefSegments { return Clef.forBar(vBar, default: Clef.defaultClef(staff: staff), segments: auto[staff]!) }
+                return Clef.defaultClef(staff: staff)
+            }
+            clefByMeasure[v] = (clef(1), clef(2))
+            unfoldedMeasure[v] = u
+        }
+        fixChordAugmentedUnisons(records, keyByMeasure: keyByMeasure, graces: graces)
+
+        // Pedal marks split at every repeat and ending boundary; none in a dropped pass.
+        let sortedBoundaries = boundaryDivs.filter { 0 < $0 && $0 < totalPieceDivs }.sorted()
+        var pedalEvents: [Int: [(Int, String)]] = [:]
+        for (on, off) in splitIntervals(printed.pedals, at: sortedBoundaries) where off > on {
+            let (uOn, relOn) = unfolded.measureAndOffset(on)
+            if dropped.contains(uOn) { continue }
+            let (uOff, relOffMinus1) = unfolded.measureAndOffset(off - 1)
+            if dropped.contains(uOff) { continue }
+            guard let vOn = uToV[uOn], let vOff = uToV[uOff] else { continue }
+            pedalEvents[vOn, default: []].append((relOn, "start"))
+            pedalEvents[vOff, default: []].append((relOffMinus1 + 1, "stop"))
+        }
+
+        var visualBlocked: Set<Int> = []
+        for v in left.keys where layout.starts[v]! > layout.starts[firstM]! { visualBlocked.insert(layout.starts[v]!) }
+        for v in right.keys where layout.ends[v]! < layout.totalDivs { visualBlocked.insert(layout.ends[v]!) }
+        for (v, u) in keptPairs {
+            if let p = prevU[v], let p, p != u - 1 { visualBlocked.insert(layout.starts[v]!) }
+        }
+        let ottavaClefs = clefSegments(byMeasure: clefByMeasure, firstMeasure: firstM, lastMeasure: lastM)
+
+        // Dynamics on the unfolded score, then on the printed measures.
+        let (unfoldedDynamics, unfoldedWedges) = ScoreDynamics.estimate(result.notes, layout: unfolded, blockedBoundaryDivs: sortedBoundaries)
+        var dynamicsByMeasure: [Int: [ScoreDynamics.DynamicEvent]] = [:]
+        for d in unfoldedDynamics { dynamicsByMeasure[d.measure, default: []].append(d) }
+        var entryMarking: [Int: String?] = [:], exitMarking: [Int: String?] = [:]
+        var marking: String?
+        for u in uFirst...uLast {
+            entryMarking[u] = marking
+            for d in stableSorted(dynamicsByMeasure[u] ?? [], by: { $0.onsetDiv < $1.onsetDiv }) { marking = d.marking }
+            exitMarking[u] = marking
+        }
+        var keptU: [Int: Int] = [:]
+        for (v, u) in keptPairs { keptU[v] = u }
+        var dynamics: [ScoreDynamics.DynamicEvent] = []
+        for d in unfoldedDynamics {
+            if let v = uToV[d.measure] {
+                dynamics.append(ScoreDynamics.DynamicEvent(measure: v, onsetDiv: d.onsetDiv, staff: d.staff, marking: d.marking))
+            }
+        }
+        var keptDynamics: [Int: [ScoreDynamics.DynamicEvent]] = [:]
+        for d in dynamics { keptDynamics[d.measure, default: []].append(d) }
+        var activeMarking: String?
+        for (v, u) in keptPairs {
+            let p = prevU[v]!
+            let seamBefore = (p == nil && u > uFirst) || (p != nil && p! != u - 1)
+            var events = stableSorted(keptDynamics[v] ?? [], by: { $0.onsetDiv < $1.onsetDiv })
+            let hasStart = events.contains { $0.onsetDiv == 0 }
+            let desired = entryMarking[u] ?? nil
+            var restate = false
+            if !hasStart, let desired {
+                if seamBefore && activeMarking != desired {
+                    restate = true
+                } else if let src = resetSource[v], let uSrc = keptU[src], let exit = exitMarking[uSrc] ?? nil, desired != exit {
+                    restate = true
+                }
+            }
+            if restate, let desired {
+                let event = ScoreDynamics.DynamicEvent(measure: v, onsetDiv: 0, staff: 1, marking: desired)
+                dynamics.append(event)
+                events.insert(event, at: 0)
+            }
+            for e in events { activeMarking = e.marking }
+        }
+        var wedges: [ScoreDynamics.WedgeEvent] = []
+        for w in unfoldedWedges {
+            guard let vs = uToV[w.startMeasure], let ve = uToV[w.endMeasure], vs <= ve else { continue }
+            if (vs..<ve).allSatisfy({ keptU[$0 + 1] == (keptU[$0] ?? -999) + 1 }) {
+                wedges.append(ScoreDynamics.WedgeEvent(startMeasure: vs, startDiv: w.startDiv, endMeasure: ve, endDiv: w.endDiv, kind: w.kind))
+            }
+        }
+
+        let blockedList = visualBlocked.sorted()
+        let ottava = ScoreOttava.estimate(reconciledQNotes(records, graces, layout: layout, blockedBoundaryDivs: visualBlocked),
+                                          clefSegments: ottavaClefs, layout: layout, blockedBoundaryDivs: blockedList)
+        assignAccidentals(records, layout: layout, keyByMeasure: keyByMeasure, graces: graces, ottavaSpans: ottava)
+        let arpeggioText = reconcileArpeggios(records)
+        return ScorePlan(printed: printed, layout: layout, records: records, graces: graces, keyByMeasure: keyByMeasure,
+                         clefByMeasure: clefByMeasure, tempoByMeasure: tempoByMeasure, pedalEvents: pedalEvents,
+                         dynamics: dynamics, wedges: wedges, ottava: ottava, arpeggioText: arpeggioText,
+                         leftBarlines: left, rightBarlines: right, clefResetSource: resetSource, unfoldedMeasure: unfoldedMeasure)
+    }
+
+    /// `build_musicxml_tree(result, auto_clefs, detect_repeats=False, tidy_micro_rests)` with dynamics,
+    /// octave brackets and rolled chords. `clefSegments` plays the part of `metadata["clef_segments"]`
+    /// (already validated); staves without an explicit entry get estimated (or default) clefs.
+    static func buildTree(_ input: ScoreResult, clefSegments explicitClefs: [Int: [ClefSegment]] = [:],
+                          autoClefs: Bool = true, tidyMicroRests tidy: Bool = true, simplify: ScoreSimplify.Mode? = nil,
+                          detectRepeats: Bool = false) -> XMLNode {
+        buildTree(plan(input, clefSegments: explicitClefs, autoClefs: autoClefs, tidyMicroRests: tidy,
+                       simplify: simplify.map(ScoreSimplify.Config.preset), detectRepeats: detectRepeats))
+    }
+
+    static func buildTree(_ plan: ScorePlan) -> XMLNode {
+        let result = plan.printed.result
+        let layout = plan.layout
+        let records = plan.records
+        let graces = plan.graces
+        let firstM = layout.firstMeasure, lastM = layout.lastMeasure
+        let keyByMeasure = plan.keyByMeasure
+        let clefByMeasure = plan.clefByMeasure
+        let (dynamics, wedges, ottava) = (plan.dynamics, plan.wedges, plan.ottava)
+        let tempoByMeasure = plan.tempoByMeasure
+        var qpbByMeasure: [Int: Double] = [:]
+        for m in firstM...lastM { qpbByMeasure[m] = layout.tempoQPB(for: m) }
+        let pedalEvents = plan.pedalEvents
 
         let arpeggioText = plan.arpeggioText
         let schedule = scheduleDirections(layout: layout, records: records, graces: graces,
@@ -2250,6 +2575,7 @@ enum MusicXMLWriter {
             var attrs = [("number", String(m))]
             if m == 0 || mLen != max(1, divs(ts.quartersPerBar)) { attrs.append(("implicit", "yes")) }
             let mEl = part.add("measure", attrs)
+            if let barline = plan.leftBarlines[m] { appendBarline(mEl, location: "left", barline) }
 
             if m == firstM {
                 let a = mEl.add("attributes")
@@ -2267,13 +2593,19 @@ enum MusicXMLWriter {
             } else {
                 // A change of mode alone is written only at the edge of a pinned key, so the
                 // automatic score is unchanged.
+                // (Bars of the recording: with repeats folded, of the measures shown here and before.)
                 func isPinned(_ bar: Int) -> Bool { result.pinnedKeys.contains { $0.startBar <= bar && bar < $0.endBar } }
-                let modeChanged = prevMode != nil && mode != prevMode! && (isPinned(max(0, m - 1)) || isPinned(max(0, m - 2)))
+                let shown = plan.unfoldedMeasure[m] ?? m, before = plan.unfoldedMeasure[m - 1] ?? (m - 1)
+                let modeChanged = prevMode != nil && mode != prevMode! && (isPinned(max(0, shown - 1)) || isPinned(max(0, before - 1)))
                 let keyChanged = prevFifths != nil && fifths != prevFifths! || modeChanged
                 let tsChanged = prevTS != nil && (ts.numerator != prevTS!.numerator || ts.denominator != prevTS!.denominator)
+                // A measure the music returns to restates the clefs it is played with after the jump.
+                let resetClefs = plan.clefResetSource[m].flatMap { clefByMeasure[$0] }
                 var changedClefs: [(Int, Clef)] = []
                 if let prevClefs, clef1 != prevClefs.0 { changedClefs.append((1, clef1)) }
+                else if let resetClefs, clef1 != resetClefs.0 { changedClefs.append((1, clef1)) }
                 if let prevClefs, clef2 != prevClefs.1 { changedClefs.append((2, clef2)) }
+                else if let resetClefs, clef2 != resetClefs.1 { changedClefs.append((2, clef2)) }
                 if keyChanged || tsChanged || !changedClefs.isEmpty {
                     let a = mEl.add("attributes")
                     if keyChanged {
@@ -2422,8 +2754,17 @@ enum MusicXMLWriter {
                 }
                 flush { _ in true }
             }
+            if let barline = plan.rightBarlines[m] { appendBarline(mEl, location: "right", barline) }
         }
         return root
+    }
+
+    /// `_emit_barline`: `<bar-style>`, `<ending>`, `<repeat>` in that order.
+    static func appendBarline(_ parent: XMLNode, location: String, _ barline: Barline) {
+        let bl = parent.add("barline", [("location", location)])
+        if let style = barline.style { bl.add("bar-style", text: style) }
+        if let ending = barline.ending { bl.add("ending", [("number", ending.number), ("type", ending.type)]) }
+        if let direction = barline.repeatDirection { bl.add("repeat", [("direction", direction)]) }
     }
 
     static let header = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -2431,17 +2772,17 @@ enum MusicXMLWriter {
         + "\"http://www.musicxml.org/dtds/partwise.dtd\">\n"
 
     /// The complete `.musicxml` document (declaration, DOCTYPE, body, trailing newline), clefs estimated.
-    static func document(for result: ScoreResult, simplify: ScoreSimplify.Mode? = nil) -> String {
-        header + buildTree(result, simplify: simplify).serialized() + "\n"
+    static func document(for result: ScoreResult, simplify: ScoreSimplify.Mode? = nil, detectRepeats: Bool = false) -> String {
+        header + buildTree(result, simplify: simplify, detectRepeats: detectRepeats).serialized() + "\n"
     }
 
     /// The document with explicit per-staff clefs (`metadata["clef_segments"]`, e.g. from a correction UI).
     /// Staves missing from `clefSegments` get estimated clefs (or the default treble/bass with
     /// `autoClefs: false`). Throws `ClefSegmentError` if a staff's segments are invalid.
     static func document(for result: ScoreResult, clefSegments: [Int: [ClefSegment]]?, autoClefs: Bool = true,
-                         simplify: ScoreSimplify.Mode? = nil) throws -> String {
+                         simplify: ScoreSimplify.Mode? = nil, detectRepeats: Bool = false) throws -> String {
         // Validated against the printed (rolled-chord-snapped, simplified) layout, as `build_musicxml_tree` does.
-        try document(printed: printedRecords(result, simplify: simplify.map(ScoreSimplify.Config.preset)),
+        try document(printed: printedRecords(result, simplify: simplify.map(ScoreSimplify.Config.preset), detectRepeats: detectRepeats),
                      clefSegments: clefSegments, autoClefs: autoClefs)
     }
 

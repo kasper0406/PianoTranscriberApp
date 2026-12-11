@@ -11,7 +11,7 @@ import SwiftUI
 enum RollBarLines {
     /// A bar's number, with its time signature after it where that changes ("23  3/4").
     static func label(_ bar: ScoreBar, showsTimeSignature: Bool, size: CGFloat) -> Text {
-        let number = Text(verbatim: "\(bar.number)").font(.system(size: size, weight: .semibold).monospacedDigit())
+        let number = Text(verbatim: "\(bar.printedNumber)").font(.system(size: size, weight: .semibold).monospacedDigit())
         guard showsTimeSignature else { return number }
         let signature = Text(verbatim: bar.timeSignatureLabel).font(.system(size: size * 0.9, weight: .regular))
         return Text("\(number)  \(signature)")
@@ -27,7 +27,7 @@ enum RollBarLines {
     }
 
     static func isNumbered(_ bar: ScoreBar, stride: Int) -> Bool {
-        !bar.isPickup && (bar.number == 1 || bar.number % stride == 0)
+        !bar.isPickup && (bar.printedNumber == 1 || bar.printedNumber % stride == 0)
     }
 
     /// The median length in seconds of the (up to 9) full bars around bar `index`, so one short

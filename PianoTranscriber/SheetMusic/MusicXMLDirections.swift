@@ -733,7 +733,7 @@ extension MusicXMLWriter {
     /// `_build_reconciled_qnotes_for_layout`: the printed notes (tied continuations joined) and grace
     /// notes as quantized notes in layout divisions, for the octave-bracket estimator.
     static func reconciledQNotes(_ records: [MSV: [ChordRecord]], _ graces: [MSV: GraceOnsets],
-                                 layout: MeasureLayout) -> [QuantizedNote] {
+                                 layout: MeasureLayout, blockedBoundaryDivs: Set<Int> = []) -> [QuantizedNote] {
         let dpq = Double(divisionsPerQuarter)
         struct Key: Hashable { var group: Int, pitch: Int, staff: Int, voice: Int }
         var order: [Key] = []
@@ -746,7 +746,7 @@ extension MusicXMLWriter {
                     let gEnd = gOn + seg.durDiv
                     let k = Key(group: seg.tieGroupID, pitch: seg.pitch, staff: key.staff, voice: key.voice)
                     if grouped[k] == nil { order.append(k) }
-                    if seg.tieStop, let last = grouped[k]?.last, last.1 == gOn {
+                    if seg.tieStop, let last = grouped[k]?.last, last.1 == gOn, !blockedBoundaryDivs.contains(gOn) {
                         grouped[k]![grouped[k]!.count - 1].1 = gEnd
                     } else {
                         grouped[k, default: []].append((gOn, gEnd, seg))

@@ -136,7 +136,8 @@ final class SheetMusicModel {
     var canEdit: Bool { isSheetUpToDate && !isReadOnly }
 
     func renditionKey(for sheet: ScoredSheet) -> SheetRendition.Key {
-        SheetRendition.Key(notes: options.notes, title: title ?? sheet.result.title, composer: composer)
+        SheetRendition.Key(notes: options.notes, foldRepeats: options.foldRepeats, title: title ?? sheet.result.title,
+                           composer: composer)
     }
 
     var selected: ScoreSection? {
