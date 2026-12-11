@@ -89,6 +89,9 @@ private struct RenderState: ~Copyable {
     /// everything, pedals up), then `sustainBit` with a pedal position in the low 32 bits (Float
     /// bits). One word, so a seek's all-off and the pedal restored after it are taken together.
     let request = Atomic<UInt64>(0)
+    /// Main thread → audio thread: the volume of what is heard (Float bits), applied with the
+    /// voicing's gain from the next buffer, without the mixer's ramp.
+    let volumeBits = Atomic<UInt32>(Float(1).bitPattern)
     /// Render-clock ticks per frame, for the load.
     let ticksPerFrame: Double
 
@@ -387,6 +390,16 @@ final class ModelledPianoUnit: PTModelledPianoAudioUnitBase {
     /// voicing's, or its built-in instrument's if the preset was missing or refused.
     var gainDB: Float? { resources.gainDB }
 
+    /// How loud the piano is heard (0 ... 1), with the voicing's gain, from the next buffer: the
+    /// audio modes' volume, applied here rather than at the mixer, whose input volume ramps over
+    /// about 25 ms, so that a change of what is heard is complete when the output bus's cut ends.
+    var volume: Float {
+        get { Float(bitPattern: state.pointee.volumeBits.load(ordering: .relaxed)) }
+        // Released and acquired: a render that sees the new volume also sees the output bus's
+        // cut begun before it (`AudioManager.selectAudio`).
+        set { state.pointee.volumeBits.store(min(max(newValue, 0), 1).bitPattern, ordering: .releasing) }
+    }
+
     /// Releases the pedal and silences every string, before the next buffer's MIDI: what pause,
     /// seek and a new piece need. `PE_EVENT_ALL_OFF` is MIDI's all sound off (CC 120) with the
     /// pedals up as well; `sustain` is the pedal of the position played from, restored right
@@ -558,8 +571,9 @@ private enum PianoRenderer {
         // block there.
         state.pointee.blockPhase = batch.silencedAtEnd ? 0 : (phase + frameCount) % block
 
-        // The voicing's gain, after the engine (whose clipper it therefore never drives).
-        var gain = instrument.pointee.gain
+        // The voicing's gain, after the engine (whose clipper it therefore never drives), and the
+        // volume of what is heard.
+        var gain = instrument.pointee.gain * Float(bitPattern: state.pointee.volumeBits.load(ordering: .acquiring))
         if gain != 1 {
             vDSP_vsmul(left, 1, &gain, left, 1, vDSP_Length(frameCount))
             vDSP_vsmul(right, 1, &gain, right, 1, vDSP_Length(frameCount))

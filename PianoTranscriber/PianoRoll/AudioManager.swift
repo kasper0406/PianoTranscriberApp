@@ -82,8 +82,8 @@ protocol PlaybackTransport: AnyObject {
 /// The transport owns its discontinuities: everything that changes what the sources play
 /// (pause, seek, a change of what is heard) happens inside a cut of the output bus, which fades
 /// out what it had committed, plays nothing of the sources while they change, and starts afresh;
-/// and the two sources start together, the original audio at the host time the sequencer
-/// reports for its first beat.
+/// and the two sources start together: the sequencer a little ahead, the original audio at the
+/// host time the sequencer reports for the position started from, and the bus's cut ends there.
 @MainActor
 final class AudioManager: PlaybackEngine {
     /// The rate of the original audio's player, the mixer and the output bus: the piano engine's own.
@@ -162,7 +162,9 @@ final class AudioManager: PlaybackEngine {
 
     /// Sets what is heard. While playing, the change is a cut of the output bus: what was heard
     /// fades out, the bus starts afresh (without the gain reduction a loud piano passage needed),
-    /// and the new mix fades in.
+    /// and the new mix fades in. The piano's volume is applied in its unit from the next buffer,
+    /// so a loud piano is gone when the cut ends; the original audio's is the mixer's, which ramps
+    /// it over about 25 ms (fading the recording in or out, under the bus's ceiling).
     func selectAudio(_ audioSelector: AudioSelector) {
         self.audioSelector = audioSelector
         let (pianoVolume, originalVolume): (Float, Float) = switch audioSelector {
@@ -171,7 +173,7 @@ final class AudioManager: PlaybackEngine {
         case .mix: (0.6, 0.6)
         }
         cut(fadeIn: true) {
-            piano.volume = pianoVolume
+            pianoUnit.volume = pianoVolume
             player.volume = originalVolume
         }
     }
@@ -182,12 +184,16 @@ final class AudioManager: PlaybackEngine {
     /// Runs `change` inside a cut of the output bus (see `OutputLimiterUnit.beginCut()`): from the
     /// next buffer, what the bus had committed fades out over its 3 ms, and nothing the sources
     /// render while they change is played; then the bus plays them again from a fresh start,
-    /// faded in from their first sound if `fadeIn`.
+    /// faded in if `fadeIn`.
     private func cut(fadeIn: Bool, _ change: () throws -> Void) rethrows {
         limiterUnit.beginCut()
-        defer { limiterUnit.endCut(fadeIn: fadeIn) }
+        // A start still waiting for its host time (the sequencer in its lead) keeps waiting.
+        defer { limiterUnit.endCut(fadeIn: fadeIn, atHostTime: pendingStart > mach_absolute_time() ? pendingStart : 0) }
         try change()
     }
+
+    /// The host time the last start opens the output bus at (0: none).
+    private var pendingStart: UInt64 = 0
 
     /// Activates the playback audio session and starts the engine. The `.playback` category is
     /// not mixable, so this interrupts other apps' audio: `play()` calls it when the user starts
@@ -380,6 +386,7 @@ final class AudioManager: PlaybackEngine {
         midiData = data
         pedals = StandardMidiFile.mergedPedals(transcription.pedals)
         sequencer.currentPositionInSeconds = 0.0
+        startedAt = 0
         sequencer.prepareToPlay()
     }
 
@@ -399,6 +406,7 @@ final class AudioManager: PlaybackEngine {
         replaceSequencer()
         midiData = nil
         pedals = []
+        startedAt = 0
     }
 
     /// Starts both sources from the sequencer's current position, activating the audio session
@@ -416,27 +424,44 @@ final class AudioManager: PlaybackEngine {
         // pause() drops the scheduled original audio, so schedule it from the current position again.
         // Nothing has been staged since launch.
         guard let sequencer else { return }
-        let position = sequencer.currentPositionInSeconds
+        let position = playbackPosition
+        let from = sequencerStart(for: position)
         limiterUnit.beginCut()
-        // The sequencer only emits CC64 at pedal boundaries, so restore the state at the start position.
-        applyPedalState(at: position)
-        try startSources(sequencer, from: position)
+        // The sequencer only emits CC64 at pedal boundaries, so restore the state where it starts.
+        applyPedalState(at: from)
+        try startSources(sequencer, at: position, from: from)
         isPlaying = true
         startLoadMonitor()
     }
 
-    /// Starts both sources from `time` and ends the output bus's cut the caller began.
+    /// Where the sequencer starts for a start at `time`: when the original audio is aligned to the
+    /// piano, a little ahead of it (four I/O cycles and 10 ms, 50 ms at a 10 ms buffer), so that
+    /// once the sequencer is running there is still time to schedule the recording to start
+    /// exactly where the sequencer reaches `time`. What the sequencer plays before is not heard:
+    /// the output bus's cut lasts until then. (From the start of the piece there is nothing ahead,
+    /// and the two start a cycle or two in, about 25 ms.)
+    private func sequencerStart(for time: TimeInterval) -> TimeInterval {
+        guard originalAudioFile != nil, !engine.isInManualRenderingMode else { return time }
+        return max(0, time - (4 * audioSession.ioBufferDuration + 0.01))
+    }
+
+    /// Starts both sources so that `time` is heard from both at once, the sequencer from `from`
+    /// (`sequencerStart(for: time)`, whose pedal the caller has restored), and ends the output
+    /// bus's cut the caller began.
     ///
-    /// The two start together: the sequencer starts, and once it has rendered (a render cycle or
-    /// two) and so knows the host time of its first beat, the original audio is started at a host
-    /// time just ahead (given to the player as the matching frame of its render timeline), from
-    /// the matching place in the recording. This blocks the caller for that cycle or two (about
-    /// 20 ms at a 10 ms I/O buffer; at most 0.2 s, then the sources start unaligned). When the original audio is
-    /// heard, the cut ends at that time, so that both are heard from the same frame, faded in;
-    /// when only the piano is, the cut ends before the sequencer starts, and the piano is heard
-    /// from its first beat. (Rendering offline, host time means nothing: both start with the next
-    /// render.)
-    private func startSources(_ sequencer: AVAudioSequencer, from time: TimeInterval) throws {
+    /// The sequencer starts; once it has rendered (a render cycle or two), it knows the host time
+    /// at which it reaches `time`, and the original audio is scheduled to start then, from `time`
+    /// in the recording, given to the player as the matching frame of its render timeline. The
+    /// cut ends at that host time, on its frame, faded in. If that time has already passed (no
+    /// lead: the start of the piece), the recording starts a little later from the matching place,
+    /// and when it is heard the bus opens there too, so that the first 20-30 ms are not heard; the
+    /// piano alone is heard from its first beat. This blocks the caller for that cycle or two (about 20 ms at a 10 ms I/O buffer; at
+    /// most 0.4 s, after which the sources start unaligned). Rendering offline, host time means
+    /// nothing: both start with the next render, from `time`.
+    private func startSources(_ sequencer: AVAudioSequencer, at time: TimeInterval, from: TimeInterval) throws {
+        lastStartAlignment = nil
+        pendingStart = 0
+        startedAt = time
         guard originalAudioFile != nil, !engine.isInManualRenderingMode else {
             scheduleOriginalAudio(from: time)
             limiterUnit.endCut(fadeIn: originalIsHeard)
@@ -445,23 +470,27 @@ final class AudioManager: PlaybackEngine {
             return
         }
         let heard = originalIsHeard
+        // The piano alone, with no lead to hide: heard from its first beat, as it renders.
+        let openNow = !heard && from == time
+        if openNow { limiterUnit.endCut(fadeIn: false) }
         var liveAt: UInt64 = 0
-        if !heard {
-            limiterUnit.endCut(fadeIn: false)
-        }
         defer {
-            if heard { limiterUnit.endCut(fadeIn: true, atHostTime: liveAt) }
+            if !openNow { limiterUnit.endCut(fadeIn: true, atHostTime: liveAt) }
+            pendingStart = liveAt
         }
+        sequencer.currentPositionInSeconds = from
         player.stop()
         // A player that has never rendered has no timeline to start on by sample time: it plays
         // nothing for a cycle or two while the sequencer starts (and the bus is in its cut).
         let unrendered = player.lastRenderTime == nil
         if unrendered { player.play() }
-        let beat = sequencer.currentPositionInBeats
+        let firstBeat = sequencer.currentPositionInBeats
+        let beat = sequencer.beats(forSeconds: time)
         try sequencer.start()
-        guard let first = hostTime(of: beat, on: sequencer) else {
+        guard let target = hostTime(of: beat, startedAt: firstBeat, on: sequencer) else {
             ModelledPianoUnit.logger.error("The sequencer gave no host time for its start: the original audio starts unaligned")
-            scheduleOriginalAudio(from: time)
+            player.stop()
+            scheduleOriginalAudio(from: sequencer.currentPositionInSeconds)
             player.play()
             return
         }
@@ -470,11 +499,13 @@ final class AudioManager: PlaybackEngine {
             while player.lastRenderTime == nil, Date() < deadline { usleep(500) }
             player.stop()
         }
-        // Ahead of now by two I/O cycles and a little, so that the player can still start there.
+        // No earlier than two I/O cycles and a little from now, so that the player can still start
+        // there: later than `target` only without a lead (from the start of the piece) or if this
+        // thread was held up for longer than the lead.
         let now = mach_absolute_time()
         let ahead = UInt64((2 * audioSession.ioBufferDuration + 0.005) / Self.secondsPerTick)
-        let start = max(first, now + ahead)
-        scheduleOriginalAudio(from: time + Double(start - first) * Self.secondsPerTick)
+        let start = max(target, now + ahead)
+        scheduleOriginalAudio(from: time + Double(start - target) * Self.secondsPerTick)
         // As a sample time of the player's node, from its last render: a start given as a host
         // time (or on a player that has not rendered) was measured to begin 330 to 380 frames late,
         // one given as a sample time begins on its frame.
@@ -484,16 +515,18 @@ final class AudioManager: PlaybackEngine {
         } else {
             player.play(at: AVAudioTime(hostTime: start))
         }
-        liveAt = start
-        lastStartAlignment = (first, start)
+        // Heard from the recording's start; the piano alone from the position, wherever the
+        // (silent) recording starts.
+        liveAt = heard ? start : target
+        lastStartAlignment = (target, start)
     }
 
-    /// The host time at which `sequencer`, just started, plays `beat`: once it has rendered (its
-    /// position has moved), at most 0.2 s from now; nil if it has not by then.
-    private func hostTime(of beat: AVMusicTimeStamp, on sequencer: AVAudioSequencer) -> UInt64? {
+    /// The host time at which `sequencer`, just started from `firstBeat`, plays `beat`: once it
+    /// has rendered (its position has moved), at most 0.2 s from now; nil if it has not by then.
+    private func hostTime(of beat: AVMusicTimeStamp, startedAt firstBeat: AVMusicTimeStamp, on sequencer: AVAudioSequencer) -> UInt64? {
         let deadline = Date().addingTimeInterval(0.2)
         while Date() < deadline {
-            if sequencer.currentPositionInBeats != beat {
+            if sequencer.currentPositionInBeats != firstBeat {
                 var error: NSError?
                 let time = sequencer.hostTime(forBeats: beat, error: &error)
                 if error == nil, time != 0 { return time }
@@ -503,8 +536,9 @@ final class AudioManager: PlaybackEngine {
         return nil
     }
 
-    /// The host times of the sequencer's first beat and of the original audio's start, at the
-    /// last aligned start (for tests).
+    /// The host times at which the sequencer reaches the position started from and at which the
+    /// original audio starts, at the last aligned start (for tests; nil when the last start was
+    /// not aligned).
     private(set) var lastStartAlignment: (sequencer: UInt64, original: UInt64)?
 
     /// Seconds per `mach_absolute_time` tick.
@@ -545,10 +579,15 @@ final class AudioManager: PlaybackEngine {
     }
 
     /// The sequencer's position in seconds: the clock the piano roll follows while playing
-    /// (the sequencer runs in every audio mode; only the piano's volume changes).
+    /// (the sequencer runs in every audio mode; only the piano's volume changes). While the
+    /// sequencer runs through the lead ahead of where playback started (`sequencerStart(for:)`),
+    /// which is not heard, the position is where playback started.
     var playbackPosition: TimeInterval {
-        sequencer?.currentPositionInSeconds ?? 0
+        max(sequencer?.currentPositionInSeconds ?? 0, startedAt)
     }
+
+    /// Where playback last started or was moved to (the floor of `playbackPosition`).
+    private var startedAt: TimeInterval = 0
 
     /// Output latency of the current route plus the output bus's lookahead (148 frames, 3.08 ms);
     /// the roll shows what is being heard, not what is rendered. (The piano also starts a note up
@@ -566,15 +605,18 @@ final class AudioManager: PlaybackEngine {
         let wasPlaying = sequencer.isPlaying
         let wasPlayerPlaying = player.isPlaying
         let time = max(0, time)
+        startedAt = time
+        let from = wasPlaying ? sequencerStart(for: time) : time
         limiterUnit.beginCut()
         sequencer.stop()
         sequencer.currentPositionInSeconds = time
         // Notes sounding at the old position would otherwise never receive their note-off. The
-        // new position's pedal goes in the same request, so no buffer plays between the two.
-        pianoUnit.allOff(thenSustain: wasPlaying ? pedalPosition(at: time) : nil)
+        // new position's pedal (where the sequencer starts) goes in the same request, so no buffer
+        // plays between the two.
+        pianoUnit.allOff(thenSustain: wasPlaying ? pedalPosition(at: from) : nil)
         if wasPlaying {
             do {
-                try startSources(sequencer, from: time)
+                try startSources(sequencer, at: time, from: from)
             } catch {
                 ModelledPianoUnit.logger.error("Playback did not restart after a seek: \(error.localizedDescription, privacy: .public)")
                 pauseForSystem()
