@@ -463,10 +463,19 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertGreaterThan(audioManager.limiterUnit.takeStatistics().maximumReductionDB, 3, "the piano is limited")
 
         audioManager.selectAudio(.original)
-        let after = try render(0.5)
+        // The first buffer fades out what the bus had committed of the loud piano, limited as it was.
+        let fadeOut = try render(512 / 48000)
         _ = audioManager.limiterUnit.takeStatistics()
+        // From the next frame on, nothing is limited: not while the mixer ramps the recording in
+        // (the piano is gone at once, its volume set in its unit), and not after.
+        let after = fadeOut + (try render(0.5 - 512 / 48000))
         let later = try render(0.5)
         XCTAssertEqual(audioManager.limiterUnit.takeStatistics().maximumReductionDB, 0, "no gain reduction after the change")
+        let envelope = stride(from: 600, to: 2400, by: 200).map { after[$0..<($0 + 200)].map(abs).max() ?? 0 }
+        // (Within 1e-3: a window's largest sample of the steady tone varies by as much.)
+        XCTAssertTrue(zip(envelope, envelope.dropFirst()).allSatisfy { $1 >= $0 - 1e-3 },
+                      "the recording only rises while the mixer ramps it in: \(envelope)")
+        XCTAssertLessThanOrEqual(after[148...].map(abs).max() ?? 1, 0.5, "never louder than the file")
 
         // As the file has it: find where the file is, then compare. (The bus itself is bit-transparent
         // under the ceiling, `testAQuietPassageThroughTheBusIsUnchanged`; the mixer's arithmetic

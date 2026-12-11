@@ -8,6 +8,7 @@
 
 import Accelerate
 import AVFoundation
+import Synchronization
 import XCTest
 @testable import PianoTranscriber
 
@@ -116,9 +117,12 @@ private final class BusDriver {
     }
 
     /// The output for the next `left.count` frames of input, in buffers of `bufferFrames`.
-    /// `beforeBuffer` runs ahead of each buffer's render with the buffer's first frame.
+    /// `beforeBuffer` runs ahead of each buffer's render with the buffer's first frame, `duringPull`
+    /// while the bus pulls the buffer's input. With `hostTime`, each buffer's time stamp carries
+    /// the host time of its first frame.
     func render(_ left: [Float], _ right: [Float], bufferFrames: Int = 512,
-                beforeBuffer: (Int) -> Void = { _ in }) -> (left: [Float], right: [Float]) {
+                hostTime: ((Int) -> UInt64)? = nil,
+                beforeBuffer: (Int) -> Void = { _ in }, duringPull: @escaping (Int) -> Void = { _ in }) -> (left: [Float], right: [Float]) {
         let format = AVAudioFormat(standardFormatWithSampleRate: ModelledPianoUnit.sampleRate, channels: 2)!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(bufferFrames))!
         var outLeft: [Float] = [], outRight: [Float] = []
@@ -127,6 +131,7 @@ private final class BusDriver {
             let count = min(bufferFrames, left.count - offset)
             let start = offset
             let pull: AURenderPullInputBlock = { _, _, frames, _, list in
+                duringPull(start)
                 let buffers = UnsafeMutableAudioBufferListPointer(list)
                 for (channel, source) in [left, right].enumerated() {
                     let destination = buffers[channel].mData!.assumingMemoryBound(to: Float.self)
@@ -139,6 +144,10 @@ private final class BusDriver {
             var timestamp = AudioTimeStamp()
             timestamp.mSampleTime = Double(frame)
             timestamp.mFlags = .sampleTimeValid
+            if let hostTime {
+                timestamp.mHostTime = hostTime(frame)
+                timestamp.mFlags.insert(.hostTimeValid)
+            }
             buffer.frameLength = AVAudioFrameCount(count)
             let status = block(&flags, &timestamp, AUAudioFrameCount(count), 0, buffer.mutableAudioBufferList, nil, pull)
             XCTAssertEqual(status, noErr)
@@ -583,10 +592,15 @@ final class ModelledPianoTests: XCTestCase {
             }
         }
         let x = [Double](repeating: 0, count: half) + samples.map(Double.init) + [Double](repeating: 0, count: half)
-        let loudest = samples.map { abs(Double($0)) }.max() ?? 0
         var best = samples.dropFirst(half).dropLast(half).map { abs(Double($0)) }.max() ?? 0
+        // An interval is skipped only where no point in it can beat the best so far: no point
+        // exceeds the window's largest sample times the kernels' largest sum of magnitudes.
+        let reach = kernels.map { $0.reduce(0) { $0 + abs($1) } }.max() ?? 1
         x.withUnsafeBufferPointer { xs in
-            for n in (2 * half)..<max(samples.count, 2 * half) where abs(xs[n]) >= loudest / 4 || abs(xs[n + 1]) >= loudest / 4 {
+            for n in (2 * half)..<max(samples.count, 2 * half) {
+                var largest = 0.0
+                vDSP_maxmgvD(xs.baseAddress! + n - half + 1, 1, &largest, vDSP_Length(2 * half))
+                if largest * reach <= best { continue }
                 for kernel in kernels {
                     var value = 0.0
                     kernel.withUnsafeBufferPointer { k in
@@ -642,7 +656,13 @@ final class ModelledPianoTests: XCTestCase {
         return level(gated.reduce(0, +) / Double(gated.count))
     }
 
-    private var ceiling: Double { Double(PeakLimiter.Settings.app.ceilingDB) }
+    /// The output's ceiling, -1 dBTP, as the tests require it: pinned here, not read from the
+    /// limiter's settings, so that changing them fails the tests rather than moving their target.
+    private let ceiling = -1.0
+
+    func testTheAppsCeilingIsMinusOneDBTP() {
+        XCTAssertEqual(PeakLimiter.Settings.app.ceilingDB, Float(ceiling))
+    }
 
     // MARK: - The piano's level
 
@@ -749,6 +769,11 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertLessThanOrEqual(dB(reconstructed), self.ceiling + 0.01, "between samples either")
         XCTAssertGreaterThan(out, ceiling * 0.95, "the loudest peak is brought to the ceiling, not below it")
         XCTAssertTrue(bus.left.allSatisfy(\.isFinite) && bus.right.allSatisfy(\.isFinite))
+        // How much limiting this takes, pinned (measured 1.72 dB at most, 11.1 % of frames by more
+        // than 0.1 dB): a louder voicing or a harder limiter shows here before it is heard.
+        let limited = Double(bus.gains.filter { $0 < 0.988_553 }.count) / Double(bus.gains.count)
+        XCTAssertEqual(reduction, 1.72, accuracy: 0.5, "the deepest limiting")
+        XCTAssertEqual(limited, 0.111, accuracy: 0.03, "the share of the passage limited")
     }
 
     /// Where nothing nears the ceiling the bus does nothing: every frame of the reference passage
@@ -822,11 +847,13 @@ final class ModelledPianoTests: XCTestCase {
     }
 
     /// The ceiling's contract, measured on the output by an independent reconstruction: for input
-    /// band-limited to 20 kHz, the true peak stays at the ceiling (within 0.01 dB of measurement);
-    /// for input up to 22 kHz, under full scale. The cases are the detector's hardest: two equal
-    /// tones whose maxima coincide halfway between samples (16 and 20 kHz, the review's case;
-    /// 18 and 20 kHz, the worst under 20 kHz), steady and as a 3 ms burst after silence (the gain
-    /// still settling), and a 12 kHz tone at phase π/4, all well over the ceiling.
+    /// band-limited to 20 kHz, the true peak stays at the ceiling (within 0.01 dB). The cases are
+    /// the detector's hardest: two equal tones whose maxima coincide halfway between samples (16
+    /// and 20 kHz, the review's case; 18 and 20 kHz, the worst under 20 kHz), steady and as a 3 ms
+    /// burst after silence (the gain still settling), and a 12 kHz tone at phase π/4, all well over
+    /// the ceiling. Above 20 kHz the contract promises nothing: two cases there are measured and
+    /// printed, one (equal tones at 18 and 22 kHz) pinned under full scale as it stands, the other
+    /// (22 kHz with 0.14 of 18 kHz, the re-review's case) shown to go over it.
     func testTheTruePeakStaysUnderTheCeilingOnTonesBetweenSamples() {
         let count = frames(0.3)
         let centre = Double(frames(0.2)) + 0.5
@@ -842,9 +869,15 @@ final class ModelledPianoTests: XCTestCase {
             ("16 + 20 kHz, steady", tones(16_000, 20_000, amplitude: 1, burst: false), ceiling + 0.01),
             ("16 + 20 kHz, burst", tones(16_000, 20_000, amplitude: 1, burst: true), ceiling + 0.01),
             ("18 + 20 kHz, burst", tones(18_000, 20_000, amplitude: 1, burst: true), ceiling + 0.01),
-            ("18 + 22 kHz, burst", tones(18_000, 22_000, amplitude: 1, burst: true), 0),
+            ("18 + 22 kHz, burst (outside the contract)", tones(18_000, 22_000, amplitude: 1, burst: true), 0),
         ]
         cases.append(("12 kHz at π/4", (0..<count).map { Float(2 * sin(2 * .pi * 12_000 * Double($0) / rate + .pi / 4)) }, ceiling + 0.01))
+        // Outside the contract, and over full scale: printed, not asserted.
+        let nearNyquist = (0..<count).map { i -> Float in
+            let t = (Double(i) - centre) / rate
+            return Float(4 * (cos(2 * .pi * 22_000 * t) + 0.14 * cos(2 * .pi * 18_000 * t)))
+        }
+        cases.append(("22 + 0.14 × 18 kHz, steady (outside the contract)", nearNyquist, .infinity))
         for (label, signal, limit) in cases {
             let bus = throughBus((signal, signal))
             let input = truePeak(Array(signal[window]))
@@ -955,7 +988,7 @@ final class ModelledPianoTests: XCTestCase {
         let tag = environment["PT_AUDITION_TAG"] ?? "render"
         let outputDirectory = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        let ceiling = Float(pow(10, Double(PeakLimiter.Settings.app.ceilingDB) / 20))
+        let ceiling = Float(pow(10, self.ceiling / 20))
         for (name, piece) in try auditionPassages() {
             let engine = try renderEngine(piece, tail: 3, voicing: PianoVoicing.app.atEngineLevel)
             let again = try renderEngine(piece, tail: 3, voicing: PianoVoicing.app.atEngineLevel)
@@ -1305,6 +1338,57 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertEqual(Array(reset[latency...]), Array(soft[..<(soft.count - latency)]))
     }
 
+    /// A cut that begins while the bus pulls its input (the transport changing its sources in the
+    /// middle of that render): none of the input pulled then is played, as if the cut had begun
+    /// before the buffer. The input of that buffer is a marker the sources never play otherwise.
+    func testACutThatBeginsDuringThePullPlaysNothingOfThatBuffer() throws {
+        let tone = (0..<frames(0.2)).map { Float(0.5 * sin(2 * .pi * 220 * Double($0) / rate)) }
+        var input = tone
+        let marked = 4 * 512
+        for i in marked..<(marked + 512) { input[i] = 0.9 }
+        func run(beginDuringPull: Bool) throws -> [Float] {
+            let bus = try BusDriver()
+            defer { bus.finish() }
+            return bus.render(input, input, beforeBuffer: { start in
+                if start == marked, !beginDuringPull { bus.unit.beginCut() }
+                if start == marked + 2 * 512 { bus.unit.endCut(fadeIn: true) }
+            }, duringPull: { start in
+                if start == marked, beginDuringPull { bus.unit.beginCut() }
+            }).left
+        }
+        let straddled = try run(beginDuringPull: true)
+        XCTAssertEqual(straddled, try run(beginDuringPull: false))
+        XCTAssertLessThan(straddled.map(abs).max() ?? 1, 0.51, "nothing of the marker")
+    }
+
+    /// A cut that ends at a host time ends on the frame rendered for it, within the buffer (the
+    /// sources' common start): nothing of the input before it, the input from it faded in over
+    /// the bus's fade length, and the rest bit for bit.
+    func testACutEndingAtAHostTimeEndsOnItsFrame() throws {
+        let tone = (0..<frames(0.2)).map { Float(0.5 * sin(2 * .pi * 330 * Double($0) / rate) + 0.1) }
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let ticksPerFrame = 1e9 / rate * Double(timebase.denom) / Double(timebase.numer)
+        let base = mach_absolute_time() + UInt64(10 * 1e9 * Double(timebase.denom) / Double(timebase.numer))
+        func hostTime(_ frame: Int) -> UInt64 { base + UInt64((Double(frame) * ticksPerFrame).rounded()) }
+        let latency = PeakLimiter.latency(settings: .app, sampleRate: rate)
+        let opening = 3 * 512 + 300
+        let bus = try BusDriver()
+        defer { bus.finish() }
+        let out = bus.render(tone, tone, hostTime: hostTime, beforeBuffer: { start in
+            if start == 0 {
+                bus.unit.beginCut()
+                bus.unit.endCut(fadeIn: true, atHostTime: base + UInt64((Double(opening) + 0.25) * ticksPerFrame))
+            }
+        }).left
+        XCTAssertEqual(out[..<(opening + latency)].map(abs).max(), 0, "nothing before the frame")
+        for i in 0..<latency {
+            let ramp = Float(0.5 - 0.5 * cos(Double.pi * (Double(i) + 0.5) / Double(latency)))
+            XCTAssertEqual(out[opening + latency + i], tone[opening + i] * ramp, accuracy: 1e-6, "frame \(i) of the fade-in")
+        }
+        XCTAssertEqual(Array(out[(opening + 2 * latency)...]), Array(tone[(opening + latency)..<(tone.count - latency)]))
+    }
+
     /// A cut whose begin and end both fall between two buffers is one cut: the fade-out and the
     /// fresh start in the same buffer. Cuts in quick succession each fade what is left.
     func testCutsBetweenBuffersAndInQuickSuccession() throws {
@@ -1313,12 +1397,12 @@ final class ModelledPianoTests: XCTestCase {
         let bus = try BusDriver()
         defer { bus.finish() }
         var cutAt = Set([frames(0.1), frames(0.1) + 64, frames(0.2)])
-        let out = bus.render(tone, tone, bufferFrames: 64) { start in
+        let out = bus.render(tone, tone, bufferFrames: 64, beforeBuffer: { start in
             if cutAt.remove(start) != nil {
                 bus.unit.beginCut()
                 bus.unit.endCut(fadeIn: true)
             }
-        }.left
+        }).left
         XCTAssertTrue(cutAt.isEmpty)
         XCTAssertLessThan(steps(out[...]), Float(0.5 * 2 * .pi * 220 / rate) * 1.1, "no step much larger than the tone's own")
         let second = frames(0.1) + 64
@@ -1351,7 +1435,7 @@ final class ModelledPianoTests: XCTestCase {
         let notes = (0..<8).map { TranscribedNote(onset: Double($0) * 0.4, offset: Double($0) * 0.4 + 0.35, key: 60 + $0, velocity: 100) }
         let playback = RollPlayback()
         try playback.load(Transcription(audioFileUrl: audioUrl, notes: notes, pedals: [SustainPedalEvent(onset: 0, offset: 4)]), on: audioManager)
-        XCTAssertEqual(audioManager.piano.volume, 1)
+        XCTAssertEqual(audioManager.pianoUnit.volume, 1)
 
         final class Collector: @unchecked Sendable { let lock = NSLock(); var peak: Float = 0 }
         let collector = Collector()
@@ -1391,11 +1475,18 @@ final class ModelledPianoTests: XCTestCase {
     }
 
     /// The two sources start on the same frame, at Play and at a seek, wherever the render cycle
-    /// is: a click in the recording and a note in the transcription at the same moment of the
-    /// piece (0.75 s and 2.25 s) are rendered within the piano's block quantisation (up to 128
-    /// frames, 2.7 ms, later) of each other, by host time at each source's output.
+    /// is, and from the position asked for: a click in the recording and a note in the
+    /// transcription at the same moment of the piece (0.75 s and 2.25 s) are rendered within the
+    /// piano's block quantisation (up to 128 frames, 2.7 ms, later) of each other, by host time
+    /// at each source's output; the recording starts at the host time the sequencer reaches the
+    /// position; and a click 5 ms after the position (240 frames) is rendered by the player and
+    /// heard out of the bus, its lookahead (148 frames) later, nothing of it lost to the start.
+    /// From the start of the piece, the piano alone is heard from its first beat (a note 5 ms in,
+    /// out of the bus within the block quantisation); and a seek to 10 ms before the recording's
+    /// end starts too.
     func testPlayAndSeekStartTheOriginalAudioWithThePiano() async throws {
         let rate = 48000.0
+        let starts = [0.5, 2.0, 0.6, 0.55]
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ModelledPianoTests-\(UUID().uuidString).caf")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
@@ -1403,15 +1494,15 @@ final class ModelledPianoTests: XCTestCase {
             let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * 4))!
             buffer.frameLength = buffer.frameCapacity
-            for click in [0.75, 2.25] {
-                buffer.floatChannelData![0][Int(click * rate)] = 0.5
-                buffer.floatChannelData![1][Int(click * rate)] = 0.5
+            for click in [0.75, 2.25] + starts.map({ $0 + 0.005 }) {
+                buffer.floatChannelData![0][Int((click * rate).rounded())] = 0.5
+                buffer.floatChannelData![1][Int((click * rate).rounded())] = 0.5
             }
             try file.write(from: buffer)
         }
         let audioManager = AudioManager()
         defer { audioManager.releaseResources() }
-        let notes = [0.75, 2.25].map { TranscribedNote(onset: $0, offset: $0 + 0.3, key: 72, velocity: 110) }
+        let notes = [0.005, 0.75, 2.25].map { TranscribedNote(onset: $0, offset: $0 + 0.3, key: 72, velocity: 110) }
         try audioManager.stage(Transcription(audioFileUrl: url, notes: notes))
         audioManager.selectAudio(.mix)
 
@@ -1419,58 +1510,68 @@ final class ModelledPianoTests: XCTestCase {
             let lock = NSLock()
             var piano: [UInt64] = []
             var original: [UInt64] = []
+            var bus: [UInt64] = []
         }
         let onsets = Onsets()
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         let ticksPerFrame = 1e9 / rate * Double(timebase.denom) / Double(timebase.numer)
         // The taps run on an audio thread: their blocks must not be main-actor isolated.
-        func tap(piano: Bool, threshold: Float) -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
+        func tap(_ which: ReferenceWritableKeyPath<Onsets, [UInt64]>, threshold: Float, apart: Double) -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
+            nonisolated(unsafe) let which = which
             let block: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { buffer, when in
                 guard when.isHostTimeValid, let channel = buffer.floatChannelData?[0] else { return }
                 var frame = 0
-                while frame < Int(buffer.frameLength), abs(channel[frame]) <= threshold { frame += 1 }
-                guard frame < Int(buffer.frameLength) else { return }
-                let time = when.hostTime + UInt64(Double(frame) * ticksPerFrame)
-                onsets.lock.withLock {
-                    // One onset per event: later frames of the same sound are skipped.
-                    let last = piano ? onsets.piano.last : onsets.original.last
-                    if let last, time < last + UInt64(0.1 * rate * ticksPerFrame) { return }
-                    if piano { onsets.piano.append(time) } else { onsets.original.append(time) }
+                while frame < Int(buffer.frameLength) {
+                    if abs(channel[frame]) > threshold {
+                        let time = when.hostTime + UInt64(Double(frame) * ticksPerFrame)
+                        onsets.lock.withLock {
+                            // One onset per event: later frames of the same sound are skipped.
+                            if let last = onsets[keyPath: which].last, time < last + UInt64(apart * rate * ticksPerFrame) { return }
+                            onsets[keyPath: which].append(time)
+                        }
+                    }
+                    frame += 1
                 }
             }
             return block
         }
-        audioManager.piano.installTap(onBus: 0, bufferSize: 512, format: nil, block: tap(piano: true, threshold: 0.002))
-        audioManager.player.installTap(onBus: 0, bufferSize: 512, format: nil, block: tap(piano: false, threshold: 0.25))
+        audioManager.piano.installTap(onBus: 0, bufferSize: 512, format: nil, block: tap(\.piano, threshold: 0.002, apart: 0.2))
+        audioManager.player.installTap(onBus: 0, bufferSize: 512, format: nil, block: tap(\.original, threshold: 0.25, apart: 0.02))
+        audioManager.limiter.installTap(onBus: 0, bufferSize: 512, format: nil, block: tap(\.bus, threshold: 0.002, apart: 0.02))
         defer {
             audioManager.piano.removeTap(onBus: 0)
             audioManager.player.removeTap(onBus: 0)
+            audioManager.limiter.removeTap(onBus: 0)
         }
+        let latency = Double(PeakLimiter.latency(settings: .app, sampleRate: rate))
         var differences: [Double] = []
-        for start in [0.5, 2.0, 0.6, 0.55] {
-            onsets.lock.withLock { onsets.piano = []; onsets.original = [] }
+        for start in starts {
+            onsets.lock.withLock { onsets.piano = []; onsets.original = []; onsets.bus = [] }
             // Play from 0.5 s, seek to 2.0 s and 0.6 s, pause, play from 0.55 s.
             if start == 0.55 { audioManager.pause() }
             audioManager.setPlaybackTime(start)
             if !audioManager.isPlaying { try audioManager.play() }
             try await Task.sleep(for: .seconds(0.7))
             let alignment = try XCTUnwrap(audioManager.lastStartAlignment, "from \(start) s: an aligned start")
-            // The piano node renders the old position's strings until its all-off: only what it
-            // renders from its first beat on counts.
-            let (piano, original) = onsets.lock.withLock {
-                (onsets.piano.filter { $0 >= alignment.sequencer }, onsets.original.filter { $0 >= alignment.sequencer })
+            // The piano node renders the old position's strings until its all-off, and the
+            // sequencer's lead after it: only what is rendered from the position on counts.
+            let (piano, original, bus) = onsets.lock.withLock {
+                (onsets.piano.filter { $0 >= alignment.sequencer }, onsets.original.filter { $0 >= alignment.sequencer },
+                 onsets.bus.filter { $0 >= alignment.sequencer })
             }
             func frames(_ time: UInt64) -> Double { (Double(time) - Double(alignment.sequencer)) / ticksPerFrame }
-            print(String(format: "[transport] from %.2f s: original started %.0f frames after the first beat; piano onsets %@, clicks %@ (frames after it)",
-                         start, frames(alignment.original), piano.map { String(format: "%.0f", frames($0)) }.joined(separator: " "),
-                         original.map { String(format: "%.0f", frames($0)) }.joined(separator: " ")))
-            guard let p = piano.first, let o = original.first else {
+            func list(_ times: [UInt64]) -> String { times.map { String(format: "%.0f", frames($0)) }.joined(separator: " ") }
+            print(String(format: "[transport] from %.2f s: the recording started %.0f frames after the sequencer reached it; frames after that: piano onsets %@, clicks %@, out of the bus %@",
+                         start, frames(alignment.original), list(piano), list(original), list(bus)))
+            XCTAssertEqual(alignment.original, alignment.sequencer, "from \(start) s: the recording starts where the sequencer reaches the position")
+            XCTAssertTrue(original.contains { abs(frames($0) - 240) <= 2 }, "from \(start) s: the click 5 ms in is played")
+            XCTAssertTrue(bus.contains { abs(frames($0) - 240 - latency) <= 2 }, "from \(start) s: and heard")
+            guard let p = piano.first, let o = original.min(by: { abs(Double($0) - Double(p)) < abs(Double($1) - Double(p)) }) else {
                 XCTFail("from \(start) s: no onset heard (piano \(piano.count), original \(original.count))")
                 continue
             }
-            let difference = (Double(p) - Double(o)) / ticksPerFrame
-            differences.append(difference)
+            differences.append((Double(p) - Double(o)) / ticksPerFrame)
         }
         print(String(format: "[transport] latencies, frames: output node presentation %.0f, session output %.0f, piano presentation %.0f, player presentation %.0f, I/O buffer %.0f",
                      audioManager.engine.outputNode.presentationLatency * rate, AVAudioSession.sharedInstance().outputLatency * rate,
@@ -1478,6 +1579,26 @@ final class ModelledPianoTests: XCTestCase {
                      AVAudioSession.sharedInstance().ioBufferDuration * rate))
         audioManager.pause()
         print("[transport] piano onset after the recording's click, in frames, from 0.5 s, 2.0 s, 0.6 s, 0.55 s: \(differences.map { String(format: "%.0f", $0) })")
+
+        // From the start of the piece, the piano alone.
+        audioManager.selectAudio(.midi)
+        audioManager.setPlaybackTime(0)
+        onsets.lock.withLock { onsets.piano = []; onsets.original = []; onsets.bus = [] }
+        try audioManager.play()
+        try await Task.sleep(for: .seconds(0.3))
+        let fromZero = try XCTUnwrap(audioManager.lastStartAlignment, "from 0 s: an aligned start")
+        let heard = onsets.lock.withLock { onsets.bus.filter { $0 >= fromZero.sequencer } }
+        let firstHeard = try XCTUnwrap(heard.first, "from 0 s: the piano is heard")
+        let attack = (Double(firstHeard) - Double(fromZero.sequencer)) / ticksPerFrame
+        print(String(format: "[transport] from 0 s, the piano alone: its note 5 ms in heard %.0f frames after its first beat", attack))
+        XCTAssertEqual(attack, 240 + latency + 64, accuracy: 70, "from 0 s: the note 5 ms in is heard, after the lookahead and within the block quantisation")
+        // To 10 ms before the recording's end.
+        audioManager.setPlaybackTime(3.99)
+        try await Task.sleep(for: .seconds(0.2))
+        XCTAssertTrue(audioManager.isPlaying)
+        XCTAssertNotNil(audioManager.lastStartAlignment, "near the end: an aligned start")
+        audioManager.pause()
+        XCTAssertEqual(differences.count, starts.count)
         for difference in differences {
             XCTAssertGreaterThanOrEqual(difference, -2, "the piano does not start before the recording")
             XCTAssertLessThanOrEqual(difference, 132, "nor later than its block quantisation")
@@ -1578,7 +1699,7 @@ final class ModelledPianoTests: XCTestCase {
             return largest
         }
         let steady = step(Int(0.3 * rate)..<steadyEnd)
-        let ceiling = Float(pow(10, Double(PeakLimiter.Settings.app.ceilingDB) / 20))
+        let ceiling = Float(pow(10, self.ceiling / 20))
         var report = String(format: "[transport] live: largest step while playing %.4f", steady)
         for (label, frame) in actions {
             // Each action reaches the output within a few render cycles, plus the bus's lookahead.
@@ -1599,17 +1720,20 @@ final class ModelledPianoTests: XCTestCase {
 
     /// The audio modes set the piano's volume as they did the sampler's, and the original audio's
     /// as given: nothing after the mixer changes its level (the piano's gain is on its own branch).
+    /// The piano's volume is its unit's (applied at a buffer boundary, not ramped by the mixer),
+    /// so its mixer input stays at 1.
     func testAudioModesSetThePianoVolume() {
         let audioManager = AudioManager()
         audioManager.selectAudio(.original)
-        XCTAssertEqual(audioManager.piano.volume, 0)
+        XCTAssertEqual(audioManager.pianoUnit.volume, 0)
         XCTAssertEqual(audioManager.player.volume, 1)
         audioManager.selectAudio(.mix)
-        XCTAssertEqual(audioManager.piano.volume, 0.6, accuracy: 1e-6)
+        XCTAssertEqual(audioManager.pianoUnit.volume, 0.6, accuracy: 1e-6)
         XCTAssertEqual(audioManager.player.volume, 0.6, accuracy: 1e-6)
         audioManager.selectAudio(.midi)
-        XCTAssertEqual(audioManager.piano.volume, 1)
+        XCTAssertEqual(audioManager.pianoUnit.volume, 1)
         XCTAssertEqual(audioManager.player.volume, 0)
+        XCTAssertEqual(audioManager.piano.volume, 1)
     }
 
     /// The graph: piano and original audio into the mixer at the piano engine's rate, the mixer
@@ -1651,6 +1775,8 @@ private enum AllocationCounter {
 
     struct Saved {
         var zone: UnsafeMutablePointer<malloc_zone_t>
+        /// The protection of the zone's page before the hooks.
+        var protection: vm_prot_t = VM_PROT_READ
         var malloc: Malloc?, calloc: Calloc?, valloc: Malloc?, realloc: Realloc?, memalign: Memalign?
         var typedMalloc: TypedMalloc?, typedCalloc: TypedCalloc?, typedRealloc: TypedRealloc?, typedMemalign: TypedMemalign?
     }
@@ -1663,19 +1789,21 @@ private enum AllocationCounter {
         count.initialize(to: 0)
         return count
     }()
-    /// [count, thread]
+    /// The allocations counted (written by the counted thread only).
     nonisolated(unsafe) static let shared: UnsafeMutablePointer<Int> = {
-        let shared = UnsafeMutablePointer<Int>.allocate(capacity: 2)
-        shared.initialize(repeating: 0, count: 2)
+        let shared = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+        shared.initialize(to: 0)
         return shared
     }()
+    /// The thread whose allocations are counted (0: none), read by the hooks on every thread.
+    static let thread = Atomic<Int>(0)
 
     /// Return addresses of the first allocations counted (`traceDepth` each), for a report.
     static let traceCount = 6, traceDepth = 14
     nonisolated(unsafe) static let traces = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: traceCount * traceDepth)
 
     @inline(__always) static func note() {
-        if Int(bitPattern: pthread_self()) == shared[1] {
+        if Int(bitPattern: pthread_self()) == thread.load(ordering: .relaxed) {
             if shared[0] < traceCount {
                 _ = backtrace(traces + shared[0] * traceDepth, Int32(traceDepth))
             }
@@ -1718,15 +1846,15 @@ private enum AllocationCounter {
 
     /// Calls `body`, counting the allocations it makes on this thread.
     static func counting(_ body: () -> AUAudioUnitStatus) -> AUAudioUnitStatus {
-        shared[1] = Int(bitPattern: pthread_self())
+        thread.store(Int(bitPattern: pthread_self()), ordering: .relaxed)
         let status = body()
-        shared[1] = 0
+        thread.store(0, ordering: .relaxed)
         return status
     }
 
     private static func install() {
         shared[0] = 0
-        shared[1] = 0
+        thread.store(0, ordering: .relaxed)
         var addresses: UnsafeMutablePointer<vm_address_t>?
         var zoneCount: UInt32 = 0
         malloc_get_all_zones(mach_task_self_, nil, &addresses, &zoneCount)
@@ -1743,6 +1871,7 @@ private enum AllocationCounter {
                          typedCalloc: typed ? zone.pointee.malloc_type_calloc : nil,
                          typedRealloc: typed ? zone.pointee.malloc_type_realloc : nil,
                          typedMemalign: typed ? zone.pointee.malloc_type_memalign : nil))
+            saved[savedCount.pointee].protection = protection(ofPageAt: zone)
             savedCount.pointee += 1
         }
         for entry in UnsafeBufferPointer(start: saved, count: savedCount.pointee) {
@@ -1766,6 +1895,20 @@ private enum AllocationCounter {
         }
     }
 
+    private static func protection(ofPageAt address: UnsafeMutablePointer<malloc_zone_t>) -> vm_prot_t {
+        var region = vm_address_t(UInt(bitPattern: address))
+        var size: vm_size_t = 0
+        var info = vm_region_basic_info_data_64_t()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_region_basic_info_data_64_t>.size / MemoryLayout<Int32>.size)
+        var object: mach_port_t = 0
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: Int32.self, capacity: Int(count)) {
+                vm_region_64(mach_task_self_, &region, &size, VM_REGION_BASIC_INFO_64, $0, &count, &object)
+            }
+        }
+        return result == KERN_SUCCESS ? info.protection : VM_PROT_READ | VM_PROT_WRITE
+    }
+
     private static func remove() {
         for entry in UnsafeBufferPointer(start: saved, count: savedCount.pointee) {
             let zone = entry.zone
@@ -1781,7 +1924,16 @@ private enum AllocationCounter {
                 zone.pointee.malloc_type_memalign = entry.typedMemalign
             }
         }
-        shared[1] = 0
+        // Then the pages' protections as they were, once each (zones can share a page).
+        let pageSize = Int(getpagesize())
+        var restored: [vm_address_t] = []
+        for entry in UnsafeBufferPointer(start: saved, count: savedCount.pointee) {
+            let page = vm_address_t(UInt(bitPattern: entry.zone)) & ~vm_address_t(pageSize - 1)
+            if restored.contains(page) { continue }
+            restored.append(page)
+            vm_protect(mach_task_self_, page, vm_size_t(pageSize), 0, entry.protection)
+        }
+        thread.store(0, ordering: .relaxed)
     }
 }
 
@@ -1920,8 +2072,9 @@ final class AudioRenderRealTimeSafetyTests: XCTestCase {
         var busStatus = noErr
         let busAllocations = AllocationCounter.count {
             for buffer in 1..<200 {
+                // A cut over buffers 30-31, 60-61, ...; every other one with a fade-in.
                 if buffer % 30 == 0 { bus.beginCut() }
-                if buffer % 30 == 2 { bus.endCut(fadeIn: buffer % 60 == 2) }
+                if buffer % 30 == 2, buffer > 30 { bus.endCut(fadeIn: buffer % 60 == 2) }
                 let status = AllocationCounter.counting { busBlock(&flags, &timestamp, frames, 0, outputList, nil, pull) }
                 if status != noErr { busStatus = status }
             }
