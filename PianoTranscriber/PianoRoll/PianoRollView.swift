@@ -22,6 +22,8 @@ struct PianoRollView: View {
     let title: String
     let audioManager: AudioManager
     let playback: RollPlayback
+    /// The printed score's bars for the designs that draw them.
+    let bars: RollBarsSource?
 
     @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -33,8 +35,10 @@ struct PianoRollView: View {
     /// The transcription currently staged, so re-appearing does not restage it.
     @State private var stagedTranscriptionID: UUID?
 
-    init(transcription: Transcription, title: String, audioManager: AudioManager, playback: RollPlayback) {
+    init(transcription: Transcription, title: String, audioManager: AudioManager, playback: RollPlayback,
+         bars: RollBarsSource? = nil) {
         self.transcription = transcription
+        self.bars = bars
         self.title = title
         self.audioManager = audioManager
         self.playback = playback
@@ -45,7 +49,7 @@ struct PianoRollView: View {
     var body: some View {
         let design = designs.design(for: RollDesignID.resolved(storedDesign), playback: playback)
         let isLandscapePhone = verticalSizeClass == .compact
-        RollCanvasView(playback: playback, design: design)
+        RollCanvasView(playback: playback, design: design, bars: bars)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !isLandscapePhone {
                     transport(design: design, slim: false)
@@ -160,6 +164,13 @@ enum DebugLaunchOptions {
         guard !didOpenFirstTranscription, defaults.bool(forKey: "PTOpenFirstTranscription") else { return false }
         didOpenFirstTranscription = true
         return true
+    }
+
+    /// With `-PTOpenTranscriptionTitle <text>`, `-PTOpenFirstTranscription` opens the first
+    /// transcription whose title contains that text.
+    static func matchesOpenTitle(_ title: String) -> Bool {
+        guard let wanted = defaults.string(forKey: "PTOpenTranscriptionTitle"), !wanted.isEmpty else { return true }
+        return title.localizedCaseInsensitiveContains(wanted)
     }
 
     @MainActor

@@ -17,24 +17,29 @@ private struct RenameAlert: ViewModifier {
     let library: TranscriptionLibrary
 
     @State private var draft = ""
+    @State private var composerDraft = ""
     @State private var errorMessage: String?
 
     func body(content: Content) -> some View {
         content
             .onChange(of: record?.id, initial: true) {
                 draft = record?.title ?? ""
+                composerDraft = record?.composer ?? ""
             }
             .alert(
                 "Rename Transcription",
                 isPresented: Binding(get: { record != nil }, set: { if !$0 { record = nil } })
             ) {
                 TextField("Title", text: $draft)
+                    .submitLabel(.next)
+                TextField("Composer (optional)", text: $composerDraft)
                     .submitLabel(.done)
+                    .accessibilityIdentifier("rename-composer")
                 Button("Cancel", role: .cancel) {}
                 Button("Save") {
                     guard let record else { return }
                     do {
-                        try library.rename(record, to: draft)
+                        try library.rename(record, to: draft, composer: composerDraft)
                     } catch {
                         errorMessage = error.localizedDescription
                     }

@@ -1,0 +1,536 @@
+//
+//  SheetMusicModel.swift
+//  PianoTranscriber
+//
+//  State of the sheet music screen: scoring, the corrections being adjusted, undo, and
+//  re-scoring after each change. Changes are made one at a time: while one is being scored no
+//  other change is accepted, and one that fails puts back the corrections last scored.
+//
+//  The score is read as a rendition of the scored sheet (`SheetRendition`: the piece's options,
+//  title and composer); adjusting always shows the sheet itself, every note, in the bars the
+//  corrections are made in.
+//
+
+import Foundation
+import Observation
+import os
+
+@MainActor
+@Observable
+final class SheetMusicModel {
+    typealias Score = @Sendable (ScoreCorrections, @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> ScoredSheet
+    /// Writes a scored sheet for reading (the player's `SheetScoreSession` caches them).
+    typealias Render = @Sendable (ScoredSheet, SheetRendition.Key) async throws -> SheetRendition
+
+    enum Phase {
+        case scoring(SheetMusicProgress?)
+        case failed(String)
+        case ready
+    }
+
+    /// Plain words for a change the beats can't take.
+    static let infeasibleMessage = "That doesn't fit the beats here."
+    /// A change that was scored but could not be stored with the transcription.
+    static let unsavedMessage = "That change couldn't be saved."
+    /// Why Adjust is unavailable for corrections a newer version of the app made.
+    static let readOnlyMessage = "These corrections were made with a newer version of PianoTranscriber. Update the app to change them."
+
+    private(set) var phase: Phase = .scoring(nil)
+    /// The last scored sheet; kept on screen while a change is being scored.
+    private(set) var sheet: ScoredSheet?
+    /// What is applied (or being applied) now.
+    private(set) var corrections: ScoreCorrections
+    private(set) var undoStack: [ScoreCorrections] = []
+    /// Progress of a re-score after a change, nil when none is running.
+    private(set) var updating: SheetMusicProgress?
+    /// A short message about the last change, such as a change that was undone because it can't work.
+    var notice: String?
+    /// Adjusting shows the sheet as scored (every note); reading shows the rendition.
+    var isAdjusting = false {
+        didSet { if isAdjusting != oldValue { displayChanged() } }
+    }
+    /// The piece's options (what the score prints when read, shared and exported).
+    private(set) var options: ScoreOptions
+    /// The title and composer the score is written with (a nil title: the one it was scored with).
+    private(set) var title: String?
+    private(set) var composer: String
+    /// The sheet written for reading with the options, title and composer: always of `sheet`
+    /// once it is current (`isRenditionCurrent`), else the last one while the next is written.
+    private(set) var rendition: SheetRendition?
+    /// True while a rendition is being written after the options, title or composer changed.
+    private(set) var isWriting = false
+    var selectedSection = 0
+    /// Seconds the last re-score after a change took.
+    private(set) var lastUpdateSeconds: Double?
+    /// Stored corrections this version can't read: the score is shown without them, and they are
+    /// never changed or overwritten (Adjust is unavailable).
+    private(set) var ignoredNewerCorrections = false
+    var isReadOnly: Bool { ignoredNewerCorrections }
+    /// Bumped whenever `document` changes (a new sheet or rendition, adjusting or not), so the
+    /// view can tell when it has drawn it.
+    private(set) var sheetRevision = 0
+
+    private let score: Score
+    private let render: Render
+    private let save: (ScoreCorrections) throws -> Void
+    private let saveOptions: (ScoreOptions) throws -> Void
+    private var renditionTask: Task<Void, Never>?
+    private var renditionGeneration = 0
+    private var scoreTask: Task<Void, Never>?
+    private var generation = 0
+    /// The scoring now running (load or change), nil when none is; progress from any other is dropped.
+    private var running: Int?
+    /// A change being scored: what to put back if it fails or is abandoned.
+    private var pending: (corrections: ScoreCorrections, undoStack: [ScoreCorrections])?
+
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
+
+    /// `stored` is what the library holds for the transcription (nil for none). `save` stores the
+    /// corrections after a change was scored; if it throws, the change is undone.
+    /// `options` are the piece's (`saveOptions` stores a change; if it throws, the change is not
+    /// made). `render` writes a sheet for reading (default: here, off the main actor).
+    init(stored: Data?, options: ScoreOptions = ScoreOptions(), title: String? = nil, composer: String = "",
+         score: @escaping Score, render: Render? = nil, save: @escaping (ScoreCorrections) throws -> Void,
+         saveOptions: @escaping (ScoreOptions) throws -> Void = { _ in }) {
+        self.score = score
+        self.render = render ?? { sheet, key in try await Self.write(sheet, key) }
+        self.save = save
+        self.saveOptions = saveOptions
+        self.options = options
+        self.title = title
+        self.composer = composer
+        if let stored {
+            do {
+                corrections = try ScoreCorrections.decode(stored)
+            } catch {
+                Self.logger.error("Stored score corrections ignored: \(String(describing: error), privacy: .public)")
+                corrections = ScoreCorrections()
+                ignoredNewerCorrections = error as? ScoreCorrections.DecodingFailure != nil
+            }
+        } else {
+            corrections = ScoreCorrections()
+        }
+    }
+
+    var sections: [ScoreSection] { sheet?.sections ?? [] }
+    /// The document on screen: the sheet while adjusting, its rendition while reading.
+    var document: String? { isAdjusting ? sheet?.document : rendition?.document }
+    /// The document to share and export: the rendition for reading.
+    var readingDocument: String? { rendition?.document }
+    var canUndo: Bool { !undoStack.isEmpty && canEdit }
+    /// The sheet includes every change made: nothing is still being scored.
+    var isSheetUpToDate: Bool {
+        guard case .ready = phase, sheet != nil else { return false }
+        return pending == nil && updating == nil
+    }
+    /// The rendition is of the current sheet with the current options, title and composer.
+    var isRenditionCurrent: Bool {
+        guard let sheet, let rendition else { return false }
+        return rendition.matches(sheet: sheet, key: renditionKey(for: sheet))
+    }
+    /// The score for reading includes every change and option: sharing waits for this, so a PDF
+    /// or MusicXML never leaves out a change.
+    var isUpToDate: Bool { isSheetUpToDate && isRenditionCurrent }
+    /// A change can be made now: the score is ready, nothing is being scored, and the corrections
+    /// are this version's. (The view also waits for the score to be drawn.)
+    var canEdit: Bool { isSheetUpToDate && !isReadOnly }
+
+    func renditionKey(for sheet: ScoredSheet) -> SheetRendition.Key {
+        SheetRendition.Key(notes: options.notes, foldRepeats: options.foldRepeats, title: title ?? sheet.result.title,
+                           composer: composer)
+    }
+
+    var selected: ScoreSection? {
+        let all = sections
+        return all.isEmpty ? nil : all[min(max(0, selectedSection), all.count - 1)]
+    }
+
+    // MARK: Scoring
+
+    /// Scores the corrections last scored or saved (first load or "Try again"). A change still
+    /// being scored is abandoned: it was never saved, so it is not shown either.
+    func load() async {
+        abandonPending()
+        generation += 1
+        phase = .scoring(nil)
+        await run(generation: generation, wanted: corrections, isLoad: true)
+    }
+
+    /// Stops any scoring (the screen went away): a change still being scored is abandoned and
+    /// never saved, and nothing running now changes the model.
+    func cancel() {
+        abandonPending()
+        generation += 1
+        running = nil
+        renditionGeneration += 1
+        renditionTask?.cancel()
+        isWriting = false
+    }
+
+    private func abandonPending() {
+        scoreTask?.cancel()
+        if let pending {
+            corrections = pending.corrections
+            undoStack = pending.undoStack
+            self.pending = nil
+        }
+        updating = nil
+    }
+
+    /// Scores `wanted`. Only the newest scoring (by generation) may act on its outcome.
+    private func run(generation mine: Int, wanted: ScoreCorrections, isLoad: Bool) async {
+        let started = ContinuousClock.now
+        running = mine
+        defer { if running == mine { running = nil } }
+        do {
+            let sheet = try await score(wanted) { [weak self] progress in
+                Task { @MainActor in
+                    // Progress that arrives after its scoring finished (or was replaced) is dropped.
+                    guard let self, self.running == mine else { return }
+                    if isLoad { self.phase = .scoring(progress) } else { self.updating = progress }
+                }
+            }
+            guard mine == generation, !Task.isCancelled else { return }
+            // The first score shown, and a change made while reading, wait for their rendition; a
+            // change made while adjusting is shown at once and written for reading after.
+            var written: SheetRendition?
+            if isLoad || !isAdjusting {
+                let key = renditionKey(for: sheet)
+                written = try await render(sheet, key)
+                guard mine == generation, !Task.isCancelled else { return }
+            }
+            running = nil
+            if !isLoad {
+                // Saved before it is shown: a change that can't be stored is undone.
+                do {
+                    try save(wanted)
+                } catch {
+                    Self.logger.error("A change could not be saved (\(error.localizedDescription, privacy: .public)); reverting it")
+                    notice = Self.unsavedMessage
+                    abandonPending()
+                    return
+                }
+            }
+            self.sheet = sheet
+            // Written for the options and names wanted when it started: if they changed while it
+            // was written, the one for the current ones is written below.
+            if let written, written.key == renditionKey(for: sheet) { rendition = written }
+            phase = .ready
+            updating = nil
+            pending = nil
+            selectedSection = min(selectedSection, max(0, sheet.sections.count - 1))
+            displayChanged()
+            refreshRendition()
+            if !isLoad {
+                let elapsed = ContinuousClock.now - started
+                lastUpdateSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+                Self.logger.notice("Re-scored after a change in \(self.lastUpdateSeconds ?? 0, format: .fixed(precision: 3)) s")
+            }
+        } catch {
+            guard mine == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+            running = nil
+            if isLoad || sheet == nil {
+                updating = nil
+                phase = .failed(error.localizedDescription)
+                return
+            }
+            let infeasible = (error as? ReconcilerError) == .infeasibleLocks
+            Self.logger.notice("A change could not be applied (\(infeasible ? "infeasible locks" : error.localizedDescription, privacy: .public)); reverting it")
+            notice = infeasible ? Self.infeasibleMessage : error.localizedDescription
+            abandonPending()
+        }
+    }
+
+    /// Waits for the scoring in flight (tests).
+    func waitForUpdate() async {
+        await scoreTask?.value
+    }
+
+    /// Waits for the rendition being written (tests).
+    func waitForRendition() async {
+        await renditionTask?.value
+    }
+
+    // MARK: Options
+
+    /// Changes the piece's options: saved first (one that can't be saved is not made), then the
+    /// score is written with them.
+    func setOptions(_ new: ScoreOptions) {
+        guard new != options else { return }
+        do {
+            try saveOptions(new)
+        } catch {
+            Self.logger.error("Score options could not be saved: \(error.localizedDescription, privacy: .public)")
+            notice = "That option couldn't be saved."
+            return
+        }
+        options = new
+        refreshRendition()
+    }
+
+    /// The title and composer the score is written with (the transcription was renamed).
+    func setNames(title: String, composer: String) {
+        guard title != self.title || composer != self.composer else { return }
+        self.title = title
+        self.composer = composer
+        refreshRendition()
+    }
+
+    /// Writes the current sheet for reading if its rendition is not current. The last one stays
+    /// on screen meanwhile; only the newest writing is shown.
+    private func refreshRendition() {
+        guard let sheet else { return }
+        if isRenditionCurrent {
+            // Back to what is shown: a writing still under way is not wanted any more.
+            renditionGeneration += 1
+            renditionTask?.cancel()
+            isWriting = false
+            return
+        }
+        let key = renditionKey(for: sheet)
+        renditionGeneration += 1
+        let mine = renditionGeneration
+        renditionTask?.cancel()
+        isWriting = true
+        let render = render
+        renditionTask = Task { [weak self] in
+            do {
+                let written = try await render(sheet, key)
+                guard let self, mine == self.renditionGeneration, !Task.isCancelled else { return }
+                self.isWriting = false
+                guard self.sheet?.id == sheet.id else { return }
+                self.rendition = written
+                self.displayChanged()
+                // Options or names changed while it was written.
+                self.refreshRendition()
+            } catch {
+                guard let self, mine == self.renditionGeneration else { return }
+                self.isWriting = false
+                guard !(error is CancellationError) else { return }
+                Self.logger.error("The score could not be written: \(error.localizedDescription, privacy: .public)")
+                self.notice = "The score couldn't be written with these options."
+            }
+        }
+    }
+
+    private func displayChanged() {
+        sheetRevision += 1
+    }
+
+    /// Writes `sheet` off the main actor (without a session).
+    @concurrent
+    nonisolated static func write(_ sheet: ScoredSheet, _ key: SheetRendition.Key) async throws -> SheetRendition {
+        try sheet.rendition(key)
+    }
+
+    // MARK: Changes
+
+    /// Applies a change to the corrections and re-scores; refused while another change is being
+    /// scored. If the change turns out not to fit the beats it is undone and `notice` says so.
+    func change(_ edit: (inout ScoreCorrections, [ScoreSection]) -> Void) {
+        guard canEdit else { return }
+        var next = corrections
+        edit(&next, sections)
+        guard next != corrections else { return }
+        pending = (corrections, undoStack)
+        undoStack.append(corrections)
+        apply(next)
+    }
+
+    func undo() {
+        guard canEdit, let previous = undoStack.last else { return }
+        pending = (corrections, undoStack)
+        undoStack.removeLast()
+        apply(previous)
+    }
+
+    private func apply(_ next: ScoreCorrections) {
+        corrections = next
+        notice = nil
+        generation += 1
+        let mine = generation
+        updating = .placingBars
+        scoreTask = Task { [weak self] in
+            await self?.run(generation: mine, wanted: next, isLoad: false)
+        }
+    }
+
+    func setPins(_ pins: ScoreCorrections.Pins, section: Int) {
+        change { c, derived in c.setPins(pins, section: section, derived: derived) }
+    }
+
+    /// Changes one setting of a section.
+    func updatePins(section: Int, _ edit: (inout ScoreCorrections.Pins) -> Void) {
+        change { c, derived in c.updatePins(section: section, derived: derived, edit) }
+    }
+
+    func split(atBar bar: Int) {
+        guard canEdit, let seconds = barLineSeconds(bar) else { return }
+        change { c, derived in c.split(at: seconds, derived: derived) }
+        if let index = sections.lastIndex(where: { $0.startBar <= bar }) { selectedSection = index + 1 }
+    }
+
+    /// Refused onto a bar where a section already starts (that section would be hidden).
+    func moveStart(ofSection index: Int, toBar bar: Int) {
+        guard let seconds = barLineSeconds(bar), !sections.contains(where: { $0.startBar == bar }) else { return }
+        change { c, derived in c.moveStart(ofSection: index, to: seconds, derived: derived) }
+    }
+
+    func mergeWithPrevious(section index: Int) {
+        guard canEdit else { return }
+        change { c, derived in c.mergeWithPrevious(section: index, derived: derived) }
+        selectedSection = max(0, index - 1)
+    }
+
+    func reset(section index: Int) {
+        change { c, derived in c.reset(section: index, derived: derived) }
+    }
+
+    /// Something was changed by hand: a split, a pin or a bar start.
+    var hasCorrections: Bool { corrections != ScoreCorrections() }
+
+    /// Removes every change in every section and re-scores once, giving the score as first made.
+    /// One undo puts all of them back.
+    func resetAll() {
+        guard canEdit, hasCorrections else { return }
+        change { c, _ in c = ScoreCorrections() }
+        selectedSection = 0
+    }
+
+    func barStarts(atSeconds seconds: Double) {
+        change { c, _ in c.addDownbeat(at: seconds) }
+    }
+
+    // MARK: Score positions
+
+    /// Recording time of the bar line where `bar` (0-based) starts.
+    func barLineSeconds(_ bar: Int) -> Double? {
+        guard let lines = sheet?.result.grid.downbeatsSec, bar > 0, bar < barLineCount else { return nil }
+        return lines[bar]
+    }
+
+    func sectionIndex(containingBar bar: Int) -> Int? {
+        sections.lastIndex { $0.startBar <= bar }
+    }
+
+    /// Bars (0-based) a section's start can move to: after the previous section's first bar, up to
+    /// its own last bar. Nil for the first section.
+    func startBarRange(of section: ScoreSection) -> ClosedRange<Int>? {
+        let all = sections
+        guard section.index > 0, section.index < all.count else { return nil }
+        let lo = all[section.index - 1].startBar + 1
+        let hi = min(section.endBar - 1, barLineCount - 1)
+        return lo <= hi ? lo...hi : nil
+    }
+
+    /// Bars (0-based) a section can be split at: any of its bars but the first.
+    func splitBarRange(of section: ScoreSection) -> ClosedRange<Int>? {
+        let lo = max(1, section.startBar + 1)
+        let hi = min(section.endBar - 1, barLineCount - 1)
+        return lo <= hi ? lo...hi : nil
+    }
+
+    /// Bars with a bar line that are printed: the grid can have a bar line after the last measure.
+    private var barLineCount: Int {
+        guard let sheet else { return 0 }
+        return min(sheet.result.grid.downbeatsSec.count, MusicXMLWriter.buildLayout(sheet.drawn).lastMeasure)
+    }
+
+    /// Measures in the document (the page's measure indices run from 0 to this minus 1).
+    var documentMeasureCount: Int {
+        guard let sheet else { return 0 }
+        let layout = MusicXMLWriter.buildLayout(sheet.drawn)
+        return max(0, layout.lastMeasure - layout.firstMeasure + 1)
+    }
+
+    /// Measure numbers of the document in order (0 is a pickup).
+    var firstMeasureNumber: Int {
+        guard let sheet else { return 1 }
+        return MusicXMLWriter.buildLayout(sheet.drawn).firstMeasure
+    }
+
+    /// The onset (recording seconds) of the note drawn at `quarter` (quarter notes from the start of
+    /// the document, as the page measures them) in `measure` with MIDI pitch `pitch`, if one is
+    /// close. Only a note of that pitch is taken, and none for a grace note (a bar doesn't start on
+    /// one): a tapped grace note gives nothing, and a tapped principal note is never matched to a
+    /// grace note drawn beside it.
+    func noteOnset(measure: Int, quarter: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
+        guard !grace, let sheet else { return nil }
+        // The document can start later than the result (a pickup trimmed to its first note, a
+        // silent one dropped): find the note where the result has it. A rolled chord is drawn at
+        // one onset, so look among the notes as drawn (their onset times are the played ones).
+        guard let offset = MusicXMLWriter.buildLayout(sheet.drawn).resultOffsetQuarters(measure: measure) else { return nil }
+        let target = quarter + offset
+        let candidates = sheet.drawn.notes.filter { n in
+            !n.isGrace && abs(n.onsetQuarter - target) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
+        }
+        guard let best = candidates.min(by: { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }) else { return nil }
+        // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
+        // can be played well before its bar line.
+        let startsBar = sheet.result.grid.downbeatsSec.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
+        return (best.onsetSec, startsBar)
+    }
+
+    /// A note this close to a bar line already starts that bar.
+    static let sameOnsetSeconds = 0.08
+
+    /// The nearest section start (not the first) within `maxBars` of `bar`; none when a section
+    /// already starts at `bar`.
+    func nearbyBoundary(toBar bar: Int, maxBars: Int = 4) -> ScoreSection? {
+        guard !sections.contains(where: { $0.startBar == bar }) else { return nil }
+        return sections.dropFirst()
+            .filter { $0.startBar != bar && abs($0.startBar - bar) <= maxBars }
+            .min { abs($0.startBar - bar) < abs($1.startBar - bar) }
+    }
+
+    /// Bars of `section` as indices into the document's measures, for tinting (a pickup, index 0,
+    /// with the first section; the grid can have a bar line after the last printed measure).
+    func measureIndices(of section: ScoreSection) -> ClosedRange<Int> {
+        let first = firstMeasureNumber
+        let lo = section.startBar == 0 ? 0 : section.startBar + 1 - first
+        let hi = max(lo, min(section.endBar - first, documentMeasureCount - 1))
+        return lo...hi
+    }
+
+    // MARK: Model evidence
+
+    /// The pinnable time signatures, most likely first by Model 1 over the section.
+    func timeSignatureChoices(for section: ScoreSection) -> [(label: String, probability: Double?)] {
+        let probs = sheet?.evidence.timeSignatureProbabilities(from: section.startSec, to: sectionEndSeconds(section))
+        let labels = MetreChoice.labels.enumerated().sorted { a, b in
+            let pa = probs?[a.element] ?? 0, pb = probs?[b.element] ?? 0
+            return pa != pb ? pa > pb : a.offset < b.offset
+        }.map(\.element)
+        return labels.map { ($0, probs?[$0]) }
+    }
+
+    /// Model 1's probability of the time signature the section shows, if it has one.
+    func timeSignatureConfidence(for section: ScoreSection) -> Double? {
+        guard let probs = sheet?.evidence.timeSignatureProbabilities(from: section.startSec, to: sectionEndSeconds(section)) else { return nil }
+        return probs[section.timeSignature.description]
+    }
+
+    /// Below this Model 1 probability for the time signature shown, a section is flagged as unsure.
+    static let unsureTimeSignatureBelow = 0.5
+
+    func isUnsure(_ section: ScoreSection) -> Bool {
+        guard section.pins.timeSignature == nil, let p = timeSignatureConfidence(for: section) else { return false }
+        return p < Self.unsureTimeSignatureBelow
+    }
+
+    /// Every key, best match for the section's notes first.
+    func keyChoices(for section: ScoreSection) -> [ScoreKey] {
+        let scores = sheet?.evidence.keyScores(from: section.startSec, to: sectionEndSeconds(section))
+        return ScoreKey.all.enumerated().sorted { a, b in
+            let sa = scores?[a.element] ?? 0, sb = scores?[b.element] ?? 0
+            if sa != sb { return sa > sb }
+            if abs(a.element.fifths) != abs(b.element.fifths) { return abs(a.element.fifths) < abs(b.element.fifths) }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    private func sectionEndSeconds(_ section: ScoreSection) -> Double? {
+        let all = sections
+        return section.index + 1 < all.count ? all[section.index + 1].startSec : nil
+    }
+}

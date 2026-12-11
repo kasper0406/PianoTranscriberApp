@@ -138,6 +138,21 @@ final class RollModelTests: XCTestCase {
         XCTAssertEqual(model.notes[1].release, 5.5, "No pedal: rings until the key is released")
     }
 
+    /// As in the MIDI the player plays (note-off before CC64 on the same tick), a pedal pressed
+    /// exactly at the key release, also a re-pedal, does not catch the note.
+    func testAPedalPressedAtTheKeyReleaseDoesNotHoldTheNote() {
+        let pedals = [SustainPedalEvent(onset: 1, offset: 2), SustainPedalEvent(onset: 2, offset: 3)]
+        let notes = [note(1.5, 2, 40), note(1.5, 1.8, 52), note(2.5, 2.6, 64)]
+        let model = RollModel(notes: notes, pedals: pedals, duration: 4)
+        let byKey = Dictionary(uniqueKeysWithValues: model.notes.map { ($0.key, $0) })
+        XCTAssertEqual(byKey[40]?.release, 2, "Released as the first press lifts; the re-pedal is too late")
+        XCTAssertEqual(byKey[52]?.release ?? 0, 2, accuracy: 1e-9, "Held until the first press lifts")
+        XCTAssertEqual(byKey[64]?.release ?? 0, 3, accuracy: 1e-9)
+        // Earlier (sound-end) records keep the old computation.
+        let legacy = RollModel(notes: notes, pedals: pedals, duration: 4, noteEnd: .soundEnd)
+        XCTAssertEqual(legacy.notes.first { $0.key == 40 }?.release ?? 0, 3, accuracy: 1e-9)
+    }
+
     func testDensityBins() {
         let model = RollModel(notes: [note(0.1, 0.2, 60, 50), note(0.3, 0.4, 62, 90), note(2.2, 2.3, 64, 70)], pedals: [], duration: 3)
         XCTAssertEqual(model.density.counts, [2, 0, 0, 0, 1, 0])

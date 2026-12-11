@@ -12,7 +12,12 @@ import SwiftUI
 struct RollCanvasView: View {
     let playback: RollPlayback
     let design: any RollDesign
+    /// The printed score's bars, if known (nil: none to draw).
+    var bars: RollBarsSource? = nil
 
+    @AppStorage(RollBarsSource.visibilityKey) private var showsBarLines = true
+    /// True for the moment newly arrived bars fade in, so a paused roll keeps drawing.
+    @State private var isFadingInBars = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .caption2) private var scaledLabelSize: CGFloat = 11
@@ -100,20 +105,44 @@ struct RollCanvasView: View {
     private func canvas(insets: EdgeInsets) -> some View {
         // Reading these here (not only inside the Canvas closure) makes the view update when
         // the position is moved while paused, even though the timeline is paused.
-        let paused = !(playback.isMoving || design.needsAnimationFrames)
+        let paused = !(playback.isMoving || design.needsAnimationFrames || isFadingInBars)
         let palette = RollPalette.resolve(colorScheme)
         let labelSize = min(scaledLabelSize, Self.maximumLabelSize)
         let reduceMotion = reduceMotion
+        let shownBars = shownBars
+        let barsArrival = bars?.arrivalTime ?? 0
+        // Fading from the moment the bars arrive (before the timer below has started), so the
+        // first frame with them is not drawn opaque; once settled they are opaque whatever the
+        // paused timeline's date.
+        let isFading = !reduceMotion
+            && (isFadingInBars || Date.timeIntervalSinceReferenceDate - barsArrival < Self.barsFadeDuration)
         return TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
             let position = playback.position
             let isPlaying = playback.isPlaying
             let time = timeline.date.timeIntervalSinceReferenceDate
             Canvas { context, size in
-                let frame = RollFrame(size: size, occupiedInsets: insets, position: position, isPlaying: isPlaying,
+                var frame = RollFrame(size: size, occupiedInsets: insets, position: position, isPlaying: isPlaying,
                                       time: time, palette: palette, reduceMotion: reduceMotion, labelSize: labelSize)
+                frame.bars = shownBars
+                frame.barsOpacity = isFading ? min(1, max(0, (time - barsArrival) / Self.barsFadeDuration)) : 1
                 design.draw(in: &context, frame: frame)
             }
         }
+        // One timer per arrival; a newer arrival cancels the older timer.
+        .task(id: barsArrival) {
+            guard barsArrival > 0, !reduceMotion else { return }
+            isFadingInBars = true
+            guard (try? await Task.sleep(for: .seconds(Self.barsFadeDuration + 0.05))) != nil else { return }
+            isFadingInBars = false
+        }
+    }
+
+    private static let barsFadeDuration = 0.4
+
+    /// The bars the design draws: nil when the user hides them or the design has none.
+    private var shownBars: ScoreBars? {
+        guard showsBarLines, design.id.showsBarLines, let bars = bars?.bars, !bars.isEmpty else { return nil }
+        return bars
     }
 
     // MARK: - Gestures
@@ -149,6 +178,17 @@ struct RollCanvasView: View {
         if !sounding.isEmpty {
             let names = sounding.prefix(6).map { PianoKeys.name($0.key) }.joined(separator: ", ")
             parts.append(String(localized: "Playing \(names)"))
+        }
+        if let bar = shownBars?.bar(at: position) {
+            if bar.isPickup {
+                parts.append(String(localized: "Pickup bar"))
+            } else if bar.pass == 2 {
+                parts.append(String(localized: "Bar \(bar.printedNumber), second time"))
+            } else if bar.pass == 1 {
+                parts.append(String(localized: "Bar \(bar.printedNumber), first time"))
+            } else {
+                parts.append(String(localized: "Bar \(bar.printedNumber)"))
+            }
         }
         if let summary = design.accessibilitySummary {
             parts.append(summary)

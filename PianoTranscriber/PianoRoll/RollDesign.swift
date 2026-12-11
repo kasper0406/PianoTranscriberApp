@@ -38,6 +38,9 @@ enum RollDesignID: String, CaseIterable, Identifiable, Sendable {
 
     var isAvailable: Bool { Self.available.contains(self) }
 
+    /// Designs that draw the score's bar and beat lines (and so offer the toggle).
+    var showsBarLines: Bool { self != .ribbon }
+
     /// The stored choice, or the default if it names a design this build does not have.
     static func resolved(_ stored: RollDesignID) -> RollDesignID {
         stored.isAvailable ? stored : .default
@@ -72,6 +75,11 @@ struct RollFrame {
     var reduceMotion: Bool
     /// Point size of key labels (follows Dynamic Type, capped by the host).
     var labelSize: CGFloat
+    /// The printed score's bars to draw as bar and beat lines, nil when they are hidden or not
+    /// known yet. Designs that show them draw them in the same pass as the notes.
+    var bars: ScoreBars? = nil
+    /// 0…1 while the bars fade in after they arrive.
+    var barsOpacity: Double = 1
 
     /// The full height between the horizontal insets (notch / Dynamic Island in landscape).
     var contentRect: CGRect {

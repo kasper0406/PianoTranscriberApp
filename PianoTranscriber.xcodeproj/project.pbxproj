@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		7414BDBE2BF50753003E242C /* PianoTranscriberApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */; };
 		74A0A0022D0000000000A002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */; };
+		74A0A0042D0000000000A004 /* salamander-c5.toml in Resources */ = {isa = PBXBuildFile; fileRef = 74A0A0032D0000000000A003 /* salamander-c5.toml */; };
 		7414BDC22BF50755003E242C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7414BDC12BF50755003E242C /* Assets.xcassets */; };
 		7414BDC52BF50755003E242C /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7414BDC42BF50755003E242C /* Preview Assets.xcassets */; };
 		7414BDCF2BF50755003E242C /* PianoTranscriberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7414BDCE2BF50755003E242C /* PianoTranscriberTests.swift */; };
@@ -20,12 +21,14 @@
 		746821102C06095F00CB4015 /* PianoRollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7468210F2C06095F00CB4015 /* PianoRollView.swift */; };
 		746821122C076D8B00CB4015 /* AudioManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 746821112C076D8B00CB4015 /* AudioManager.swift */; };
 		74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */; };
-		74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */ = {isa = PBXBuildFile; fileRef = 74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */; };
 		C0DEC0DE0000000000000002 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* Transcription.swift */; };
 		C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* WindowLayout.swift */; };
 		C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* AudioLoader.swift */; };
 		C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* MidiFile.swift */; };
 		C0DEC0DE000000000000000A /* ModelUtil.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000009 /* ModelUtil.xcframework */; };
+		E3A70E0E0000000000000002 /* PianoEmulator.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000001 /* PianoEmulator.xcframework */; };
+		E3A70E0E0000000000000005 /* ModelledPiano.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000004 /* ModelledPiano.swift */; };
+		0A11E0B50000000000000002 /* OutputLimiter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A11E0B50000000000000001 /* OutputLimiter.swift */; };
 		C0DEC0DE000000000000000D /* TranscriptionPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */; };
 		C0DEC0DE000000000000000F /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000E /* Fixtures */; };
 		C0DEC0DE0000000000000011 /* TranscriptionRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */; };
@@ -62,6 +65,50 @@
 		C0DEC0DE0000000000000051 /* LaunchCurtain.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000050 /* LaunchCurtain.swift */; };
 		C0DEC0DE0000000000000053 /* ProcessingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000052 /* ProcessingView.swift */; };
 		C0DEC0DE0000000000000055 /* MascotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000054 /* MascotTests.swift */; };
+		C0DEC0DE0000000000000058 /* ScoreTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000057 /* ScoreTypes.swift */; };
+		C0DEC0DE000000000000005A /* NumpyCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000059 /* NumpyCompat.swift */; };
+		C0DEC0DE000000000000005C /* BeatTrackerFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000005B /* BeatTrackerFeatures.swift */; };
+		C0DEC0DE000000000000005E /* BeatTrackerStitching.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000005D /* BeatTrackerStitching.swift */; };
+		C0DEC0DE0000000000000060 /* Reconciler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000005F /* Reconciler.swift */; };
+		C0DEC0DE0000000000000062 /* NoteRefinerFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000061 /* NoteRefinerFeatures.swift */; };
+		C0DEC0DE0000000000000064 /* NoteRefinerDecoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000063 /* NoteRefinerDecoding.swift */; };
+		C0DEC0DE0000000000000066 /* KeyAndSpelling.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000065 /* KeyAndSpelling.swift */; };
+		C0DEC0DE0000000000000068 /* MusicXMLWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000067 /* MusicXMLWriter.swift */; };
+		C0DEC0DE000000000000006A /* SheetMusicScorer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000069 /* SheetMusicScorer.swift */; };
+		C0DEC0DE000000000000006C /* MidiToScore_BeatTracker.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006B /* MidiToScore_BeatTracker.mlpackage */; };
+		C0DEC0DE000000000000006E /* MidiToScore_NoteRefinerPass1.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006D /* MidiToScore_NoteRefinerPass1.mlpackage */; };
+		C0DEC0DE0000000000000070 /* MidiToScoreRuntimeConfig.json in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000006F /* MidiToScoreRuntimeConfig.json */; };
+		C0DEC0DE0000000000000072 /* SheetMusic in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000071 /* SheetMusic */; };
+		C0DEC0DE0000000000000075 /* ScorerReconciler.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */; };
+		C0DEC0DE0000000000000077 /* SheetMusicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000076 /* SheetMusicTests.swift */; };
+		C0DEC0DE0000000000000091 /* ScoreCorrectionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000090 /* ScoreCorrectionsTests.swift */; };
+		C0DEC0DE0000000000000079 /* SheetMusicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000078 /* SheetMusicView.swift */; };
+		C0DEC0DE000000000000008B /* ScoreCorrections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000008A /* ScoreCorrections.swift */; };
+		C0DEC0DE000000000000008D /* SheetMusicModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000008C /* SheetMusicModel.swift */; };
+		C0DEC0DE000000000000008F /* SheetMusicAdjustViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000008E /* SheetMusicAdjustViews.swift */; };
+		C0DEC0DE000000000000007B /* MusicXMLExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000007A /* MusicXMLExport.swift */; };
+		C0DEC0DE000000000000007D /* ScorePDFRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000007C /* ScorePDFRenderer.swift */; };
+		C0DEC0DE000000000000007F /* MidiToScore_BeatMetre.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000007E /* MidiToScore_BeatMetre.mlpackage */; };
+		C0DEC0DE0000000000000081 /* MidiToScore_NoteRefinerPass2.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000080 /* MidiToScore_NoteRefinerPass2.mlpackage */; };
+		C0DEC0DE0000000000000083 /* Silence.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000082 /* Silence.swift */; };
+		C0DEC0DE0000000000000085 /* BeatMetre.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000084 /* BeatMetre.swift */; };
+		C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000086 /* VoiceDecoding.swift */; };
+		C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */; };
+		C0DEC0DE00000000000000A1 /* ScoreOrnaments.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A0 /* ScoreOrnaments.swift */; };
+		C0DEC0DE00000000000000A3 /* ScoreDynamics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A2 /* ScoreDynamics.swift */; };
+		C0DEC0DE00000000000000A5 /* MusicXMLDirections.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A4 /* MusicXMLDirections.swift */; };
+		C0DEC0DE00000000000000A7 /* ScoreSimplify.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE00000000000000A6 /* ScoreSimplify.swift */; };
+		E3A70E0E0000000000000007 /* ModelledPianoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A70E0E0000000000000006 /* ModelledPianoTests.swift */; };
+		BA41E5000000000000000002 /* RollBarsMeasurementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */; };
+		BA41E5000000000000000004 /* RollBarLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000003 /* RollBarLines.swift */; };
+		BA41E5000000000000000006 /* ScoreBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000005 /* ScoreBars.swift */; };
+		BA41E5000000000000000008 /* ScoreStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000007 /* ScoreStore.swift */; };
+		BA41E500000000000000000A /* RollBarsSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000009 /* RollBarsSource.swift */; };
+		BA41E500000000000000000C /* RollBarsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000B /* RollBarsTests.swift */; };
+		BA41E500000000000000000E /* SheetScoreSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000D /* SheetScoreSession.swift */; };
+		A0D105110000000000000003 /* AudioRenderShim.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D105110000000000000002 /* AudioRenderShim.m */; };
+		BA41E5000000000000000010 /* ScoreOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000F /* ScoreOptions.swift */; };
+		BA41E5000000000000000012 /* ScoreRepeats.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000011 /* ScoreRepeats.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -85,6 +132,7 @@
 		7414BDBA2BF50753003E242C /* PianoTranscriber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PianoTranscriber.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PianoTranscriberApp.swift; sourceTree = "<group>"; };
 		74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		74A0A0032D0000000000A003 /* salamander-c5.toml */ = {isa = PBXFileReference; lastKnownFileType = text; name = "salamander-c5.toml"; path = "Resources/salamander-c5.toml"; sourceTree = "<group>"; };
 		7414BDC12BF50755003E242C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7414BDC42BF50755003E242C /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
 		7414BDCA2BF50755003E242C /* PianoTranscriberTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PianoTranscriberTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -100,13 +148,16 @@
 		746821112C076D8B00CB4015 /* AudioManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioManager.swift; sourceTree = "<group>"; };
 		74B617F52C19EFBA0099BF75 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Audio2Midi.mlpackage; sourceTree = "<group>"; };
-		74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */ = {isa = PBXFileReference; lastKnownFileType = file; path = PianoSamples.sf2; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000001 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000003 /* WindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayout.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* AudioLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLoader.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000007 /* MidiFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiFile.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000009 /* ModelUtil.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ModelUtil.xcframework; path = model_utils/ModelUtil.xcframework; sourceTree = "<group>"; };
 		C0DEC0DE000000000000000B /* ModelUtil.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ModelUtil.h; path = model_utils/Headers/ModelUtil.h; sourceTree = "<group>"; };
+		E3A70E0E0000000000000001 /* PianoEmulator.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = PianoEmulator.xcframework; path = piano_emulator/PianoEmulator.xcframework; sourceTree = "<group>"; };
+		E3A70E0E0000000000000003 /* piano_emulator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = piano_emulator.h; path = piano_emulator/Headers/piano_emulator.h; sourceTree = "<group>"; };
+		E3A70E0E0000000000000004 /* ModelledPiano.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelledPiano.swift; sourceTree = "<group>"; };
+		0A11E0B50000000000000001 /* OutputLimiter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputLimiter.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionPipelineTests.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000000E /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionRecord.swift; sourceTree = "<group>"; };
@@ -143,6 +194,52 @@
 		C0DEC0DE0000000000000050 /* LaunchCurtain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchCurtain.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000052 /* ProcessingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessingView.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000054 /* MascotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000057 /* ScoreTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreTypes.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000059 /* NumpyCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NumpyCompat.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000005B /* BeatTrackerFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatTrackerFeatures.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000005D /* BeatTrackerStitching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatTrackerStitching.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000005F /* Reconciler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reconciler.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000061 /* NoteRefinerFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteRefinerFeatures.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000063 /* NoteRefinerDecoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteRefinerDecoding.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000065 /* KeyAndSpelling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyAndSpelling.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000067 /* MusicXMLWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLWriter.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000069 /* SheetMusicScorer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicScorer.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000006B /* MidiToScore_BeatTracker.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_BeatTracker.mlpackage; sourceTree = "<group>"; };
+		C0DEC0DE000000000000006D /* MidiToScore_NoteRefinerPass1.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_NoteRefinerPass1.mlpackage; sourceTree = "<group>"; };
+		C0DEC0DE000000000000006F /* MidiToScoreRuntimeConfig.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = MidiToScoreRuntimeConfig.json; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000071 /* SheetMusic */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SheetMusic; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000073 /* ScorerReconciler.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ScorerReconciler.h; path = model_utils/Headers/ScorerReconciler.h; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ScorerReconciler.xcframework; path = model_utils/ScorerReconciler.xcframework; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000076 /* SheetMusicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000090 /* ScoreCorrectionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreCorrectionsTests.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000078 /* SheetMusicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicView.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000008A /* ScoreCorrections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreCorrections.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000008C /* SheetMusicModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicModel.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000008E /* SheetMusicAdjustViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetMusicAdjustViews.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000007A /* MusicXMLExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLExport.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000007C /* ScorePDFRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScorePDFRenderer.swift; sourceTree = "<group>"; };
+		C0DEC0DE000000000000007E /* MidiToScore_BeatMetre.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_BeatMetre.mlpackage; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000080 /* MidiToScore_NoteRefinerPass2.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = MidiToScore_NoteRefinerPass2.mlpackage; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000082 /* Silence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Silence.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000084 /* BeatMetre.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatMetre.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000086 /* VoiceDecoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDecoding.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLLayout.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A0 /* ScoreOrnaments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreOrnaments.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A2 /* ScoreDynamics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreDynamics.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A4 /* MusicXMLDirections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicXMLDirections.swift; sourceTree = "<group>"; };
+		C0DEC0DE00000000000000A6 /* ScoreSimplify.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreSimplify.swift; sourceTree = "<group>"; };
+		E3A70E0E0000000000000006 /* ModelledPianoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelledPianoTests.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsMeasurementTests.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000003 /* RollBarLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarLines.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000005 /* ScoreBars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreBars.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000007 /* ScoreStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreStore.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000009 /* RollBarsSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsSource.swift; sourceTree = "<group>"; };
+		BA41E500000000000000000B /* RollBarsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsTests.swift; sourceTree = "<group>"; };
+		BA41E500000000000000000D /* SheetScoreSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetScoreSession.swift; sourceTree = "<group>"; };
+		A0D105110000000000000001 /* AudioRenderShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AudioRenderShim.h; sourceTree = "<group>"; };
+		A0D105110000000000000002 /* AudioRenderShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AudioRenderShim.m; sourceTree = "<group>"; };
+		BA41E500000000000000000F /* ScoreOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreOptions.swift; sourceTree = "<group>"; };
+		BA41E5000000000000000011 /* ScoreRepeats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreRepeats.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -150,7 +247,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0DEC0DE0000000000000075 /* ScorerReconciler.xcframework in Frameworks */,
 				C0DEC0DE000000000000000A /* ModelUtil.xcframework in Frameworks */,
+				E3A70E0E0000000000000002 /* PianoEmulator.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -195,6 +294,7 @@
 		7414BDBC2BF50753003E242C /* PianoTranscriber */ = {
 			isa = PBXGroup;
 			children = (
+				C0DEC0DE0000000000000056 /* SheetMusic */,
 				74B617F52C19EFBA0099BF75 /* Info.plist */,
 				7468210A2C0600DD00CB4015 /* PianoRoll */,
 				C0DEC0DE0000000000000022 /* Library */,
@@ -206,6 +306,7 @@
 				C0DEC0DE0000000000000005 /* AudioLoader.swift */,
 				7414BDC12BF50755003E242C /* Assets.xcassets */,
 				74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */,
+				74A0A0032D0000000000A003 /* salamander-c5.toml */,
 				7414BDC32BF50755003E242C /* Preview Content */,
 				746820B72BF5097D00CB4015 /* Transcriber.swift */,
 				746820D92BF67DD800CB4015 /* PianoTranscriber-Bridging-Header.h */,
@@ -226,6 +327,10 @@
 		7414BDCD2BF50755003E242C /* PianoTranscriberTests */ = {
 			isa = PBXGroup;
 			children = (
+				BA41E500000000000000000B /* RollBarsTests.swift */,
+				BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */,
+				C0DEC0DE0000000000000076 /* SheetMusicTests.swift */,
+				C0DEC0DE0000000000000090 /* ScoreCorrectionsTests.swift */,
 				7414BDCE2BF50755003E242C /* PianoTranscriberTests.swift */,
 				C0DEC0DE000000000000000C /* TranscriptionPipelineTests.swift */,
 				C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */,
@@ -233,6 +338,7 @@
 				C0DEC0DE000000000000003F /* RollDesignsTests.swift */,
 				C0DEC0DE0000000000000047 /* RecordingTests.swift */,
 				C0DEC0DE0000000000000054 /* MascotTests.swift */,
+				E3A70E0E0000000000000006 /* ModelledPianoTests.swift */,
 				C0DEC0DE000000000000000E /* Fixtures */,
 			);
 			path = PianoTranscriberTests;
@@ -250,8 +356,13 @@
 		746820BB2BF61F2500CB4015 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				C0DEC0DE0000000000000080 /* MidiToScore_NoteRefinerPass2.mlpackage */,
+				C0DEC0DE000000000000007E /* MidiToScore_BeatMetre.mlpackage */,
+				C0DEC0DE0000000000000071 /* SheetMusic */,
+				C0DEC0DE000000000000006F /* MidiToScoreRuntimeConfig.json */,
+				C0DEC0DE000000000000006D /* MidiToScore_NoteRefinerPass1.mlpackage */,
+				C0DEC0DE000000000000006B /* MidiToScore_BeatTracker.mlpackage */,
 				74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */,
-				74E3C7392C1869DC007FD68C /* PianoSamples.sf2 */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -288,6 +399,10 @@
 		7468210A2C0600DD00CB4015 /* PianoRoll */ = {
 			isa = PBXGroup;
 			children = (
+				BA41E5000000000000000009 /* RollBarsSource.swift */,
+				BA41E5000000000000000003 /* RollBarLines.swift */,
+				A0D105110000000000000002 /* AudioRenderShim.m */,
+				A0D105110000000000000001 /* AudioRenderShim.h */,
 				7468210F2C06095F00CB4015 /* PianoRollView.swift */,
 				C0DEC0DE0000000000000023 /* PlaybackClock.swift */,
 				C0DEC0DE0000000000000025 /* RollPlayback.swift */,
@@ -305,6 +420,8 @@
 				C0DEC0DE000000000000001E /* PlayerView.swift */,
 				746821112C076D8B00CB4015 /* AudioManager.swift */,
 				C0DEC0DE0000000000000007 /* MidiFile.swift */,
+				E3A70E0E0000000000000004 /* ModelledPiano.swift */,
+				0A11E0B50000000000000001 /* OutputLimiter.swift */,
 			);
 			path = PianoRoll;
 			sourceTree = "<group>";
@@ -312,10 +429,50 @@
 		A794B1AB51607FFF5D7EA15B /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				C0DEC0DE0000000000000074 /* ScorerReconciler.xcframework */,
+				C0DEC0DE0000000000000073 /* ScorerReconciler.h */,
 				C0DEC0DE000000000000000B /* ModelUtil.h */,
 				C0DEC0DE0000000000000009 /* ModelUtil.xcframework */,
+				E3A70E0E0000000000000003 /* piano_emulator.h */,
+				E3A70E0E0000000000000001 /* PianoEmulator.xcframework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		C0DEC0DE0000000000000056 /* SheetMusic */ = {
+			isa = PBXGroup;
+			children = (
+				BA41E5000000000000000011 /* ScoreRepeats.swift */,
+				BA41E500000000000000000F /* ScoreOptions.swift */,
+				BA41E500000000000000000D /* SheetScoreSession.swift */,
+				BA41E5000000000000000007 /* ScoreStore.swift */,
+				BA41E5000000000000000005 /* ScoreBars.swift */,
+				C0DEC0DE0000000000000088 /* MusicXMLLayout.swift */,
+				C0DEC0DE00000000000000A0 /* ScoreOrnaments.swift */,
+				C0DEC0DE00000000000000A2 /* ScoreDynamics.swift */,
+				C0DEC0DE00000000000000A4 /* MusicXMLDirections.swift */,
+				C0DEC0DE00000000000000A6 /* ScoreSimplify.swift */,
+				C0DEC0DE0000000000000086 /* VoiceDecoding.swift */,
+				C0DEC0DE0000000000000084 /* BeatMetre.swift */,
+				C0DEC0DE0000000000000082 /* Silence.swift */,
+				C0DEC0DE000000000000007C /* ScorePDFRenderer.swift */,
+				C0DEC0DE000000000000007A /* MusicXMLExport.swift */,
+				C0DEC0DE0000000000000078 /* SheetMusicView.swift */,
+				C0DEC0DE000000000000008A /* ScoreCorrections.swift */,
+				C0DEC0DE000000000000008C /* SheetMusicModel.swift */,
+				C0DEC0DE000000000000008E /* SheetMusicAdjustViews.swift */,
+				C0DEC0DE0000000000000069 /* SheetMusicScorer.swift */,
+				C0DEC0DE0000000000000067 /* MusicXMLWriter.swift */,
+				C0DEC0DE0000000000000065 /* KeyAndSpelling.swift */,
+				C0DEC0DE0000000000000063 /* NoteRefinerDecoding.swift */,
+				C0DEC0DE0000000000000061 /* NoteRefinerFeatures.swift */,
+				C0DEC0DE000000000000005F /* Reconciler.swift */,
+				C0DEC0DE000000000000005D /* BeatTrackerStitching.swift */,
+				C0DEC0DE000000000000005B /* BeatTrackerFeatures.swift */,
+				C0DEC0DE0000000000000059 /* NumpyCompat.swift */,
+				C0DEC0DE0000000000000057 /* ScoreTypes.swift */,
+			);
+			path = SheetMusic;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -423,10 +580,12 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0DEC0DE0000000000000072 /* SheetMusic in Resources */,
+				C0DEC0DE0000000000000070 /* MidiToScoreRuntimeConfig.json in Resources */,
 				7414BDC52BF50755003E242C /* Preview Assets.xcassets in Resources */,
-				74E3C73A2C1869EA007FD68C /* PianoSamples.sf2 in Resources */,
 				7414BDC22BF50755003E242C /* Assets.xcassets in Resources */,
 				74A0A0022D0000000000A002 /* PrivacyInfo.xcprivacy in Resources */,
+				74A0A0042D0000000000A004 /* salamander-c5.toml in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -452,6 +611,42 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA41E5000000000000000012 /* ScoreRepeats.swift in Sources */,
+				BA41E5000000000000000010 /* ScoreOptions.swift in Sources */,
+				BA41E500000000000000000E /* SheetScoreSession.swift in Sources */,
+				BA41E500000000000000000A /* RollBarsSource.swift in Sources */,
+				BA41E5000000000000000008 /* ScoreStore.swift in Sources */,
+				BA41E5000000000000000006 /* ScoreBars.swift in Sources */,
+				BA41E5000000000000000004 /* RollBarLines.swift in Sources */,
+				A0D105110000000000000003 /* AudioRenderShim.m in Sources */,
+				C0DEC0DE0000000000000089 /* MusicXMLLayout.swift in Sources */,
+				C0DEC0DE00000000000000A1 /* ScoreOrnaments.swift in Sources */,
+				C0DEC0DE00000000000000A3 /* ScoreDynamics.swift in Sources */,
+				C0DEC0DE00000000000000A5 /* MusicXMLDirections.swift in Sources */,
+				C0DEC0DE00000000000000A7 /* ScoreSimplify.swift in Sources */,
+				C0DEC0DE0000000000000087 /* VoiceDecoding.swift in Sources */,
+				C0DEC0DE0000000000000085 /* BeatMetre.swift in Sources */,
+				C0DEC0DE0000000000000083 /* Silence.swift in Sources */,
+				C0DEC0DE0000000000000081 /* MidiToScore_NoteRefinerPass2.mlpackage in Sources */,
+				C0DEC0DE000000000000007F /* MidiToScore_BeatMetre.mlpackage in Sources */,
+				C0DEC0DE000000000000007D /* ScorePDFRenderer.swift in Sources */,
+				C0DEC0DE000000000000007B /* MusicXMLExport.swift in Sources */,
+				C0DEC0DE0000000000000079 /* SheetMusicView.swift in Sources */,
+				C0DEC0DE000000000000008B /* ScoreCorrections.swift in Sources */,
+				C0DEC0DE000000000000008D /* SheetMusicModel.swift in Sources */,
+				C0DEC0DE000000000000008F /* SheetMusicAdjustViews.swift in Sources */,
+				C0DEC0DE000000000000006E /* MidiToScore_NoteRefinerPass1.mlpackage in Sources */,
+				C0DEC0DE000000000000006C /* MidiToScore_BeatTracker.mlpackage in Sources */,
+				C0DEC0DE000000000000006A /* SheetMusicScorer.swift in Sources */,
+				C0DEC0DE0000000000000068 /* MusicXMLWriter.swift in Sources */,
+				C0DEC0DE0000000000000066 /* KeyAndSpelling.swift in Sources */,
+				C0DEC0DE0000000000000064 /* NoteRefinerDecoding.swift in Sources */,
+				C0DEC0DE0000000000000062 /* NoteRefinerFeatures.swift in Sources */,
+				C0DEC0DE0000000000000060 /* Reconciler.swift in Sources */,
+				C0DEC0DE000000000000005E /* BeatTrackerStitching.swift in Sources */,
+				C0DEC0DE000000000000005C /* BeatTrackerFeatures.swift in Sources */,
+				C0DEC0DE000000000000005A /* NumpyCompat.swift in Sources */,
+				C0DEC0DE0000000000000058 /* ScoreTypes.swift in Sources */,
 				C0DEC0DE0000000000000002 /* Transcription.swift in Sources */,
 				C0DEC0DE0000000000000011 /* TranscriptionRecord.swift in Sources */,
 				C0DEC0DE0000000000000013 /* TranscriptionLibrary.swift in Sources */,
@@ -472,6 +667,8 @@
 				C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */,
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
 				C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */,
+				E3A70E0E0000000000000005 /* ModelledPiano.swift in Sources */,
+				0A11E0B50000000000000002 /* OutputLimiter.swift in Sources */,
 				746820C12BF647C600CB4015 /* MidiDecoder.swift in Sources */,
 				7414BDBE2BF50753003E242C /* PianoTranscriberApp.swift in Sources */,
 				746821102C06095F00CB4015 /* PianoRollView.swift in Sources */,
@@ -499,6 +696,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BA41E500000000000000000C /* RollBarsTests.swift in Sources */,
+				BA41E5000000000000000002 /* RollBarsMeasurementTests.swift in Sources */,
+				C0DEC0DE0000000000000077 /* SheetMusicTests.swift in Sources */,
+				C0DEC0DE0000000000000091 /* ScoreCorrectionsTests.swift in Sources */,
 				7414BDCF2BF50755003E242C /* PianoTranscriberTests.swift in Sources */,
 				C0DEC0DE000000000000000D /* TranscriptionPipelineTests.swift in Sources */,
 				C0DEC0DE0000000000000021 /* TranscriptionLibraryTests.swift in Sources */,
@@ -506,6 +707,7 @@
 				C0DEC0DE0000000000000040 /* RollDesignsTests.swift in Sources */,
 				C0DEC0DE0000000000000048 /* RecordingTests.swift in Sources */,
 				C0DEC0DE0000000000000055 /* MascotTests.swift in Sources */,
+				E3A70E0E0000000000000007 /* ModelledPianoTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -665,7 +867,10 @@
 				DEVELOPMENT_TEAM = CTUVWBX944;
 				ENABLE_PREVIEWS = YES;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/model_utils/Headers",
+					"$(PROJECT_DIR)/piano_emulator/Headers",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
@@ -684,6 +889,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.kappertech.PianoTranscriber;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK";
 				SWIFT_OBJC_BRIDGING_HEADER = "PianoTranscriber/PianoTranscriber-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
@@ -703,7 +909,10 @@
 				DEVELOPMENT_TEAM = CTUVWBX944;
 				ENABLE_PREVIEWS = YES;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/model_utils/Headers",
+					"$(PROJECT_DIR)/piano_emulator/Headers",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = PianoTranscriber/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Piano Transcriber";
@@ -722,6 +931,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.kappertech.PianoTranscriber;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK";
 				SWIFT_OBJC_BRIDGING_HEADER = "PianoTranscriber/PianoTranscriber-Bridging-Header.h";
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -737,7 +947,10 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = CTUVWBX944;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/model_utils/Headers",
+					"$(PROJECT_DIR)/piano_emulator/Headers",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 2.0;
@@ -759,7 +972,10 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = CTUVWBX944;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/model_utils/Headers";
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/model_utils/Headers",
+					"$(PROJECT_DIR)/piano_emulator/Headers",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 2.0;

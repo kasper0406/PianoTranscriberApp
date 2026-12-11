@@ -1,0 +1,578 @@
+{
+ "cpu": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.05088090896606445,
+    "argmax_agree": [
+     49660,
+     49663
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.043974876403808594,
+    "argmax_agree": [
+     24817,
+     24834
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.11827564239501953,
+    "argmax_agree": [
+     49371,
+     49663
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.03101460076868534,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.04268908500671387,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.010144300758838654,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.07351875305175781,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.04856443405151367,
+    "argmax_agree": [
+     24818,
+     24834
+    ]
+   },
+   "bm.downbeat_logits": {
+    "max_abs": 0.12081384658813477,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "bm.grouping_logits": {
+    "max_abs": 0.03156089782714844,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.octave_logits": {
+    "max_abs": 0.01892566680908203,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.written_ts_logits": {
+    "max_abs": 0.029985427856445312,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.07107830047607422,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.025252819061279297,
+    "argmax_agree": [
+     14,
+     14
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.04603433609008789,
+    "argmax_agree": [
+     4599,
+     4600
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.011652708053588867,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.08961868286132812,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.07681083679199219,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.3271064758300781,
+    "argmax_agree": [
+     4544,
+     4600
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 43.10462495777756,
+   "bm": 29.869291523937136,
+   "m2_pass1": 14.065041963476688,
+   "m2_pass2": 18.969832977745682
+  }
+ },
+ "gpu": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.007828235626220703,
+    "argmax_agree": [
+     49662,
+     49663
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.006392002105712891,
+    "argmax_agree": [
+     24826,
+     24834
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.017568588256835938,
+    "argmax_agree": [
+     49609,
+     49663
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.008436949923634529,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.0071604251861572266,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.001719161868095398,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.010787487030029297,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.008618354797363281,
+    "argmax_agree": [
+     24833,
+     24834
+    ]
+   },
+   "bm.downbeat_logits": {
+    "max_abs": 0.0166018009185791,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "bm.grouping_logits": {
+    "max_abs": 0.003143310546875,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.octave_logits": {
+    "max_abs": 0.003140091896057129,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.written_ts_logits": {
+    "max_abs": 0.0028543472290039062,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.014062643051147461,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.005758523941040039,
+    "argmax_agree": [
+     14,
+     14
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.012775421142578125,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.005864381790161133,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.025879859924316406,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.02701282501220703,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.07716178894042969,
+    "argmax_agree": [
+     4587,
+     4600
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 5.314958980306983,
+   "bm": 2.1386250155046582,
+   "m2_pass1": 1.4475419884547591,
+   "m2_pass2": 1.7434585024602711
+  }
+ },
+ "ane": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.038106441497802734,
+    "argmax_agree": [
+     49659,
+     49663
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.031279563903808594,
+    "argmax_agree": [
+     24819,
+     24834
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.10086250305175781,
+    "argmax_agree": [
+     49406,
+     49663
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.048349350690841675,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.03753173351287842,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.007425807416439056,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.05034494400024414,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.03264760971069336,
+    "argmax_agree": [
+     24826,
+     24834
+    ]
+   },
+   "bm.downbeat_logits": {
+    "max_abs": 0.043248653411865234,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "bm.grouping_logits": {
+    "max_abs": 0.007677033543586731,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.octave_logits": {
+    "max_abs": 0.00995945930480957,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.written_ts_logits": {
+    "max_abs": 0.01008962094783783,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.056879520416259766,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.019866943359375,
+    "argmax_agree": [
+     14,
+     14
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.03347349166870117,
+    "argmax_agree": [
+     4599,
+     4600
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.01476430892944336,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.07314538955688477,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.07354164123535156,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.2743186950683594,
+    "argmax_agree": [
+     4571,
+     4600
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 9.348916937597096,
+   "bm": 4.769166931509972,
+   "m2_pass1": 1.8810000037774444,
+   "m2_pass2": 2.7823749696835876
+  }
+ },
+ "all": {
+  "heads": {
+   "m1.event_logits": {
+    "max_abs": 0.007828235626220703,
+    "argmax_agree": [
+     49662,
+     49663
+    ]
+   },
+   "m1.grouping_logits": {
+    "max_abs": 0.006392002105712891,
+    "argmax_agree": [
+     24826,
+     24834
+    ]
+   },
+   "m1.ibi_logits": {
+    "max_abs": 0.017568588256835938,
+    "argmax_agree": [
+     49609,
+     49663
+    ]
+   },
+   "m1.phase_sc": {
+    "max_abs": 0.008436949923634529,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subbeat_logits": {
+    "max_abs": 0.0071604251861572266,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.subframe": {
+    "max_abs": 0.001719161868095398,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.ts_change_logits": {
+    "max_abs": 0.010787487030029297,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m1.written_ts_logits": {
+    "max_abs": 0.008618354797363281,
+    "argmax_agree": [
+     24833,
+     24834
+    ]
+   },
+   "bm.downbeat_logits": {
+    "max_abs": 0.0166018009185791,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "bm.grouping_logits": {
+    "max_abs": 0.003143310546875,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.octave_logits": {
+    "max_abs": 0.003140091896057129,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "bm.written_ts_logits": {
+    "max_abs": 0.0028543472290039062,
+    "argmax_agree": [
+     621,
+     621
+    ]
+   },
+   "m2_pass1.onset_logits": {
+    "max_abs": 0.056879520416259766,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass1.scale_logits": {
+    "max_abs": 0.019866943359375,
+    "argmax_agree": [
+     14,
+     14
+    ]
+   },
+   "m2_pass1.staff_logits": {
+    "max_abs": 0.03347349166870117,
+    "argmax_agree": [
+     4599,
+     4600
+    ]
+   },
+   "m2_pass2.duration_log_q": {
+    "max_abs": 0.01476430892944336,
+    "argmax_agree": [
+     0,
+     0
+    ]
+   },
+   "m2_pass2.duration_logits": {
+    "max_abs": 0.07314538955688477,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.spelling_logits": {
+    "max_abs": 0.07354164123535156,
+    "argmax_agree": [
+     4600,
+     4600
+    ]
+   },
+   "m2_pass2.voice_logits": {
+    "max_abs": 0.2743186950683594,
+    "argmax_agree": [
+     4571,
+     4600
+    ]
+   }
+  },
+  "nonfinite_outputs": 0,
+  "median_ms": {
+   "m1": 5.611749948002398,
+   "bm": 2.0636874833144248,
+   "m2_pass1": 2.6364585501141846,
+   "m2_pass2": 2.8713959618471563
+  }
+ }
+}

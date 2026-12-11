@@ -15,7 +15,7 @@ enum AudioSelector: Equatable {
 }
 
 enum AudioManagerError: LocalizedError {
-    case pianoSamplesMissing
+    case pianoUnavailable
     case originalAudioUnreadable(Error)
     case midiLoadFailed(Error)
     case nothingStaged
@@ -23,7 +23,7 @@ enum AudioManagerError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .pianoSamplesMissing: "The piano sound samples are missing from the app bundle."
+        case .pianoUnavailable: "The piano could not be built."
         case .originalAudioUnreadable(let error): "The original audio could not be opened: \(error.localizedDescription)"
         case .midiLoadFailed(let error): "The transcribed notes could not be prepared for playback: \(error.localizedDescription)"
         case .nothingStaged: "There is no transcription to export."
@@ -71,22 +71,41 @@ protocol PlaybackTransport: AnyObject {
 /// Time base: the transcription is rendered to a Standard MIDI File with an explicit tempo
 /// (`timeBase`, 120 bpm) and loaded into `AVAudioSequencer`, whose track positions are in beats.
 /// All public times on this type are in seconds; the sequencer converts via its tempo track.
+///
+/// The graph: the piano (at its engine's 48 kHz, raised to the app's loudness by its voicing's
+/// gain) and the original audio (converted to 48 kHz by its player, if it is not at 48 kHz
+/// already) go into the main mixer at their own levels; the mixer feeds the output bus
+/// (`OutputLimiter.swift`: lookahead peak limiting to -1 dBTP, nothing else), and the bus the
+/// output node, which converts to the hardware's rate if that is not 48 kHz: the only resampling
+/// after the limiter.
+///
+/// The transport owns its discontinuities: everything that changes what the sources play
+/// (pause, seek, a change of what is heard) happens inside a cut of the output bus, which fades
+/// out what it had committed, plays nothing of the sources while they change, and starts afresh;
+/// and the two sources start together: the sequencer a little ahead, the original audio at the
+/// host time the sequencer reports for the position started from, and the bus's cut ends there.
 @MainActor
 final class AudioManager: PlaybackEngine {
-    let sampleRate = 44100.0
+    /// The rate of the original audio's player, the mixer and the output bus: the piano engine's own.
+    let busRate = ModelledPianoUnit.sampleRate
     let timeBase = MidiTimeBase()
 
     // Audio library instances
     let engine: AVAudioEngine
-    /// Plays the sequenced transcription.
-    let sampler: AVAudioUnitSampler
+    /// Plays the sequenced transcription: the modelled piano (`ModelledPiano.swift`), synthesised
+    /// live. Its engine is built once, off the main thread, when the first transcription is staged.
+    let piano: AVAudioUnitMIDIInstrument
+    let pianoUnit: ModelledPianoUnit
     /// Replaced on every `stage`, so a transcription never shares tracks with the previous one.
     ///
     /// Never nil outside `replaceSequencer`: only one sequencer may exist on the engine at a
-    /// time. One created while another is alive does not drive the sampler (its notes play on a
+    /// time. One created while another is alive does not drive the piano (its notes play on a
     /// built-in synthesiser, or it fails to start), so the old one is released first.
     private(set) var sequencer: AVAudioSequencer!
     let player: AVAudioPlayerNode
+    /// The output bus: the peak limiter after the mixer, and the transport's cuts.
+    let limiter: AVAudioUnitEffect
+    let limiterUnit: OutputLimiterUnit
     let audioSession: AVAudioSession
 
     private(set) var originalAudioFile: AVAudioFile?
@@ -105,29 +124,35 @@ final class AudioManager: PlaybackEngine {
     weak var transport: PlaybackTransport?
 
     private var observations: [NotificationObservation] = []
+    /// Logs the piano's render load every few seconds while playing.
+    private var loadMonitor: Task<Void, Never>?
+    /// The piano's load since playback started, for the summary on pause.
+    private(set) var playLoad = ModelledPianoLoad()
+    /// What the output bus did since playback started: its limiting, and the whole graph's load.
+    private(set) var playBus = OutputBusStatistics()
     /// The engine is running and the audio session active (see `setup` / `releaseResources`).
     private var isSetUp = false
 
     init() {
-        // Set up formats and export settings
-        let format = AVAudioFormat(
-            commonFormat: AVAudioCommonFormat.pcmFormatFloat32,
-            sampleRate: sampleRate,
-            channels: 2,
-            interleaved: false)!
+        let busFormat = AVAudioFormat(standardFormatWithSampleRate: busRate, channels: 2)!
 
         engine = AVAudioEngine()
-        sampler = AVAudioUnitSampler()
+        (piano, pianoUnit) = ModelledPianoUnit.makeInstrument()
         player = AVAudioPlayerNode()
+        (limiter, limiterUnit) = OutputLimiterUnit.makeEffect()
 
-        // Setup the engine
-        engine.attach(sampler)
-        engine.connect(sampler, to: engine.mainMixerNode, format: format)
+        // Everything at the engine's own rate: the piano is never resampled ahead of the limiter,
+        // which would undo its ceiling, and the original audio is converted at most once, by its
+        // player (a recording, at 48 kHz, not at all).
+        engine.attach(piano)
+        engine.connect(piano, to: engine.mainMixerNode, format: busFormat)
 
         engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+        engine.connect(player, to: engine.mainMixerNode, format: busFormat)
 
-        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        engine.attach(limiter)
+        engine.connect(engine.mainMixerNode, to: limiter, format: busFormat)
+        engine.connect(limiter, to: engine.outputNode, format: busFormat)
 
         audioSession = AVAudioSession.sharedInstance()
         observeAudioSession()
@@ -135,45 +160,70 @@ final class AudioManager: PlaybackEngine {
         selectAudio(self.audioSelector)
     }
 
+    /// Sets what is heard. While playing, the change is a cut of the output bus: what was heard
+    /// fades out, the bus starts afresh (without the gain reduction a loud piano passage needed),
+    /// and the new mix fades in. The piano's volume is applied in its unit from the next buffer,
+    /// so a loud piano is gone when the cut ends; the original audio's is the mixer's, which ramps
+    /// it over about 25 ms (fading the recording in or out, under the bus's ceiling).
     func selectAudio(_ audioSelector: AudioSelector) {
         self.audioSelector = audioSelector
-        switch audioSelector {
-        case .midi:
-            player.volume = 0.0
-            sampler.volume = 1.0
-        case .original:
-            player.volume = 1.0
-            sampler.volume = 0.0
-        case .mix:
-            player.volume = 0.6
-            sampler.volume = 0.6
+        let (pianoVolume, originalVolume): (Float, Float) = switch audioSelector {
+        case .midi: (1.0, 0.0)
+        case .original: (0.0, 1.0)
+        case .mix: (0.6, 0.6)
+        }
+        cut(fadeIn: true) {
+            pianoUnit.volume = pianoVolume
+            player.volume = originalVolume
         }
     }
+
+    /// Whether the original audio is heard: starting it mid-signal needs a fade-in.
+    private var originalIsHeard: Bool { audioSelector != .midi }
+
+    /// Runs `change` inside a cut of the output bus (see `OutputLimiterUnit.beginCut()`): from the
+    /// next buffer, what the bus had committed fades out over its 3 ms, and nothing the sources
+    /// render while they change is played; then the bus plays them again from a fresh start,
+    /// faded in if `fadeIn`.
+    private func cut(fadeIn: Bool, _ change: () throws -> Void) rethrows {
+        limiterUnit.beginCut()
+        // A start still waiting for its host time (the sequencer in its lead) keeps waiting.
+        defer { limiterUnit.endCut(fadeIn: fadeIn, atHostTime: pendingStart > mach_absolute_time() ? pendingStart : 0) }
+        try change()
+    }
+
+    /// The host time the last start opens the output bus at (0: none).
+    private var pendingStart: UInt64 = 0
 
     /// Activates the playback audio session and starts the engine. The `.playback` category is
     /// not mixable, so this interrupts other apps' audio: `play()` calls it when the user starts
     /// playback, never staging or opening the player.
     func setup() throws {
+        isSetUp = false
         try audioSession.setCategory(.playback, mode: .default)
         try audioSession.setActive(true)
         try engine.start()
-        try loadInstrument()
         isSetUp = true
+        // Whether the output node resamples after the limiter (the hardware is not at 48 kHz).
+        let hardwareRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let bufferMilliseconds = audioSession.ioBufferDuration * 1000
+        let latencyMilliseconds = outputLatency * 1000
+        // The running graph's own account of the latency after the piano, for comparison with
+        // the roll's compensation (`outputLatency`).
+        let presentationMilliseconds = piano.outputPresentationLatency * 1000
+        ModelledPianoUnit.logger.notice("""
+            Output: hardware \(hardwareRate, format: .fixed(precision: 0)) Hz, bus \(self.busRate, format: .fixed(precision: 0)) Hz, \
+            I/O buffer \(bufferMilliseconds, format: .fixed(precision: 1)) ms, \
+            latency \(latencyMilliseconds, format: .fixed(precision: 1)) ms with the limiter's lookahead \
+            (the graph's presentation latency after the piano: \(presentationMilliseconds, format: .fixed(precision: 1)) ms)
+            """)
     }
 
-    /// Runs `setup()` unless it has succeeded since the last `releaseResources()`.
+    /// Runs `setup()` unless it has succeeded since the last `releaseResources()` and the engine
+    /// is still running.
     func setupIfNeeded() throws {
-        guard !isSetUp else { return }
+        guard !isSetUp || !engine.isRunning else { return }
         try setup()
-    }
-
-    /// Loads the piano samples into the sampler. Must run after every `engine.start()` that
-    /// follows a stop: stopping the engine resets the sampler to its built-in sine tone.
-    private func loadInstrument() throws {
-        guard let pianoSamplesUrl = Bundle.main.url(forResource: "PianoSamples", withExtension: "sf2") else {
-            throw AudioManagerError.pianoSamplesMissing
-        }
-        try sampler.loadInstrument(at: pianoSamplesUrl)
     }
 
     private func observeAudioSession() {
@@ -214,8 +264,13 @@ final class AudioManager: PlaybackEngine {
         if isPlaying {
             pauseForSystem()
         }
-        try? engine.start()
-        try? loadInstrument()
+        do {
+            try engine.start()
+        } catch {
+            // Not set up any more: the next Play (or `setupIfNeeded()`) starts it again, or reports why not.
+            isSetUp = false
+            ModelledPianoUnit.logger.error("The engine did not restart after a configuration change: \(error.localizedDescription, privacy: .public)")
+        }
         transport?.outputRouteChanged()
     }
 
@@ -244,9 +299,13 @@ final class AudioManager: PlaybackEngine {
                 try audioSession.setActive(true)
                 if !engine.isRunning {
                     try engine.start()
-                    try loadInstrument()
                 }
             } catch {
+                // Playback stays paused, and still resumes when a later interruption ends with
+                // permission to; an explicit Play sets up again.
+                resumeAfterInterruption = true
+                isSetUp = false
+                ModelledPianoUnit.logger.error("Audio did not restart after an interruption: \(error.localizedDescription, privacy: .public)")
                 return
             }
             if let transport {
@@ -292,6 +351,8 @@ final class AudioManager: PlaybackEngine {
     func stage(_ transcription: Transcription) throws {
         pause()
         resumeAfterInterruption = false
+        // Built by the time the user presses Play; `play()` waits for it otherwise.
+        pianoUnit.prepareEngine()
 
         let audioFile: AVAudioFile
         let newSequencer = replaceSequencer()
@@ -306,9 +367,9 @@ final class AudioManager: PlaybackEngine {
             do {
                 try newSequencer.load(from: data, options: [])
                 // Without an explicit destination the sequencer may play the tracks on its own
-                // built-in synthesiser rather than on the piano sampler.
+                // built-in synthesiser rather than on the piano.
                 for track in newSequencer.tracks {
-                    track.destinationAudioUnit = sampler
+                    track.destinationAudioUnit = piano
                 }
             } catch {
                 throw AudioManagerError.midiLoadFailed(error)
@@ -325,6 +386,7 @@ final class AudioManager: PlaybackEngine {
         midiData = data
         pedals = StandardMidiFile.mergedPedals(transcription.pedals)
         sequencer.currentPositionInSeconds = 0.0
+        startedAt = 0
         sequencer.prepareToPlay()
     }
 
@@ -344,6 +406,7 @@ final class AudioManager: PlaybackEngine {
         replaceSequencer()
         midiData = nil
         pedals = []
+        startedAt = 0
     }
 
     /// Starts both sources from the sequencer's current position, activating the audio session
@@ -352,24 +415,148 @@ final class AudioManager: PlaybackEngine {
         if !isSetUp || !engine.isRunning {
             try setup()
         }
+        // The piano's engine is built when a transcription is staged (again here only if that
+        // failed); if Play comes before it is ready, wait for it (about 0.1 s) rather than start silently.
+        pianoUnit.prepareEngine()
+        guard pianoUnit.waitForEngine() else { throw AudioManagerError.pianoUnavailable }
         // An explicit play supersedes a pending resume, so a later pause by the user sticks.
         resumeAfterInterruption = false
         // pause() drops the scheduled original audio, so schedule it from the current position again.
         // Nothing has been staged since launch.
         guard let sequencer else { return }
-        let position = sequencer.currentPositionInSeconds
-        scheduleOriginalAudio(from: position)
-        // The sequencer only emits CC64 at pedal boundaries, so restore the state at the start position.
-        applyPedalState(at: position)
-        try sequencer.start()
-        player.play()
+        let position = playbackPosition
+        let from = sequencerStart(for: position)
+        limiterUnit.beginCut()
+        // The sequencer only emits CC64 at pedal boundaries, so restore the state where it starts.
+        applyPedalState(at: from)
+        try startSources(sequencer, at: position, from: from)
         isPlaying = true
+        startLoadMonitor()
     }
 
-    func pause() {
-        sequencer?.stop()
+    /// Where the sequencer starts for a start at `time`: when the original audio is aligned to the
+    /// piano, a little ahead of it (four I/O cycles and 10 ms, 50 ms at a 10 ms buffer), so that
+    /// once the sequencer is running there is still time to schedule the recording to start
+    /// exactly where the sequencer reaches `time`. What the sequencer plays before is not heard:
+    /// the output bus's cut lasts until then. (From the start of the piece there is nothing ahead,
+    /// and the two start a cycle or two in, about 25 ms.)
+    private func sequencerStart(for time: TimeInterval) -> TimeInterval {
+        guard originalAudioFile != nil, !engine.isInManualRenderingMode else { return time }
+        return max(0, time - (4 * audioSession.ioBufferDuration + 0.01))
+    }
+
+    /// Starts both sources so that `time` is heard from both at once, the sequencer from `from`
+    /// (`sequencerStart(for: time)`, whose pedal the caller has restored), and ends the output
+    /// bus's cut the caller began.
+    ///
+    /// The sequencer starts; once it has rendered (a render cycle or two), it knows the host time
+    /// at which it reaches `time`, and the original audio is scheduled to start then, from `time`
+    /// in the recording, given to the player as the matching frame of its render timeline. The
+    /// cut ends at that host time, on its frame, faded in. If that time has already passed (no
+    /// lead: the start of the piece), the recording starts a little later from the matching place,
+    /// and when it is heard the bus opens there too, so that the first 20-30 ms are not heard; the
+    /// piano alone is heard from its first beat. This blocks the caller for that cycle or two (about 20 ms at a 10 ms I/O buffer; at
+    /// most 0.4 s, after which the sources start unaligned). Rendering offline, host time means
+    /// nothing: both start with the next render, from `time`.
+    private func startSources(_ sequencer: AVAudioSequencer, at time: TimeInterval, from: TimeInterval) throws {
+        lastStartAlignment = nil
+        pendingStart = 0
+        startedAt = time
+        guard originalAudioFile != nil, !engine.isInManualRenderingMode else {
+            scheduleOriginalAudio(from: time)
+            limiterUnit.endCut(fadeIn: originalIsHeard)
+            try sequencer.start()
+            player.play()
+            return
+        }
+        let heard = originalIsHeard
+        // The piano alone, with no lead to hide: heard from its first beat, as it renders.
+        let openNow = !heard && from == time
+        if openNow { limiterUnit.endCut(fadeIn: false) }
+        var liveAt: UInt64 = 0
+        defer {
+            if !openNow { limiterUnit.endCut(fadeIn: true, atHostTime: liveAt) }
+            pendingStart = liveAt
+        }
+        sequencer.currentPositionInSeconds = from
         player.stop()
-        silenceSampler()
+        // A player that has never rendered has no timeline to start on by sample time: it plays
+        // nothing for a cycle or two while the sequencer starts (and the bus is in its cut).
+        let unrendered = player.lastRenderTime == nil
+        if unrendered { player.play() }
+        let firstBeat = sequencer.currentPositionInBeats
+        let beat = sequencer.beats(forSeconds: time)
+        try sequencer.start()
+        guard let target = hostTime(of: beat, startedAt: firstBeat, on: sequencer) else {
+            ModelledPianoUnit.logger.error("The sequencer gave no host time for its start: the original audio starts unaligned")
+            player.stop()
+            scheduleOriginalAudio(from: sequencer.currentPositionInSeconds)
+            player.play()
+            return
+        }
+        if unrendered {
+            let deadline = Date().addingTimeInterval(0.2)
+            while player.lastRenderTime == nil, Date() < deadline { usleep(500) }
+            player.stop()
+        }
+        // No earlier than two I/O cycles and a little from now, so that the player can still start
+        // there: later than `target` only without a lead (from the start of the piece) or if this
+        // thread was held up for longer than the lead.
+        let now = mach_absolute_time()
+        let ahead = UInt64((2 * audioSession.ioBufferDuration + 0.005) / Self.secondsPerTick)
+        let start = max(target, now + ahead)
+        scheduleOriginalAudio(from: time + Double(start - target) * Self.secondsPerTick)
+        // As a sample time of the player's node, from its last render: a start given as a host
+        // time (or on a player that has not rendered) was measured to begin 330 to 380 frames late,
+        // one given as a sample time begins on its frame.
+        if let render = player.lastRenderTime, render.isSampleTimeValid, render.isHostTimeValid {
+            let frames = (Double(start) - Double(render.hostTime)) * Self.secondsPerTick * render.sampleRate
+            player.play(at: AVAudioTime(sampleTime: render.sampleTime + AVAudioFramePosition(frames.rounded()), atRate: render.sampleRate))
+        } else {
+            player.play(at: AVAudioTime(hostTime: start))
+        }
+        // Heard from the recording's start; the piano alone from the position, wherever the
+        // (silent) recording starts.
+        liveAt = heard ? start : target
+        lastStartAlignment = (target, start)
+    }
+
+    /// The host time at which `sequencer`, just started from `firstBeat`, plays `beat`: once it
+    /// has rendered (its position has moved), at most 0.2 s from now; nil if it has not by then.
+    private func hostTime(of beat: AVMusicTimeStamp, startedAt firstBeat: AVMusicTimeStamp, on sequencer: AVAudioSequencer) -> UInt64? {
+        let deadline = Date().addingTimeInterval(0.2)
+        while Date() < deadline {
+            if sequencer.currentPositionInBeats != firstBeat {
+                var error: NSError?
+                let time = sequencer.hostTime(forBeats: beat, error: &error)
+                if error == nil, time != 0 { return time }
+            }
+            usleep(500)
+        }
+        return nil
+    }
+
+    /// The host times at which the sequencer reaches the position started from and at which the
+    /// original audio starts, at the last aligned start (for tests; nil when the last start was
+    /// not aligned).
+    private(set) var lastStartAlignment: (sequencer: UInt64, original: UInt64)?
+
+    /// Seconds per `mach_absolute_time` tick.
+    private static let secondsPerTick: Double = {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return Double(timebase.numer) / Double(timebase.denom) * 1e-9
+    }()
+
+    func pause() {
+        cut(fadeIn: false) {
+            sequencer?.stop()
+            player.stop()
+            silencePiano()
+        }
+        if isPlaying {
+            stopLoadMonitor()
+        }
         isPlaying = false
     }
 
@@ -392,30 +579,55 @@ final class AudioManager: PlaybackEngine {
     }
 
     /// The sequencer's position in seconds: the clock the piano roll follows while playing
-    /// (the sequencer runs in every audio mode; only the sampler's volume changes).
+    /// (the sequencer runs in every audio mode; only the piano's volume changes). While the
+    /// sequencer runs through the lead ahead of where playback started (`sequencerStart(for:)`),
+    /// which is not heard, the position is where playback started.
     var playbackPosition: TimeInterval {
-        sequencer?.currentPositionInSeconds ?? 0
+        max(sequencer?.currentPositionInSeconds ?? 0, startedAt)
     }
 
-    /// Output latency of the current route; the roll shows what is being heard, not what is rendered.
+    /// Where playback last started or was moved to (the floor of `playbackPosition`).
+    private var startedAt: TimeInterval = 0
+
+    /// Output latency of the current route plus the output bus's lookahead (148 frames, 3.08 ms);
+    /// the roll shows what is being heard, not what is rendered. (The piano also starts a note up
+    /// to 127 frames after its frame, at the engine's next 128-frame block: a variable 0-2.6 ms
+    /// that no constant can take off.)
     var outputLatency: TimeInterval {
-        isSetUp ? audioSession.outputLatency : 0
+        isSetUp ? audioSession.outputLatency + limiterUnit.latency : 0
     }
 
+    /// Moves both sources to `time`. While playing, inside a cut of the output bus: both stop,
+    /// move and restart together, and nothing of the old position (the piano's strings, the
+    /// recording's last buffers) is heard after the new one starts.
     func setPlaybackTime(_ time: TimeInterval) {
         guard let sequencer else { return }
         let wasPlaying = sequencer.isPlaying
-        sequencer.currentPositionInSeconds = max(0, time)
-        // Notes sounding at the old position would otherwise never receive their note-off.
-        silenceSampler()
-        if wasPlaying {
-            applyPedalState(at: time)
-        }
-
         let wasPlayerPlaying = player.isPlaying
-        scheduleOriginalAudio(from: time)
-        if wasPlayerPlaying {
-            player.play()
+        let time = max(0, time)
+        startedAt = time
+        let from = wasPlaying ? sequencerStart(for: time) : time
+        limiterUnit.beginCut()
+        sequencer.stop()
+        sequencer.currentPositionInSeconds = time
+        // Notes sounding at the old position would otherwise never receive their note-off. The
+        // new position's pedal (where the sequencer starts) goes in the same request, so no buffer
+        // plays between the two.
+        pianoUnit.allOff(thenSustain: wasPlaying ? pedalPosition(at: from) : nil)
+        if wasPlaying {
+            do {
+                try startSources(sequencer, at: time, from: from)
+            } catch {
+                ModelledPianoUnit.logger.error("Playback did not restart after a seek: \(error.localizedDescription, privacy: .public)")
+                pauseForSystem()
+            }
+        } else {
+            scheduleOriginalAudio(from: time)
+            limiterUnit.endCut(fadeIn: wasPlayerPlaying && originalIsHeard)
+            if wasPlayerPlaying {
+                // The original audio alone (no sequencer running).
+                player.play()
+            }
         }
     }
 
@@ -439,23 +651,62 @@ final class AudioManager: PlaybackEngine {
         }
     }
 
-    /// Releases the sustain pedal and stops all sounding notes on the sampler.
-    private func silenceSampler() {
-        // Nothing can be sounding while the engine is stopped, and MIDI sent to the sampler
-        // before the engine's first start leaves the sequencer unable to drive it afterwards.
-        guard engine.isRunning else { return }
-        let channel: UInt8 = 0
-        sampler.sendController(StandardMidiFile.sustainController, withValue: 0, onChannel: channel)
-        sampler.sendController(123, withValue: 0, onChannel: channel) // All notes off
-        for key in pianoLowestMidiKey..<(pianoLowestMidiKey + pianoKeyCount) {
-            sampler.stopNote(UInt8(key), onChannel: channel)
-        }
+    /// Releases the sustain pedal and silences every string of the piano: applied before the
+    /// next buffer's MIDI, so also when the engine is stopped now (then when it next renders).
+    private func silencePiano() {
+        pianoUnit.allOff()
     }
 
     private func applyPedalState(at time: TimeInterval) {
-        guard engine.isRunning else { return }
-        let isDown = pedals.contains { $0.contains(time) }
-        sampler.sendController(StandardMidiFile.sustainController, withValue: isDown ? 127 : 0, onChannel: 0)
+        pianoUnit.setSustain(pedalPosition(at: time))
+    }
+
+    private func pedalPosition(at time: TimeInterval) -> Float {
+        pedals.contains { $0.contains(time) } ? 1 : 0
+    }
+
+    // MARK: - Render load
+
+    /// Logs the render load about every 2 s while playing (`os.Logger`, category "Emulator"), and
+    /// a summary for the whole run when it pauses: the piano's own, and the whole graph's as the
+    /// output bus measures it (from the start of its render, which pulls everything, to its end).
+    private func startLoadMonitor() {
+        loadMonitor?.cancel()
+        _ = pianoUnit.takeLoad()
+        _ = limiterUnit.takeStatistics()
+        playLoad = ModelledPianoLoad()
+        playBus = OutputBusStatistics()
+        loadMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self else { return }
+                let load = self.pianoUnit.takeLoad()
+                let bus = self.limiterUnit.takeStatistics()
+                self.playLoad.merge(load)
+                self.playBus.merge(bus)
+                Self.log(load, bus, as: "Render load")
+            }
+        }
+    }
+
+    private func stopLoadMonitor() {
+        loadMonitor?.cancel()
+        loadMonitor = nil
+        playLoad.merge(pianoUnit.takeLoad())
+        playBus.merge(limiterUnit.takeStatistics())
+        Self.log(playLoad, playBus, as: "Render load, run")
+    }
+
+    private static func log(_ load: ModelledPianoLoad, _ bus: OutputBusStatistics, as label: String) {
+        ModelledPianoUnit.logger.notice("""
+            \(label, privacy: .public): graph average \(bus.averageLoad * 100, format: .fixed(precision: 1)) %, \
+            peak \(bus.peakLoad * 100, format: .fixed(precision: 1)) %, \(bus.overruns) overruns in \(bus.buffers) buffers \
+            of up to \(bus.bufferFrames) frames (\(bus.audioSeconds, format: .fixed(precision: 1)) s); piano average \
+            \(load.averageLoad * 100, format: .fixed(precision: 1)) %, peak \(load.peakLoad * 100, format: .fixed(precision: 1)) %, \
+            peak \(load.peakVoices) voices, \(load.overruns) overruns; limiter: at most \
+            \(bus.maximumReductionDB, format: .fixed(precision: 2)) dB, on \
+            \(bus.limitedShare * 100, format: .fixed(precision: 1)) % of \(bus.frames) frames
+            """)
     }
 
     /// Writes the staged MIDI (notes with velocities, sustain pedal as CC64) to a temporary `.mid` file.

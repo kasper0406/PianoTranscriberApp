@@ -228,7 +228,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     }
 
     func testLoaderRejectsAudioLongerThanTheLimit() throws {
-        XCTAssertEqual(AudioLoader.maximumDuration, 60 * 60)
+        XCTAssertEqual(AudioLoader.maximumDuration, 20 * 60)
         let url = try writeWav("two_seconds.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 2)])
         XCTAssertThrowsError(try AudioLoader.load(url: url, sampleRate: 16_000, maximumDuration: 1.5)) { error in
             guard case TranscriptionError.audioTooLong(let duration, let limit) = error else {
@@ -240,8 +240,19 @@ final class TranscriptionPipelineTests: XCTestCase {
         }
         XCTAssertNoThrow(try AudioLoader.load(url: url, sampleRate: 16_000, maximumDuration: 2))
 
-        let message = TranscriptionError.audioTooLong(duration: 2 * 3600 + 30, limit: AudioLoader.maximumDuration).errorDescription
-        XCTAssertEqual(message, "The recording is 121 minutes long. Recordings of up to 60 minutes can be transcribed; please trim it and try again.")
+        let message = TranscriptionError.audioTooLong(duration: 25 * 60 + 30, limit: AudioLoader.maximumDuration).errorDescription
+        XCTAssertEqual(message, "The recording is 26 minutes long. Recordings of up to 20 minutes can be transcribed; please trim it and try again.")
+    }
+
+    /// The limit is checked only before transcribing. Transcriptions in the library from when it was
+    /// an hour still score: the scorer has its own, longer bound.
+    func testTranscriptionsLongerThanTheLimitStillScore() throws {
+        let late = 55 * 60.0
+        XCTAssertGreaterThan(late, AudioLoader.maximumDuration)
+        XCTAssertNoThrow(try SheetMusicPipeline.validate(
+            notes: [ScorerNote(id: "n0", onset: 1, offset: 2, pitch: 60, velocity: 64),
+                    ScorerNote(id: "n1", onset: late, offset: late + 1, pitch: 64, velocity: 64)],
+            pedals: [ScorerPedal(onset: late, offset: late + 2)]))
     }
 
     func testWriteWindowAppliesGainStrideAndZeroPadding() {
@@ -387,7 +398,7 @@ final class TranscriptionPipelineTests: XCTestCase {
             let base = window * 250 * 88
             heads.onset[base + frames.lowerBound * 88 + keyIndex] = 0.95
             for t in frames {
-                heads.frame[base + t * 88 + keyIndex] = 0.9
+                heads.keyFrame[base + t * 88 + keyIndex] = 0.9
                 heads.velocity[base + t * 88 + keyIndex] = velocity
             }
         }
@@ -419,6 +430,48 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(decoded.pedals.count, 1)
         XCTAssertEqual(decoded.pedals.first?.onset ?? -1, 0.1, accuracy: 0.021)
         XCTAssertEqual(decoded.pedals.first?.offset ?? -1, 1.0, accuracy: 0.041)
+    }
+
+    /// The calibrated finger-release preset of audio-to-midi v0.5.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`).
+    func testDecoderUsesTheFingerReleasePreset() throws {
+        let config = MidiDecoder.fingerReleaseConfig(validFrames: 1234)
+        XCTAssertEqual(config.onset_threshold, 0.40)
+        XCTAssertEqual(config.offset_threshold, 0.15)
+        XCTAssertEqual(config.frame_threshold, 0.30)
+        XCTAssertEqual(config.min_gap_frames, 1)
+        XCTAssertEqual(config.offset_confirm_frames, 0)
+        XCTAssertEqual(config.offset_confirm_frame_threshold, 0, "no offset-confirmation hysteresis")
+        XCTAssertEqual(config.pedal_extend_threshold, 0, "no sustain-pedal note extension")
+        XCTAssertEqual(config.pedal_onset_threshold, 0.3)
+        XCTAssertEqual(config.pedal_offset_threshold, 0.3)
+        XCTAssertEqual(config.pedal_frame_threshold, 0.3)
+        XCTAssertEqual(config.velocity_readout_mode, UInt32(VELOCITY_READOUT_PEAK))
+        XCTAssertEqual(config.valid_frames, 1234)
+    }
+
+    /// The key heads decide where a note ends: a key-up peak in `key_offset` above 0.15 ends the
+    /// note there although `key_frame` stays above its 0.30 threshold, and `key_frame` falling
+    /// below 0.30 ends a note without a key-up peak.
+    func testNotesEndAtTheKeyRelease() throws {
+        var heads = ModelOutputHeads(numWindows: 1, framesPerWindow: 250, pedalChannels: 3)
+        // MIDI 60: key down from frame 10, key-up peak (0.2) at frame 30, key_frame held at 0.8 to frame 60.
+        heads.onset[10 * 88 + 39] = 0.95
+        for t in 10..<60 {
+            heads.keyFrame[t * 88 + 39] = 0.8
+            heads.velocity[t * 88 + 39] = 0.6
+        }
+        heads.keyOffset[30 * 88 + 39] = 0.2
+        // MIDI 64: key down from frame 100, key_frame drops to 0.25 from frame 120.
+        heads.onset[100 * 88 + 43] = 0.95
+        for t in 100..<140 {
+            heads.keyFrame[t * 88 + 43] = t < 120 ? 0.8 : 0.25
+            heads.velocity[t * 88 + 43] = 0.6
+        }
+        let decoded = try MidiDecoder.decode(heads, overlap: modelLayout.overlapDuration,
+                                             secondsPerFrame: modelLayout.secondsPerFrame, validFrames: 250)
+        XCTAssertEqual(decoded.notes.map(\.key), [60, 64])
+        XCTAssertEqual(decoded.notes[0].offset, 0.6, accuracy: 0.021)
+        XCTAssertEqual(decoded.notes[1].offset, 2.4, accuracy: 0.021)
     }
 
     // MARK: - Compute units
@@ -479,6 +532,8 @@ final class TranscriptionPipelineTests: XCTestCase {
     // notes and pedals for the swapped clip and for its mono sum (see the tests below).
     // `reference_events_mono.json` is the reference for that mono sum, `(left + right) / 2`, written
     // as a mono file: the path a microphone recording takes (mono duplicated to both channels).
+    // Since v0.5.0 both references are what `infer.py --finger-release --emit-pedal-cc` decodes
+    // (notes end at the key release, the pedal separately), from the JAX float32 model.
 
     func testFixtureTranscriptionMatchesPythonReference() async throws {
         let audioUrl = try fixtureURL()
@@ -677,11 +732,17 @@ final class TranscriptionPipelineTests: XCTestCase {
             failures.append("pedals differ beyond the \(fragile) fragile ones: \(unmatchedPredicted.map { String(format: "%.3f-%.3f", $0.onset, $0.offset) }), count \(transcription.pedals.count) vs \(reference.pedals.count)")
         }
 
+        let pedalErrors = reference.pedals.compactMap { pedal in
+            transcription.pedals.filter { same($0, pedal) }
+                .map { max(abs($0.onset - pedal.onset_sec), abs($0.offset - pedal.offset_sec)) }.min()
+        }
         let summary = String(
-            format: "notes predicted=%d reference=%d matched=%d maxOnsetErr=%.4fs maxOffsetErr=%.4fs maxVelErr=%d velDiffs=%d pedals predicted=%d reference=%d (fragile %d) differing=%d",
+            format: "notes predicted=%d reference=%d matched=%d maxOnsetErr=%.4fs maxOffsetErr=%.4fs meanOffsetErr=%.5fs offsetsOver1ms=%d maxVelErr=%d velDiffs=%d pedals predicted=%d reference=%d (fragile %d) differing=%d maxPedalErr=%.4fs",
             transcription.notes.count, referenceNotes.count, match.pairs.count,
-            onsetErrors.max() ?? 0, offsetErrors.max() ?? 0, velocityErrors.max() ?? 0, velocityErrors.filter { $0 > 0 }.count,
-            transcription.pedals.count, reference.pedals.count, fragile, unmatchedPredicted.count
+            onsetErrors.max() ?? 0, offsetErrors.max() ?? 0,
+            offsetErrors.isEmpty ? 0 : offsetErrors.reduce(0, +) / Double(offsetErrors.count), offsetErrors.filter { $0 > 0.001 }.count,
+            velocityErrors.max() ?? 0, velocityErrors.filter { $0 > 0 }.count,
+            transcription.pedals.count, reference.pedals.count, fragile, unmatchedPredicted.count, pedalErrors.max() ?? 0
         )
         return ReferenceComparison(summary: summary, failures: failures)
     }

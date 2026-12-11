@@ -1,0 +1,538 @@
+{
+ "arrays": {
+  "m1_0_x": {
+   "offset": 0,
+   "shape": [
+    1536,
+    284
+   ]
+  },
+  "m1_0_valid_mask": {
+   "offset": 436224,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_0_x_global": {
+   "offset": 437760,
+   "shape": [
+    192,
+    64
+   ]
+  },
+  "m1_0_global_mask": {
+   "offset": 450048,
+   "shape": [
+    192
+   ]
+  },
+  "m1_1_x": {
+   "offset": 450240,
+   "shape": [
+    1536,
+    284
+   ]
+  },
+  "m1_1_valid_mask": {
+   "offset": 886464,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_1_x_global": {
+   "offset": 888000,
+   "shape": [
+    192,
+    64
+   ]
+  },
+  "m1_1_global_mask": {
+   "offset": 900288,
+   "shape": [
+    192
+   ]
+  },
+  "m1_2_x": {
+   "offset": 900480,
+   "shape": [
+    1536,
+    284
+   ]
+  },
+  "m1_2_valid_mask": {
+   "offset": 1336704,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_2_x_global": {
+   "offset": 1338240,
+   "shape": [
+    192,
+    64
+   ]
+  },
+  "m1_2_global_mask": {
+   "offset": 1350528,
+   "shape": [
+    192
+   ]
+  },
+  "m1_3_x": {
+   "offset": 1350720,
+   "shape": [
+    1536,
+    284
+   ]
+  },
+  "m1_3_valid_mask": {
+   "offset": 1786944,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_3_x_global": {
+   "offset": 1788480,
+   "shape": [
+    192,
+    64
+   ]
+  },
+  "m1_3_global_mask": {
+   "offset": 1800768,
+   "shape": [
+    192
+   ]
+  },
+  "m1_0_event_logits": {
+   "offset": 1800960,
+   "shape": [
+    1536,
+    3
+   ]
+  },
+  "m1_0_grouping_logits": {
+   "offset": 1805568,
+   "shape": [
+    768,
+    10
+   ]
+  },
+  "m1_0_ibi_logits": {
+   "offset": 1813248,
+   "shape": [
+    1536,
+    49
+   ]
+  },
+  "m1_0_phase_sc": {
+   "offset": 1888512,
+   "shape": [
+    1536,
+    2
+   ]
+  },
+  "m1_0_subbeat_logits": {
+   "offset": 1891584,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_0_subframe": {
+   "offset": 1893120,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_0_ts_change_logits": {
+   "offset": 1894656,
+   "shape": [
+    768
+   ]
+  },
+  "m1_0_written_ts_logits": {
+   "offset": 1895424,
+   "shape": [
+    768,
+    18
+   ]
+  },
+  "m1_1_event_logits": {
+   "offset": 1909248,
+   "shape": [
+    1536,
+    3
+   ]
+  },
+  "m1_1_grouping_logits": {
+   "offset": 1913856,
+   "shape": [
+    768,
+    10
+   ]
+  },
+  "m1_1_ibi_logits": {
+   "offset": 1921536,
+   "shape": [
+    1536,
+    49
+   ]
+  },
+  "m1_1_phase_sc": {
+   "offset": 1996800,
+   "shape": [
+    1536,
+    2
+   ]
+  },
+  "m1_1_subbeat_logits": {
+   "offset": 1999872,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_1_subframe": {
+   "offset": 2001408,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_1_ts_change_logits": {
+   "offset": 2002944,
+   "shape": [
+    768
+   ]
+  },
+  "m1_1_written_ts_logits": {
+   "offset": 2003712,
+   "shape": [
+    768,
+    18
+   ]
+  },
+  "m1_2_event_logits": {
+   "offset": 2017536,
+   "shape": [
+    1536,
+    3
+   ]
+  },
+  "m1_2_grouping_logits": {
+   "offset": 2022144,
+   "shape": [
+    768,
+    10
+   ]
+  },
+  "m1_2_ibi_logits": {
+   "offset": 2029824,
+   "shape": [
+    1536,
+    49
+   ]
+  },
+  "m1_2_phase_sc": {
+   "offset": 2105088,
+   "shape": [
+    1536,
+    2
+   ]
+  },
+  "m1_2_subbeat_logits": {
+   "offset": 2108160,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_2_subframe": {
+   "offset": 2109696,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_2_ts_change_logits": {
+   "offset": 2111232,
+   "shape": [
+    768
+   ]
+  },
+  "m1_2_written_ts_logits": {
+   "offset": 2112000,
+   "shape": [
+    768,
+    18
+   ]
+  },
+  "m1_3_event_logits": {
+   "offset": 2125824,
+   "shape": [
+    1536,
+    3
+   ]
+  },
+  "m1_3_grouping_logits": {
+   "offset": 2130432,
+   "shape": [
+    768,
+    10
+   ]
+  },
+  "m1_3_ibi_logits": {
+   "offset": 2138112,
+   "shape": [
+    1536,
+    49
+   ]
+  },
+  "m1_3_phase_sc": {
+   "offset": 2213376,
+   "shape": [
+    1536,
+    2
+   ]
+  },
+  "m1_3_subbeat_logits": {
+   "offset": 2216448,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_3_subframe": {
+   "offset": 2217984,
+   "shape": [
+    1536
+   ]
+  },
+  "m1_3_ts_change_logits": {
+   "offset": 2219520,
+   "shape": [
+    768
+   ]
+  },
+  "m1_3_written_ts_logits": {
+   "offset": 2220288,
+   "shape": [
+    768,
+    18
+   ]
+  },
+  "bm_0_x_beats": {
+   "offset": 2234112,
+   "shape": [
+    1024,
+    96
+   ]
+  },
+  "bm_0_valid_mask": {
+   "offset": 2332416,
+   "shape": [
+    1024
+   ]
+  },
+  "bm_0_downbeat_logits": {
+   "offset": 2333440,
+   "shape": [
+    1024
+   ]
+  },
+  "bm_0_grouping_logits": {
+   "offset": 2334464,
+   "shape": [
+    1024,
+    10
+   ]
+  },
+  "bm_0_octave_logits": {
+   "offset": 2344704,
+   "shape": [
+    1024,
+    3
+   ]
+  },
+  "bm_0_written_ts_logits": {
+   "offset": 2347776,
+   "shape": [
+    1024,
+    18
+   ]
+  },
+  "m2_pass1_0_x": {
+   "offset": 2366208,
+   "shape": [
+    512,
+    64
+   ]
+  },
+  "m2_pass1_0_valid_mask": {
+   "offset": 2398976,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass1_0_onset_logits": {
+   "offset": 2399488,
+   "shape": [
+    512,
+    29
+   ]
+  },
+  "m2_pass1_0_scale_logits": {
+   "offset": 2414336,
+   "shape": [
+    3
+   ]
+  },
+  "m2_pass1_0_staff_logits": {
+   "offset": 2414339,
+   "shape": [
+    512,
+    2
+   ]
+  },
+  "m2_pass2_0_x": {
+   "offset": 2415363,
+   "shape": [
+    512,
+    84
+   ]
+  },
+  "m2_pass2_0_valid_mask": {
+   "offset": 2458371,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass2_0_duration_log_q": {
+   "offset": 2458883,
+   "shape": [
+    512
+   ]
+  },
+  "m2_pass2_0_duration_logits": {
+   "offset": 2459395,
+   "shape": [
+    512,
+    25
+   ]
+  },
+  "m2_pass2_0_spelling_logits": {
+   "offset": 2472195,
+   "shape": [
+    512,
+    7
+   ]
+  },
+  "m2_pass2_0_voice_logits": {
+   "offset": 2475779,
+   "shape": [
+    512,
+    514
+   ]
+  }
+ },
+ "m1": [
+  {
+   "start_frame": 0,
+   "x": "m1_0_x",
+   "valid_mask": "m1_0_valid_mask",
+   "x_global": "m1_0_x_global",
+   "global_mask": "m1_0_global_mask",
+   "outputs": {
+    "event_logits": "m1_0_event_logits",
+    "grouping_logits": "m1_0_grouping_logits",
+    "ibi_logits": "m1_0_ibi_logits",
+    "phase_sc": "m1_0_phase_sc",
+    "subbeat_logits": "m1_0_subbeat_logits",
+    "subframe": "m1_0_subframe",
+    "ts_change_logits": "m1_0_ts_change_logits",
+    "written_ts_logits": "m1_0_written_ts_logits"
+   }
+  },
+  {
+   "start_frame": 768,
+   "x": "m1_1_x",
+   "valid_mask": "m1_1_valid_mask",
+   "x_global": "m1_1_x_global",
+   "global_mask": "m1_1_global_mask",
+   "outputs": {
+    "event_logits": "m1_1_event_logits",
+    "grouping_logits": "m1_1_grouping_logits",
+    "ibi_logits": "m1_1_ibi_logits",
+    "phase_sc": "m1_1_phase_sc",
+    "subbeat_logits": "m1_1_subbeat_logits",
+    "subframe": "m1_1_subframe",
+    "ts_change_logits": "m1_1_ts_change_logits",
+    "written_ts_logits": "m1_1_written_ts_logits"
+   }
+  },
+  {
+   "start_frame": 1536,
+   "x": "m1_2_x",
+   "valid_mask": "m1_2_valid_mask",
+   "x_global": "m1_2_x_global",
+   "global_mask": "m1_2_global_mask",
+   "outputs": {
+    "event_logits": "m1_2_event_logits",
+    "grouping_logits": "m1_2_grouping_logits",
+    "ibi_logits": "m1_2_ibi_logits",
+    "phase_sc": "m1_2_phase_sc",
+    "subbeat_logits": "m1_2_subbeat_logits",
+    "subframe": "m1_2_subframe",
+    "ts_change_logits": "m1_2_ts_change_logits",
+    "written_ts_logits": "m1_2_written_ts_logits"
+   }
+  },
+  {
+   "start_frame": 1918,
+   "x": "m1_3_x",
+   "valid_mask": "m1_3_valid_mask",
+   "x_global": "m1_3_x_global",
+   "global_mask": "m1_3_global_mask",
+   "outputs": {
+    "event_logits": "m1_3_event_logits",
+    "grouping_logits": "m1_3_grouping_logits",
+    "ibi_logits": "m1_3_ibi_logits",
+    "phase_sc": "m1_3_phase_sc",
+    "subbeat_logits": "m1_3_subbeat_logits",
+    "subframe": "m1_3_subframe",
+    "ts_change_logits": "m1_3_ts_change_logits",
+    "written_ts_logits": "m1_3_written_ts_logits"
+   }
+  }
+ ],
+ "bm": [
+  {
+   "x_beats": "bm_0_x_beats",
+   "valid_mask": "bm_0_valid_mask",
+   "outputs": {
+    "downbeat_logits": "bm_0_downbeat_logits",
+    "grouping_logits": "bm_0_grouping_logits",
+    "octave_logits": "bm_0_octave_logits",
+    "written_ts_logits": "bm_0_written_ts_logits"
+   }
+  }
+ ],
+ "m2_pass1": [
+  {
+   "x": "m2_pass1_0_x",
+   "valid_mask": "m2_pass1_0_valid_mask",
+   "outputs": {
+    "onset_logits": "m2_pass1_0_onset_logits",
+    "scale_logits": "m2_pass1_0_scale_logits",
+    "staff_logits": "m2_pass1_0_staff_logits"
+   }
+  }
+ ],
+ "m2_pass2": [
+  {
+   "x": "m2_pass2_0_x",
+   "valid_mask": "m2_pass2_0_valid_mask",
+   "outputs": {
+    "duration_log_q": "m2_pass2_0_duration_log_q",
+    "duration_logits": "m2_pass2_0_duration_logits",
+    "spelling_logits": "m2_pass2_0_spelling_logits",
+    "voice_logits": "m2_pass2_0_voice_logits"
+   }
+  }
+ ]
+}

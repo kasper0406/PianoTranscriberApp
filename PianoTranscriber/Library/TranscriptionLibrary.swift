@@ -156,7 +156,8 @@ final class TranscriptionLibrary {
         try Task.checkCancellation()
         guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
 
-        let eventsData = try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals).encoded()
+        let eventsData = try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals,
+                                                 noteEnd: transcription.noteEnd).encoded()
         let duration = try? await Self.duration(of: audioURL)
         try Task.checkCancellation()
         guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
@@ -240,7 +241,8 @@ final class TranscriptionLibrary {
                 audioFilename: audioURL.lastPathComponent,
                 noteCount: transcription.notes.count,
                 modelIdentifier: modelIdentifier,
-                eventsData: try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals).encoded()
+                eventsData: try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals,
+                                                    noteEnd: transcription.noteEnd).encoded()
             )
             try Task.checkCancellation()
             modelContext.insert(record)
@@ -327,19 +329,22 @@ final class TranscriptionLibrary {
 
     // MARK: - Reading
 
-    func events(for record: TranscriptionRecord) async throws -> TranscriptionEvents {
+    /// The record's events, decoded from `eventsData` (the record's own when nil).
+    func events(for record: TranscriptionRecord, eventsData: Data? = nil) async throws -> TranscriptionEvents {
         do {
-            return try await TranscriptionEvents.decodeInBackground(record.eventsData)
+            return try await TranscriptionEvents.decodeInBackground(eventsData ?? record.eventsData)
         } catch {
             throw LibraryError.eventsUnreadable(error)
         }
     }
 
-    /// The record as a playable transcription, backed by the library's audio file.
-    func transcription(for record: TranscriptionRecord) async throws -> Transcription {
+    /// The record as a playable transcription, backed by the library's audio file; decoded from
+    /// `eventsData` (bytes read from the record) when given, so a caller keying saved data by
+    /// the bytes has the ones decoded.
+    func transcription(for record: TranscriptionRecord, eventsData: Data? = nil) async throws -> Transcription {
         let audioURL = audioURL(for: record)
-        let events = try await events(for: record)
-        return Transcription(audioFileUrl: audioURL, notes: events.notes, pedals: events.pedals)
+        let events = try await events(for: record, eventsData: eventsData)
+        return Transcription(audioFileUrl: audioURL, notes: events.notes, pedals: events.pedals, noteEnd: events.noteEnd)
     }
 
     // MARK: - Editing
@@ -352,7 +357,73 @@ final class TranscriptionLibrary {
         try save()
     }
 
-    /// Deletes the record and its audio file.
+    /// Sets the title and the composer together (an empty composer clears it). Saves only when
+    /// something changed; an empty title leaves the title as it is.
+    func rename(_ record: TranscriptionRecord, to newTitle: String, composer newComposer: String) throws {
+        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = newComposer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let composer = trimmed.isEmpty ? nil : trimmed
+        var changed = false
+        if !title.isEmpty, title != record.title {
+            record.title = title
+            changed = true
+        }
+        if composer != record.composer {
+            record.composer = composer
+            changed = true
+        }
+        if changed { try save() }
+    }
+
+    /// Stores the piece's sheet music options (nil for the default). Writes only when they change.
+    func saveScoreOptions(_ options: ScoreOptions, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil else { return }
+        let data = options.isDefault ? nil : try options.encoded()
+        guard data != record.scoreOptions else { return }
+        record.scoreOptions = data
+        try save()
+    }
+
+    /// Stores the sheet music corrections with the record (none when they are empty). Corrections a
+    /// newer version of the app stored are never replaced.
+    func saveScoreCorrections(_ corrections: ScoreCorrections, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil else { return }
+        if let stored = record.scoreCorrections, ScoreCorrections.isFromNewerVersion(stored) { return }
+        let data = corrections == ScoreCorrections() ? nil : try corrections.encoded()
+        guard data != record.scoreCorrections else { return }
+        record.scoreCorrections = data
+        try save()
+    }
+
+    /// Stores the score's bars (`StoredScoreBars`) with the record, replacing any. Not for a
+    /// deleted record. Writes only when the bytes change.
+    func saveScoreBars(_ data: Data, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil, record.scoreBars != data else { return }
+        record.scoreBars = data
+        try save()
+    }
+
+    /// Reads the record's saved beat tracker output off the main actor (it is megabytes): in a
+    /// context of its own on the library's container, so the main context is not touched. A
+    /// record deleted meanwhile reads as nothing; a read racing a save may see the older bytes,
+    /// which their key and checksum then refuse or accept as they are.
+    func scorerBeatsLoader(for record: TranscriptionRecord) -> @Sendable () async -> Data? {
+        let container = modelContext.container
+        let id = record.persistentModelID
+        return {
+            await ScorerBeatsReader(modelContainer: container).scorerBeats(of: id)
+        }
+    }
+
+    /// Stores the scorer's beat tracker output (`StoredScorerBeats`) with the record, replacing any.
+    /// Not for a deleted record.
+    func saveScorerBeats(_ data: Data, for record: TranscriptionRecord) throws {
+        guard !record.isDeleted, record.modelContext != nil else { return }
+        record.scorerBeats = data
+        try save()
+    }
+
+    /// Deletes the record and its audio file (and with the record what was saved of its score).
     func delete(_ record: TranscriptionRecord) throws {
         let audioURL = audioURL(for: record)
         modelContext.delete(record)
@@ -421,5 +492,15 @@ final class TranscriptionLibrary {
             modelContext.rollback()
             throw LibraryError.saveFailed(error)
         }
+    }
+}
+
+/// Reads `TranscriptionRecord.scorerBeats` in its own context (off the main actor).
+@ModelActor
+actor ScorerBeatsReader {
+    func scorerBeats(of id: PersistentIdentifier) -> Data? {
+        var descriptor = FetchDescriptor<TranscriptionRecord>(predicate: #Predicate { $0.persistentModelID == id })
+        descriptor.fetchLimit = 1
+        return (try? modelContext.fetch(descriptor))?.first?.scorerBeats
     }
 }

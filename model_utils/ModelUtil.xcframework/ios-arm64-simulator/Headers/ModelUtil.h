@@ -36,6 +36,10 @@
 
 #define VELOCITY_MASK_OFFSET (PEDAL_MASK_INDEX + 1)
 
+#define KEY_OFFSET_OFFSET (VELOCITY_MASK_OFFSET + NUM_PIANO_KEYS)
+
+#define KEY_FRAME_OFFSET (KEY_OFFSET_OFFSET + NUM_PIANO_KEYS)
+
 /**
  * Model prediction width: 4 * 88 + 3 = 355 (unchanged).
  */
@@ -45,6 +49,11 @@
  * Training target width: 356 + 88 (attack-only velocity_mask) = 444.
  */
 #define PACKED_TARGET_DIM (VELOCITY_MASK_OFFSET + NUM_PIANO_KEYS)
+
+/**
+ * Extended training target width with auxiliary raw finger-release targets: 444 + 88 (key_offset) + 88 (key_frame) = 620.
+ */
+#define PACKED_TARGET_WITH_KEY_RELEASE_DIM (KEY_FRAME_OFFSET + NUM_PIANO_KEYS)
 
 /**
  * Kong et al. (2021) triangular regression radius (50 ms -> J=5 @ 10 ms, J=2.5 @ 20 ms).

@@ -37,7 +37,11 @@ struct MidiExport: Transferable, Sendable {
 
     /// The title made safe for use as a file name, with a `.mid` extension and a bounded length.
     var fileName: String {
-        let fileExtension = ".mid"
+        Self.fileName(title: title, fileExtension: ".mid")
+    }
+
+    /// `title` made safe for use as a file name, with `fileExtension` and a bounded length.
+    static func fileName(title: String, fileExtension: String) -> String {
         let unsafe = CharacterSet(charactersIn: "/:\\").union(.newlines).union(.controlCharacters)
         let trimming = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "."))
         var name = title.components(separatedBy: unsafe).joined(separator: "-").trimmingCharacters(in: trimming)

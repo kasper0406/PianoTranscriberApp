@@ -37,6 +37,24 @@ final class TranscriptionRecord {
     /// library offers to transcribe it instead of opening the player. The default lets stores
     /// written before this property existed open unchanged (all their records are transcribed).
     var isTranscribed: Bool = true
+    /// The user's sheet music corrections (`ScoreCorrections.encoded()`), nil for none. Optional
+    /// so stores written before it existed open unchanged.
+    var scoreCorrections: Data?
+    /// The score's printed bars for the piano roll (`StoredScoreBars`), saved so the roll does not
+    /// score again; nil until first computed. Used only while its key matches the scorer build, the
+    /// events and the corrections (otherwise recomputed and replaced). Optional so stores written
+    /// before it existed open unchanged.
+    var scoreBars: Data?
+    /// The scorer's beat tracker output (`StoredScorerBeats`, a few MB), saved so scoring again
+    /// (opening the sheet in a later session, a correction) skips the slowest network; nil until
+    /// first computed, and used only while its key matches. Optional, as `scoreBars`.
+    @Attribute(.externalStorage) var scorerBeats: Data?
+    /// The sheet music options chosen for this piece (`ScoreOptions.encoded()`), nil for the
+    /// default (every note). Optional, as `scoreBars`.
+    var scoreOptions: Data?
+    /// The composer shown on the sheet music (and written into its MusicXML), nil for none.
+    /// Optional, as `scoreBars`.
+    var composer: String?
 
     var source: TranscriptionSource {
         TranscriptionSource(rawValue: sourceRawValue) ?? .imported
@@ -69,8 +87,16 @@ final class TranscriptionRecord {
 
 /// The persisted notes and sustain pedal events of a transcription: a binary property list
 /// with each event as an unkeyed tuple (see `TranscribedNote`'s `Codable` conformance).
+///
+/// Format versions (the encoding is the same; the version says what a note's offset means):
+/// - 1: the offset is when the sound ends, the sustain pedal folded in (`NoteEnd.soundEnd`;
+///   models up to v0.4.0). Such records are kept, and shown and played as they were.
+/// - 2: the offset is the key release, and the pedal presses sustain the notes
+///   (`NoteEnd.keyRelease`; finger-release decoding, model v0.5.0 on).
 struct TranscriptionEvents: Codable, Equatable, Sendable {
-    static let currentFormatVersion = 1
+    static let currentFormatVersion = 2
+    /// The last version whose offsets are sound ends.
+    static let soundEndFormatVersion = 1
 
     var formatVersion: Int
     /// Sorted by onset.
@@ -78,10 +104,15 @@ struct TranscriptionEvents: Codable, Equatable, Sendable {
     /// Sorted by onset.
     var pedals: [SustainPedalEvent]
 
-    init(notes: [TranscribedNote], pedals: [SustainPedalEvent]) {
-        formatVersion = Self.currentFormatVersion
+    init(notes: [TranscribedNote], pedals: [SustainPedalEvent], noteEnd: NoteEnd = .keyRelease) {
+        formatVersion = noteEnd == .keyRelease ? Self.currentFormatVersion : Self.soundEndFormatVersion
         self.notes = notes
         self.pedals = pedals
+    }
+
+    /// What the stored offsets mean.
+    var noteEnd: NoteEnd {
+        formatVersion > Self.soundEndFormatVersion ? .keyRelease : .soundEnd
     }
 
     func encoded() throws -> Data {
@@ -90,8 +121,14 @@ struct TranscriptionEvents: Codable, Equatable, Sendable {
         return try encoder.encode(self)
     }
 
+    /// Throws for a version this build does not know, rather than guess what its offsets mean.
     static func decode(_ data: Data) throws -> TranscriptionEvents {
-        try PropertyListDecoder().decode(TranscriptionEvents.self, from: data)
+        let events = try PropertyListDecoder().decode(TranscriptionEvents.self, from: data)
+        guard (1...currentFormatVersion).contains(events.formatVersion) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [CodingKeys.formatVersion],
+                                                    debugDescription: "Unsupported events format version \(events.formatVersion)"))
+        }
+        return events
     }
 
     /// Decodes off the main actor; long recordings can hold tens of thousands of notes.

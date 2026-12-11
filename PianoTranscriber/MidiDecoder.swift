@@ -7,18 +7,23 @@
 
 import Foundation
 
-/// The model output heads, accumulated window by window into contiguous
-/// `(numWindows, framesPerWindow, channels)` Float16 buffers for the decoder.
+/// The model output heads the decoder reads, accumulated window by window into contiguous
+/// `(numWindows, framesPerWindow, channels)` Float16 buffers.
+///
+/// Since v0.5.0 the model has two finger-release heads, `key_offset` and `key_frame`, that predict
+/// when the key comes up rather than when the sound ends. The app decodes those in place of the
+/// acoustic `offset` and `frame` heads (which hold the pedal-sustained sounding length), so the
+/// model's `offset` and `frame` outputs are not read.
 struct ModelOutputHeads {
     enum Head: CaseIterable, Sendable {
-        case onset, offset, frame, velocity, pedal
+        case onset, keyOffset, keyFrame, velocity, pedal
 
         /// Output feature name in the CoreML model.
         var featureName: String {
             switch self {
             case .onset: "onset"
-            case .offset: "offset"
-            case .frame: "frame"
+            case .keyOffset: "key_offset"
+            case .keyFrame: "key_frame"
             case .velocity: "velocity"
             case .pedal: "pedal"
             }
@@ -27,8 +32,8 @@ struct ModelOutputHeads {
         var keyPath: WritableKeyPath<ModelOutputHeads, [Float16]> {
             switch self {
             case .onset: \.onset
-            case .offset: \.offset
-            case .frame: \.frame
+            case .keyOffset: \.keyOffset
+            case .keyFrame: \.keyFrame
             case .velocity: \.velocity
             case .pedal: \.pedal
             }
@@ -39,8 +44,8 @@ struct ModelOutputHeads {
     let framesPerWindow: Int
     let pedalChannels: Int
     var onset: [Float16]
-    var offset: [Float16]
-    var frame: [Float16]
+    var keyOffset: [Float16]
+    var keyFrame: [Float16]
     var velocity: [Float16]
     var pedal: [Float16]
 
@@ -50,8 +55,8 @@ struct ModelOutputHeads {
         self.pedalChannels = pedalChannels
         let keyCount = numWindows * framesPerWindow * pianoKeyCount
         onset = Array(repeating: 0, count: keyCount)
-        offset = onset
-        frame = onset
+        keyOffset = onset
+        keyFrame = onset
         velocity = onset
         pedal = Array(repeating: 0, count: numWindows * framesPerWindow * pedalChannels)
     }
@@ -93,9 +98,28 @@ enum MidiDecoder {
         }
     }
 
-    /// Stitches and decodes the heads with `extract_factored_midi_events_v4` using the library's default decode config
-    /// (thresholds, gap and offset-confirmation hysteresis), with valid-frame tail trimming and without
-    /// sustain-pedal note extension.
+    /// The calibrated finger-release preset of audio-to-midi v0.5.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`,
+    /// what `infer.py --finger-release` uses): onset 0.40, key_offset 0.15, key_frame 0.30, no
+    /// offset-confirmation hysteresis, a minimum gap of one frame and no sustain-pedal note extension.
+    /// Pedal thresholds and the velocity readout keep the library defaults (0.3 and peak), as in Python.
+    static func fingerReleaseConfig(validFrames: Int) -> CDecodeConfigV4 {
+        var config = default_decode_config_v4()
+        config.onset_threshold = 0.40
+        config.offset_threshold = 0.15 // applied to key_offset
+        config.frame_threshold = 0.30 // applied to key_frame
+        config.min_gap_frames = 1
+        // Notes end when the key comes up; the sustain pedal is decoded separately and played and
+        // exported as CC64, so extending the notes to the pedal release would sustain them twice.
+        config.pedal_extend_threshold = 0
+        config.offset_confirm_frame_threshold = 0
+        config.offset_confirm_frames = 0
+        config.valid_frames = UInt64(max(0, validFrames))
+        return config
+    }
+
+    /// Stitches and decodes the heads with `extract_factored_midi_events_v4` using the finger-release
+    /// preset: `key_offset` and `key_frame` take the places of the decoder's offset and frame inputs.
+    /// Notes end at the key release; sustain pedal presses come back as separate events.
     /// - Parameters:
     ///   - overlap: window overlap in seconds.
     ///   - secondsPerFrame: output frame duration in seconds.
@@ -106,11 +130,7 @@ enum MidiDecoder {
         secondsPerFrame: Double,
         validFrames: Int
     ) throws -> (notes: [TranscribedNote], pedals: [SustainPedalEvent]) {
-        var config = default_decode_config_v4()
-        config.valid_frames = UInt64(max(0, validFrames))
-        // Notes keep the length the key was held: the app shows the sustain pedal, plays it and
-        // exports it as CC64, so extending notes to the pedal release as well would sustain twice.
-        config.pedal_extend_threshold = 0
+        var config = fingerReleaseConfig(validFrames: validFrames)
 
         let windows = UInt64(heads.numWindows)
         let frames = UInt64(heads.framesPerWindow)
@@ -124,14 +144,14 @@ enum MidiDecoder {
         }
 
         return try heads.onset.withUnsafeBufferPointer { onset in
-            try heads.offset.withUnsafeBufferPointer { offset in
-                try heads.frame.withUnsafeBufferPointer { frame in
+            try heads.keyOffset.withUnsafeBufferPointer { keyOffset in
+                try heads.keyFrame.withUnsafeBufferPointer { keyFrame in
                     try heads.velocity.withUnsafeBufferPointer { velocity in
                         try heads.pedal.withUnsafeBufferPointer { pedal in
                             guard let result = extract_factored_midi_events_v4(
                                 wrapper(onset, channels: pianoKeyCount),
-                                wrapper(offset, channels: pianoKeyCount),
-                                wrapper(frame, channels: pianoKeyCount),
+                                wrapper(keyOffset, channels: pianoKeyCount),
+                                wrapper(keyFrame, channels: pianoKeyCount),
                                 wrapper(velocity, channels: pianoKeyCount),
                                 wrapper(pedal, channels: heads.pedalChannels),
                                 overlap,
