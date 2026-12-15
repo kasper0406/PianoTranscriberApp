@@ -507,8 +507,10 @@ final class SheetMusicModel {
     /// `pitch`. Read from the engine's notes, placed by its measure map (a pickup is aligned at its
     /// end, where it meets bar 1), at most `tapQuarters` from the tap: the engine draws a rolled
     /// chord on one onset though its notes are placed up to that far apart, and moves one that
-    /// starts just before a bar line into the bar (so notes of the measure and of the one before
-    /// it). A note placed where the tap is wins; otherwise the notes found must share one onset,
+    /// starts just before a bar line into the bar (so notes of the measure, and of the one before
+    /// it played at most `rollAnticipationSeconds` before its bar line). A note placed where the
+    /// tap is wins (the tap names no staff, so a rolled note of that pitch drawn there from
+    /// elsewhere loses to it); otherwise the notes found must share one onset,
     /// or which was tapped is uncertain and nothing is found. Nothing without a pitch, or for a
     /// grace note (a bar doesn't start on one).
     func noteOnset(measureIndex: Int, offset: Double, length: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
@@ -519,7 +521,7 @@ final class SheetMusicModel {
         let target = entry.isPickup ? entry.endQuarter - (length - offset) : entry.startQuarter + offset
         let candidates = notes.filter { n in
             !n.isGrace && n.pitch == pitch && abs(n.onsetQuarter - target) <= Self.tapQuarters + 1e-6
-                && (n.measure == number || (n.measure == number - 1 && n.onsetQuarter < target))
+                && (n.measure == number || (n.measure == number - 1 && entry.startSec - n.onsetSec <= Self.rollAnticipationSeconds + 1e-9))
         }
         let atTap = candidates.filter { abs($0.onsetQuarter - target) < Self.samePlaceQuarters }
         let found = atTap.isEmpty ? candidates : atTap
@@ -538,6 +540,9 @@ final class SheetMusicModel {
     static let tapQuarters = 0.5
     /// A note this close to the tap is where it is drawn.
     static let samePlaceQuarters = 0.001
+    /// How early (seconds) a rolled note can be played before the bar line the engine draws it
+    /// on: `max_bar_anticipation_sec` in the same file.
+    static let rollAnticipationSeconds = 0.080
 
     /// The nearest section start (not the first) within `maxBars` of `bar`; none when a section
     /// already starts at `bar`.
@@ -558,5 +563,10 @@ final class SheetMusicModel {
     }
 
     /// The time signatures a section can be pinned to.
-    var timeSignatureChoices: [String] { MetreChoice.labels }
+    /// The picker's time signatures, with the section's pin among them when it is another (one
+    /// kept by merging, such as 5/8).
+    func timeSignatureChoices(pinned: String?) -> [String] {
+        guard let pinned, !MetreChoice.labels.contains(pinned) else { return MetreChoice.labels }
+        return MetreChoice.labels + [pinned]
+    }
 }

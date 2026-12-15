@@ -224,7 +224,7 @@ struct SectionInspector: View {
         let pinned = section.pins.timeSignature
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.timeSignature = value } })) {
             Text(pinned == nil ? "Auto (\(section.timeSignature))" : "Auto").tag(String?.none)
-            ForEach(model.timeSignatureChoices, id: \.self) { label in
+            ForEach(model.timeSignatureChoices(pinned: pinned), id: \.self) { label in
                 Text(label).tag(Optional(label))
             }
         } label: {

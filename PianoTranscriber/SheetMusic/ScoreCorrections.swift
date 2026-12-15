@@ -207,6 +207,17 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
 
     private static func isTime(_ seconds: Double) -> Bool { seconds.isFinite && seconds >= 0 }
 
+    /// Whether section `i`'s locks have a span: its start is a time after the previous section's,
+    /// and the next section starts after it.
+    private func hasSpan(_ i: Int) -> Bool {
+        let s = sections[i]
+        guard Self.isTime(s.start) else { return false }
+        let start = Self.lockTime(forStart: s.start)
+        if i > 0, !(start > Self.lockTime(forStart: sections[i - 1].start)) { return false }
+        if let end = sectionEnd(i).map(Self.lockTime(forStart:)), !(end > start) { return false }
+        return true
+    }
+
     private static func sendable(_ pins: Pins) -> Bool {
         pins.timeSignature.map { MetreChoice.writtenTSID(for: $0) != nil } ?? false
             || pins.beatScale.map { $0.isFinite && $0 > 0 } ?? false
@@ -217,10 +228,9 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         var unsent = 0
         for (i, s) in sections.enumerated() {
             let pinned = (s.pins.timeSignature != nil ? 1 : 0) + (s.pins.beatScale != nil ? 1 : 0)
-            guard s.start.isFinite, s.start >= 0 else { unsent += pinned; continue }
+            guard hasSpan(i) else { unsent += pinned; continue }
             let start = Self.lockTime(forStart: s.start)
             let end = sectionEnd(i).map(Self.lockTime(forStart:))
-            if let end, !(end > start) { unsent += pinned; continue }
             if let label = s.pins.timeSignature {
                 if let g = MetreChoice.grouping(for: label), let ts = MetreChoice.writtenTSID(for: label) {
                     out.append(EngineLock(kind: .grouping, time: start, end: end, value: .int(Int32(g))))
@@ -252,9 +262,9 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     func edgeLocks() -> [Double] {
         var times: [Double] = []
         for (i, s) in sections.enumerated() where i > 0 {
-            guard Self.pinsBars(s.pins) || Self.pinsBars(sections[i - 1].pins), s.start > 0, s.start.isFinite else { continue }
-            // A start that shows no bars (on the next section's bar line) is not an edge.
-            if let next = sectionEnd(i), Self.lockTime(forStart: next) <= Self.lockTime(forStart: s.start) { continue }
+            // Only between two sections with spans (a start that shows no bars, on the next
+            // section's bar line, or out of order is not an edge), one of whose pins are sent.
+            guard s.start > 0, hasSpan(i), hasSpan(i - 1), Self.pinsBars(s.pins) || Self.pinsBars(sections[i - 1].pins) else { continue }
             // A bar start the user marked on the edge is that bar line (at the note they tapped).
             if downbeats.contains(where: { abs($0 - s.start) < 0.02 }) { continue }
             times.append(s.start)

@@ -532,6 +532,7 @@ final class ScoreEngineTests: XCTestCase {
             for notes in ScoreOptions.Notes.allCases {
                 for fold in [true, false] {
                     let rendition = try sheet.rendition(.init(notes: notes, foldRepeats: fold, title: "e2e", composer: ""))
+                    XCTAssertTrue(rendition.document.contains("<score-partwise"))
                     Self.assertValidMusicXML(rendition.document, name: "\(label) \(name) \(notes) \(fold)")
                     XCTAssertTrue(rendition.bars.isWellFormed && !rendition.bars.isEmpty, "\(label) \(name) \(notes) \(fold)")
                 }

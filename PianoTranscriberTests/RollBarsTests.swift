@@ -61,6 +61,11 @@ final class RollBarsTests: XCTestCase {
             XCTAssertEqual(bar.timeSignatureLabel, row.displayTimeSignature, "\(label): measure \(bar.number)")
         }
         XCTAssertEqual(sheet.barLines, bars.bars.filter { !$0.isPickup }.map(\.start), label)
+        // Measure m starts at the engine grid's bar line m - 1 (where Adjust mode puts it).
+        let downbeats = sheet.gridDownbeats
+        for bar in bars.bars where bar.number >= 1 && bar.number <= downbeats.count {
+            XCTAssertEqual(bar.start, downbeats[bar.number - 1], accuracy: 1e-6, "\(label): measure \(bar.number)")
+        }
         let first = try XCTUnwrap(bars.bars.first), last = try XCTUnwrap(bars.bars.last)
         // Every beat drawn is a grid beat (none extrapolated).
         for bar in bars.bars {
@@ -84,7 +89,7 @@ final class RollBarsTests: XCTestCase {
             switch name {
             case "pickup":
                 XCTAssertEqual(bars.bars.first?.number, 0, "a pickup is measure 0")
-                XCTAssertEqual(bars.bars.first?.end, sheet.barLines.first, "up to the first bar line")
+                XCTAssertEqual(bars.bars.first?.end, sheet.gridDownbeats.first, "up to the grid's first bar line")
                 XCTAssertGreaterThan(bars.bars.first?.beats.count ?? 0, 0)
             case "fixture_locks":
                 // Pinned 3/4 with a halved beat from 10 s: the bars follow the corrected grid.
@@ -108,10 +113,10 @@ final class RollBarsTests: XCTestCase {
             switch name {
             case "pickup_4_4":
                 XCTAssertEqual(bars.bars.first?.number, 0, "a pickup is measure 0")
-                XCTAssertEqual(bars.bars.first?.end, sheet.barLines.first, "up to the first bar line")
+                XCTAssertEqual(bars.bars.first?.end, sheet.gridDownbeats.first, "up to the grid's first bar line")
                 XCTAssertGreaterThan(bars.bars.first?.beats.count ?? 0, 0)
             case "lead_in_4_4":
-                XCTAssertEqual(bars.bars.first(where: { $0.number == 1 })?.start, sheet.barLines.first)
+                XCTAssertEqual(bars.bars.first(where: { $0.number == 1 })?.start, sheet.gridDownbeats.first)
             case "jig_6_8":
                 XCTAssertTrue(bars.bars.filter { !$0.isPickup }.allSatisfy { $0.timeSignatureLabel == "6/8" || $0 == bars.bars.last },
                               "\(bars.bars.map(\.timeSignatureLabel))")
@@ -129,7 +134,7 @@ final class RollBarsTests: XCTestCase {
         let offsets = SheetMusicPipeline.noteOffsets(for: transcription.noteEnd)
         let plain = try await engine.sheet(for: transcription, noteOffsets: offsets, title: "Twice", progress: { _ in })
         try Self.checkBarsArePrintedMeasures(plain, "plain")
-        let lines = plain.barLines
+        let lines = plain.gridDownbeats
         XCTAssertGreaterThan(lines.count, 6)
 
         var barStart = ScoreCorrections()

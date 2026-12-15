@@ -83,13 +83,11 @@ final class RollBarsMeasurementTests: XCTestCase {
                   "rendition=\(rendition.document.utf8.count / 1024)KB")
             print(line)
             if let out = ProcessInfo.processInfo.environment["PT_MEASURE_OUT"] {
-                let handle = FileHandle(forWritingAtPath: out) ?? {
-                    FileManager.default.createFile(atPath: out, contents: nil)
-                    return FileHandle(forWritingAtPath: out)
-                }()
-                handle?.seekToEndOfFile()
-                handle?.write(Data((line + "\n").utf8))
-                try? handle?.close()
+                if !FileManager.default.fileExists(atPath: out) { FileManager.default.createFile(atPath: out, contents: nil) }
+                let handle = try XCTUnwrap(FileHandle(forWritingAtPath: out), "can't write \(out)")
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data((line + "\n").utf8))
+                try handle.close()
             }
         }
     }

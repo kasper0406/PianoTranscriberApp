@@ -224,6 +224,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// Pins the engine can't be given are counted (and so said to be unapplied), never dropped
     /// silently, and place no bar lines; merging never manufactures one from a time signature the
     /// engine wrote itself.
+    @MainActor
     func testPinsTheEngineCannotTakeAreCountedAndNeverMade() {
         var c = ScoreCorrections()
         c.sections = [.init(start: 0, pins: .init(timeSignature: "7/8")), .init(start: 4, pins: .init(beatScale: -1)),
@@ -232,6 +233,12 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(c.engineLocks().filter { $0.kind != .downbeat }.map(\.kind), [.grouping, .writtenTS, .tempoScale])
         XCTAssertEqual(c.edgeLocks(), [8], "only the sent pins' edges")
         XCTAssertEqual(ScoreCorrections().unsentPinCount, 0)
+        // Sections out of order: neither the one stored before its predecessor nor the one left
+        // without a span is sent, and no edge is made between them.
+        var unordered = ScoreCorrections()
+        unordered.sections = [.init(start: 0), .init(start: 8, pins: .init(timeSignature: "7/8")), .init(start: 4, pins: .init(timeSignature: "3/4"))]
+        XCTAssertEqual(unordered.unsentPinCount, 2)
+        XCTAssertTrue(unordered.engineLocks().isEmpty)
         // Bar starts that aren't times are counted too.
         var marks = ScoreCorrections()
         marks.downbeats = [-1, 2, .infinity]
@@ -258,6 +265,17 @@ final class ScoreCorrectionsTests: XCTestCase {
         d.mergeWithPrevious(section: 1, derived: derived)
         XCTAssertEqual(d.sections.map(\.start), [0])
         XCTAssertNil(d.sections[0].pins.timeSignature, "\"other\" has no lock")
+        // A pin merging kept that the picker doesn't offer is still one of its choices.
+        var e = ScoreCorrections()
+        e.sections = [.init(start: 0), .init(start: 5)]
+        var fiveEightShown = derived[0]
+        fiveEightShown.timeSignature = "5/8"
+        e.mergeWithPrevious(section: 1, derived: [fiveEightShown, derived[1]])
+        XCTAssertEqual(e.sections[0].pins.timeSignature, "5/8")
+        let model = SheetMusicModel(stored: nil, score: { _, _ in throw CancellationError() }, save: { _ in })
+        XCTAssertEqual(model.timeSignatureChoices(pinned: "5/8"), MetreChoice.labels + ["5/8"])
+        XCTAssertEqual(model.timeSignatureChoices(pinned: "3/4"), MetreChoice.labels)
+        XCTAssertEqual(model.timeSignatureChoices(pinned: nil), MetreChoice.labels)
         XCTAssertEqual(d.unsentPinCount, 0)
     }
 
@@ -1032,6 +1050,23 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertNil(model.noteOnset(measureIndex: 2, offset: 3.95, length: 4, pitch: 57), "never a note of the next bar")
     }
 
+    /// Follow-up review: an ordinary note of the bar before (played well before its bar line) is
+    /// never taken for a rolled note drawn on the bar line, nor hides it.
+    @MainActor
+    func testANoteOfTheBarBeforeDoesNotHideARolledNote() async throws {
+        func note(_ id: String, _ pitch: Int, _ sec: Double, _ quarter: Double, _ measure: Int) -> EngineScore.Note {
+            SyntheticScore.note(id, pitch: pitch, sec: sec, quarter: quarter, measure: measure)
+        }
+        // Bar 2 starts at 3 s (quarter 4); a C5 on the last half beat of bar 1, then a roll whose
+        // C5 is placed at 4.125 (drawn at 4).
+        let score = SyntheticScore.standard(bars: 8, notes: [note("before", 72, 2.75, 3.5, 1),
+                                                             note("r0", 48, 3.0, 4, 2), note("r1", 72, 3.06, 4.125, 2)])
+        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        await model.load()
+        XCTAssertEqual(model.noteOnset(measureIndex: 1, offset: 0, length: 4, pitch: 72)?.seconds, 3.06)
+        XCTAssertEqual(model.noteOnset(measureIndex: 0, offset: 3.5, length: 4, pitch: 72)?.seconds, 2.75)
+    }
+
     /// Two notes of the tapped pitch near the tap at different times: unless the tap is where one
     /// of them is drawn, which was tapped is uncertain, so nothing is found.
     @MainActor
@@ -1275,7 +1310,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         await model.waitForUpdate()
         XCTAssertNil(model.notice)
         let marked = try XCTUnwrap(model.sheet)
-        XCTAssertTrue(marked.barLines.contains { abs($0 - target.onsetSec) < 0.03 }, "bar lines \(marked.barLines), note at \(target.onsetSec)")
+        XCTAssertTrue(marked.gridDownbeats.contains { abs($0 - target.onsetSec) < 0.03 }, "bar lines \(marked.gridDownbeats), note at \(target.onsetSec)")
         XCTAssertEqual(marked.unappliedCorrections, 0)
     }
 
