@@ -1,0 +1,11 @@
+{
+ "batch_sizes": 1,
+ "checkpoints_sha256": {
+  "beat_metre_transformer.pkl": "1ef7ebcc4e881633755680f292ec596eba859ed7e822ce34935839023079f926",
+  "model1_beat_tracker.pkl": "64e056455e1191a9a1367e51f5e5e6c7a1e7b5745d304790950a122a0e75ca47",
+  "model2_note_refiner.pkl": "a28f3d8681be1ccce30e40fb920b583e164e6b4976779ac7eb6edbe5a9ee79ee"
+ },
+ "jax_platform": "cpu",
+ "upstream_commit": "22ce42f78880cd8fb473ad290bfc12151ea8e300",
+ "upstream_tracked_changes": false
+}

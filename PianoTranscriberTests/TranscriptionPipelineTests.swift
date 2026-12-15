@@ -249,10 +249,11 @@ final class TranscriptionPipelineTests: XCTestCase {
     func testTranscriptionsLongerThanTheLimitStillScore() throws {
         let late = 55 * 60.0
         XCTAssertGreaterThan(late, AudioLoader.maximumDuration)
-        XCTAssertNoThrow(try SheetMusicPipeline.validate(
-            notes: [ScorerNote(id: "n0", onset: 1, offset: 2, pitch: 60, velocity: 64),
-                    ScorerNote(id: "n1", onset: late, offset: late + 1, pitch: 64, velocity: 64)],
-            pedals: [ScorerPedal(onset: late, offset: late + 2)]))
+        XCTAssertNoThrow(try SheetMusicPipeline.input(from: Transcription(
+            audioFileUrl: URL(filePath: "/dev/null"),
+            notes: [TranscribedNote(onset: 1, offset: 2, key: 60, velocity: 64),
+                    TranscribedNote(onset: late, offset: late + 1, key: 64, velocity: 64)],
+            pedals: [SustainPedalEvent(onset: late, offset: late + 2)])))
     }
 
     func testWriteWindowAppliesGainStrideAndZeroPadding() {

@@ -11,11 +11,8 @@
 //  passage has its bars twice, each with the number the sheet prints (`printed`, which repeats)
 //  and its pass (1 or 2).
 //
-//  Read from the result the MusicXML is drawn from (`ScoredSheet.drawn`) through the writer's
-//  measure map (`MusicXMLWriter.measureMap`, built on its own layout), so a number is the measure
-//  the sheet prints: a pickup is measure 0, bars between the grid's downbeats follow from 1 (after
-//  the note refiner's lead shift, which can add bars before the first one), irregular bars keep
-//  their own time signature, and the measures the writer adds after the last downbeat are included.
+//  Read from midi-to-score's measure map (`metadata.measure_map`, recording time) and, with repeats
+//  folded, its repeat map; cut to the measures the rendition's document has.
 //
 
 import CryptoKit
@@ -64,8 +61,30 @@ struct ScoreBar: Codable, Equatable, Sendable {
 struct ScoreBars: Codable, Equatable, Sendable {
     /// In time order and contiguous: each bar ends where the next starts; numbers go up by one.
     var bars: [ScoreBar]
+    /// False when the numbers the sheet prints are not known (a simplified sheet with repeats
+    /// folded: the engine maps only its own folding of every note): bars are drawn unnumbered.
+    var numbered = true
 
     static let empty = ScoreBars(bars: [])
+
+    init(bars: [ScoreBar], numbered: Bool = true) {
+        self.bars = bars
+        self.numbered = numbered
+    }
+
+    private enum CodingKeys: String, CodingKey { case bars, numbered }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bars = try c.decode([ScoreBar].self, forKey: .bars)
+        numbered = try c.decodeIfPresent(Bool.self, forKey: .numbered) ?? true
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(bars, forKey: .bars)
+        if !numbered { try c.encode(false, forKey: .numbered) }
+    }
 
     var isEmpty: Bool { bars.isEmpty }
 
@@ -140,57 +159,84 @@ struct ScoreBars: Codable, Equatable, Sendable {
 }
 
 extension ScoreBars {
-    /// The printed measures of a scored sheet.
-    init(sheet: ScoredSheet) {
-        self.init(drawn: sheet.drawn)
+    /// The measures of `document`, a rendition of `score` with its repeats written out, in
+    /// recording time: the engine's measure map (`metadata.measure_map`) up to the last measure the
+    /// document has (simplifying can drop trailing measures), with the grid's beats in each.
+    init(score: EngineScore, document: String) {
+        let last = MusicXMLMeasures.numbers(in: document).max() ?? 0
+        self.init(score: score) { $0 <= last }
     }
 
-    /// The printed measures of a sheet as written for reading (simplified, if it is), in
-    /// recording order; with repeats folded, each with the number printed and its pass.
-    init(rendition: SheetRendition) {
-        self.init(drawn: rendition.drawn)
-        let map = rendition.repeats
-        guard map.isFolded else { return }
+    /// The measures of a rendition with repeats folded, in recording order: each bar played, with
+    /// the number the sheet prints and its pass, from the engine's repeat map. The engine describes
+    /// only its own folding of every note: for a simplified rendition (`map` nil) the bars are
+    /// drawn without numbers.
+    init(score: EngineScore, foldedDocument document: String, map: EngineScore.RepeatMap?) {
+        guard let map, map.folded else {
+            self.init(score: score, document: document)
+            // Nothing was folded (no repeat signs): the numbers are the unfolded ones.
+            if document.contains("<repeat ") { numbered = false }
+            return
+        }
+        let visual = map.unfoldedToVisual
+        self.init(score: score) { visual[String($0)] != nil }
         var passes: [Int: Int] = [:]
         for rep in map.repeats {
-            let s = rep.section
-            for m in s.pass1 { passes[m] = 1 }
-            for m in s.pass2 { passes[m] = 2 }
-            if let v = s.volta1 { for m in v { passes[m] = 1 } }
-            if let v = s.volta2 { for m in v { passes[m] = 2 } }
+            func mark(_ range: [Int]?, _ pass: Int) {
+                guard let range, range.count == 2, range[0] <= range[1] else { return }
+                for m in range[0]...range[1] { passes[m] = pass }
+            }
+            mark(rep.unfoldedPass1, 1)
+            mark(rep.unfoldedPass2, 2)
+            mark(rep.volta1Unfolded, 1)
+            mark(rep.volta2Unfolded, 2)
         }
         for i in bars.indices where !bars[i].isPickup {
             let m = bars[i].number
-            bars[i].printed = map.unfoldedToVisual[m]
+            if let printed = visual[String(m)], printed != m, (1...m).contains(printed) { bars[i].printed = printed }
             bars[i].pass = passes[m]
         }
     }
 
-    /// The printed measures of `drawn`, the result as the document draws it (`ScoredSheet.drawn`:
-    /// rolled chords snapped, as `MusicXMLWriter.printedRecords` lays it out), in recording time.
-    /// Read from the writer's measure map (`MusicXMLWriter.measureMap`, upstream's
-    /// `build_measure_map`): the layout's measures, their start and end on the grid, in seconds.
-    init(drawn: ScoreResult) {
-        let grid = drawn.grid
-        guard !grid.beatsSec.isEmpty else {
-            self = .empty
-            return
-        }
-        let lastGridBeat = Double(grid.beatsSec.count - 1)
-        let bars = MusicXMLWriter.measureMap(drawn).map { row -> ScoreBar in
-            // The grid's own beats in the measure (none extrapolated past its first or last beat).
-            var beats: [Double] = []
-            var b = max(0, (row.startBeat - 1e-6).rounded(.up))
-            while b < row.endBeat - 1e-6, b <= lastGridBeat {
-                beats.append(grid.beatsSec[Int(b)])
-                b += 1
+    private init(score: EngineScore, including: (Int) -> Bool) {
+        let beats = score.score?.beatGrid.beatsSec ?? []
+        let rows = score.metadata.measureMap.filter { $0.endSec > $0.startSec && including($0.measure) }
+        var bars: [ScoreBar] = []
+        var b = 0
+        for (i, row) in rows.enumerated() {
+            // Contiguous: a bar ends where the next starts.
+            let end = i + 1 < rows.count ? rows[i + 1].startSec : row.endSec
+            guard end > row.startSec, bars.last.map({ row.measure == $0.number + 1 }) ?? true else { break }
+            while b < beats.count, beats[b] < row.startSec - 1e-6 { b += 1 }
+            var inside: [Double] = []
+            var k = b
+            while k < beats.count, beats[k] < end {
+                if beats[k] >= row.startSec - 1e-6, inside.last.map({ beats[k] > $0 }) ?? true { inside.append(beats[k]) }
+                k += 1
             }
             let parts = row.displayTimeSignature.split(separator: "/").compactMap { Int($0) }
-            let signature = parts.count == 2 ? (parts[0], parts[1]) : (grid.timeSignature.numerator, grid.timeSignature.denominator)
-            return ScoreBar(number: row.measure, start: row.startSec, end: row.endSec, beats: beats,
-                            numerator: signature.0, denominator: signature.1)
+            let signature = parts.count == 2 ? (parts[0], parts[1]) : (4, 4)
+            bars.append(ScoreBar(number: row.measure, start: row.startSec, end: end, beats: inside,
+                                 numerator: signature.0, denominator: signature.1))
         }
         self.init(bars: bars)
+    }
+}
+
+/// The measure numbers of a MusicXML document's first part, in order (a pickup is 0).
+enum MusicXMLMeasures {
+    static func numbers(in document: String) -> [Int] {
+        var numbers: [Int] = []
+        let end = document.range(of: "</part>")?.lowerBound ?? document.endIndex
+        var cursor = document.startIndex
+        while let tag = document.range(of: "<measure ", range: cursor..<end) {
+            cursor = tag.upperBound
+            guard let attr = document.range(of: "number=\"", range: cursor..<end) else { break }
+            guard let close = document.range(of: "\"", range: attr.upperBound..<end) else { break }
+            if let n = Int(document[attr.upperBound..<close.lowerBound]) { numbers.append(n) }
+            cursor = close.upperBound
+        }
+        return numbers
     }
 }
 
@@ -208,6 +254,7 @@ extension ScoreBars {
             if let printed = bar.printed { add(UInt8(1)); add(Int64(printed)) }
             if let pass = bar.pass { add(UInt8(2)); add(Int64(pass)) }
         }
+        if !numbered { add(UInt8(3)) }
         return Data(hash.finalize())
     }
 }

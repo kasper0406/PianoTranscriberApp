@@ -1,0 +1,188 @@
+{
+"rows": [
+{
+"model": "model1",
+"inputs": {
+"x": "6b8ab6287208834f187b88f6abe247f2824c704ae78bae544f1075733e3c426f",
+"valid_mask": "74f55de759afe21f548d6d853bd4df01e28489ed2b8dfb6febf732ed0a31c049",
+"x_global": "bf9b0ac1de82fcb036de7318c80bfdc4733e424be2973ca0eafe37caa5943c73",
+"global_mask": "e3c88d2643b97245c6dd373bc60dfedcdc589ab86fe168bcad9311d5f293b28b"
+},
+"outputs": {
+"event_logits": {
+"shape": [
+1536,
+3
+],
+"offset": 0,
+"count": 4608
+},
+"grouping_logits": {
+"shape": [
+768,
+10
+],
+"offset": 4608,
+"count": 7680
+},
+"ibi_logits": {
+"shape": [
+1536,
+49
+],
+"offset": 12288,
+"count": 75264
+},
+"phase_sc": {
+"shape": [
+1536,
+2
+],
+"offset": 87552,
+"count": 3072
+},
+"subbeat_logits": {
+"shape": [
+1536
+],
+"offset": 90624,
+"count": 1536
+},
+"subframe": {
+"shape": [
+1536
+],
+"offset": 92160,
+"count": 1536
+},
+"ts_change_logits": {
+"shape": [
+768
+],
+"offset": 93696,
+"count": 768
+},
+"written_ts_logits": {
+"shape": [
+768,
+18
+],
+"offset": 94464,
+"count": 13824
+}
+}
+},
+{
+"model": "beat_metre",
+"inputs": {
+"x_beats": "1ce85c120c2f457f86b7279a25e2bf78c2ae38075a881ecbc5ec8cb656b62185",
+"valid_mask": "552116c0b4615dd1d1bcf6c0c7982464f63501945292e71703c74b60c63a728b"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 108288,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 109312,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 119552,
+"count": 3072
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 122624,
+"count": 18432
+}
+}
+},
+{
+"model": "model2_pass1",
+"inputs": {
+"x": "4b283ec4b660d1f5532997f7aa04fac5adc7aff23c25c5bf8b15029d2da31b95",
+"valid_mask": "ecb74dd3d1c204c712a6f8cbb661338fac57240f27455409669327e141cb69ae"
+},
+"outputs": {
+"onset_logits": {
+"shape": [
+512,
+29
+],
+"offset": 141056,
+"count": 14848
+},
+"scale_logits": {
+"shape": [
+3
+],
+"offset": 155904,
+"count": 3
+},
+"staff_logits": {
+"shape": [
+512,
+2
+],
+"offset": 155907,
+"count": 1024
+}
+}
+},
+{
+"model": "model2_pass2",
+"inputs": {
+"x": "56b857f47e0a684cdc2492ba1cb4282a278f559b1fd3525bba321a7abb2f9a19",
+"valid_mask": "ecb74dd3d1c204c712a6f8cbb661338fac57240f27455409669327e141cb69ae"
+},
+"outputs": {
+"duration_log_q": {
+"shape": [
+512
+],
+"offset": 156931,
+"count": 512
+},
+"duration_logits": {
+"shape": [
+512,
+25
+],
+"offset": 157443,
+"count": 12800
+},
+"spelling_logits": {
+"shape": [
+512,
+7
+],
+"offset": 170243,
+"count": 3584
+},
+"voice_logits": {
+"shape": [
+512,
+514
+],
+"offset": 173827,
+"count": 263168
+}
+}
+}
+]
+}

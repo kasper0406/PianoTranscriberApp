@@ -1,0 +1,441 @@
+//
+//  ScoreEngineTests.swift
+//  PianoTranscriberTests
+//
+//  The app's scoring is midi-to-score's own: each case in `Fixtures/ScoreEngine/<case>/` was scored
+//  by upstream's Python pipeline (`tools/sheet-music/make_engine_reference.py`: `score_piece_m2`
+//  driving the v0.5.0 Rust engine, the networks in JAX on the CPU), which recorded every network
+//  call (a digest of each input, and the outputs). Here the app scores the same notes through its
+//  own path (`SheetMusicEngine`: transcription → engine input → C ABI → renditions) with the
+//  recorded outputs replayed in place of Core ML: every network input must hash to a recorded one
+//  (so the app's notes, offsets, options and corrections reach the engine exactly as upstream's
+//  did) and every document must equal upstream's byte for byte.
+//
+//  `input.json`: title, composer, input mode, notes, pedals and the locks the app sends for the
+//  corrections in `corrections(for:)`. `expected*.musicxml`: upstream's `export_musicxml` with the
+//  default repeats, without repeats (`RepeatConfig(min_bars=1_000_000)`), and simplified.
+//  `expected_score.json`: measure map, repeat map, key segments and beats. `PROVENANCE.json`: the
+//  upstream commit and checkpoints.
+//
+
+import XCTest
+import CoreML
+import CryptoKit
+@testable import PianoTranscriber
+
+/// A reference case.
+struct EngineReference {
+    struct Input: Decodable {
+        struct Note: Decodable { var id: String; var onset: Double; var offset: Double; var pitch: Int; var velocity: Int }
+        struct Pedal: Decodable { var onset: Double; var offset: Double; var value: Double }
+        struct Lock: Decodable { var kind: String; var time_sec: Double; var end_time_sec: Double?; var value: Double? }
+        var title: String
+        var composer: String
+        var input_mode: String
+        var notes: [Note]
+        var pedals: [Pedal]
+        var locks: [Lock]?
+    }
+
+    struct Models: Decodable {
+        struct Output: Decodable { var shape: [Int]; var offset: Int; var count: Int }
+        struct Row: Decodable { var model: String; var inputs: [String: String]; var outputs: [String: Output] }
+        var rows: [Row]
+    }
+
+    struct ExpectedScore: Decodable {
+        var measure_map: [EngineScore.Measure]
+        var repeat_map: EngineScore.RepeatMap?
+        var key_segments: [EngineScore.KeySegment]?
+        var key_fifths: Int
+        var key_mode: String
+        var beats_sec: [Double]
+    }
+
+    static let names = ["fixture", "fixture_kr", "fixture_locks", "fixture_twice", "modulation_kr", "pickup", "volta"]
+
+    let name: String
+    let input: Input
+    let models: Models
+    let blob: [Float]
+
+    static func url(_ path: String) throws -> URL {
+        let file = path as NSString
+        guard let url = Bundle(for: ScoreEngineTests.self).url(
+            forResource: (file.lastPathComponent as NSString).deletingPathExtension, withExtension: file.pathExtension,
+            subdirectory: "Fixtures/ScoreEngine/" + file.deletingLastPathComponent) else {
+            throw XCTSkip("Fixtures/ScoreEngine/\(path) is not in the test bundle")
+        }
+        return url
+    }
+
+    static func load(_ name: String) throws -> EngineReference {
+        let input = try JSONDecoder().decode(Input.self, from: Data(contentsOf: url("\(name)/input.json")))
+        let models = try JSONDecoder().decode(Models.self, from: Data(contentsOf: url("\(name)/models.json")))
+        let raw = try (Data(contentsOf: url("\(name)/models.f32z")) as NSData).decompressed(using: .zlib) as Data
+        let blob = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        return EngineReference(name: name, input: input, models: models, blob: blob)
+    }
+
+    func document(_ file: String) throws -> String {
+        try String(contentsOf: Self.url("\(name)/\(file)"), encoding: .utf8)
+    }
+
+    func expectedScore() throws -> ExpectedScore {
+        try JSONDecoder().decode(ExpectedScore.self, from: Data(contentsOf: Self.url("\(name)/expected_score.json")))
+    }
+
+    var noteOffsets: NoteOffsets { input.input_mode == "key_release" ? .keyRelease : .sustainExtended }
+
+    /// The case as a transcription (whose sort keeps the notes in the order, and so with the ids,
+    /// of `input.json`).
+    var transcription: Transcription {
+        Transcription(audioFileUrl: URL(filePath: "/dev/null"),
+                      notes: input.notes.map { TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity) },
+                      pedals: input.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) },
+                      noteEnd: noteOffsets == .keyRelease ? .keyRelease : .soundEnd)
+    }
+
+    /// The corrections whose locks `input.json` lists.
+    var corrections: ScoreCorrections {
+        guard name == "fixture_locks" else { return ScoreCorrections() }
+        var c = ScoreCorrections()
+        c.sections = [ScoreCorrections.Section(start: 0, pins: .init(timeSignature: "3/4")),
+                      ScoreCorrections.Section(start: 10.0, pins: .init(beatScale: 0.5))]
+        c.downbeats = [12.006406017377904]
+        return c
+    }
+}
+
+/// Answers the engine's network requests with upstream's recorded outputs, by the digest of every
+/// named input. A request nobody recorded fails the scoring (its inputs differ from upstream's).
+final class ReplayScoreModels: ScoreModelRunner, @unchecked Sendable {
+    private let reference: EngineReference
+    private let lock = NSLock()
+    private(set) var calls = 0
+    private(set) var misses: [String] = []
+
+    init(_ reference: EngineReference) {
+        self.reference = reference
+    }
+
+    static func kindName(_ model: ScoreModelKind) -> String {
+        switch model {
+        case .beatTracker: "model1"
+        case .beatMetre: "beat_metre"
+        case .noteRefinerPass1: "model2_pass1"
+        case .noteRefinerPass2: "model2_pass2"
+        }
+    }
+
+    static func digest(_ values: [Float]) -> String {
+        values.withUnsafeBytes { SHA256.hash(data: $0) }.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func run(_ model: ScoreModelKind, inputs: [ScoreTensor]) throws -> [ScoreTensor] {
+        lock.lock()
+        defer { lock.unlock() }
+        calls += 1
+        let kind = Self.kindName(model)
+        var digests: [String: String] = [:]
+        for tensor in inputs {
+            guard tensor.shape.first == 1 else { throw SheetMusicError.predictionFailed("batch \(tensor.shape)") }
+            digests[tensor.name] = Self.digest(tensor.values)
+        }
+        guard let row = reference.models.rows.first(where: { $0.model == kind && $0.inputs == digests }) else {
+            misses.append(kind)
+            throw SheetMusicError.predictionFailed("no recorded \(kind) output for these inputs")
+        }
+        return row.outputs.sorted { $0.key < $1.key }.map { name, output in
+            ScoreTensor(name: name, shape: [1] + output.shape,
+                        values: Array(reference.blob[output.offset..<(output.offset + output.count)]))
+        }
+    }
+}
+
+final class ScoreEngineTests: XCTestCase {
+    /// Scores a reference case through the app's engine with upstream's network outputs replayed.
+    static func score(_ reference: EngineReference, corrections: ScoreCorrections? = nil,
+                      title: String? = nil) async throws -> (ScoredSheet, ReplayScoreModels) {
+        let replay = ReplayScoreModels(reference)
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly) { _ in replay }
+        let sheet = try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets,
+                                           title: title ?? reference.input.title,
+                                           corrections: corrections ?? reference.corrections)
+        return (sheet, replay)
+    }
+
+    func testEngineABIIsTheHeaders() {
+        XCTAssertEqual(ScoreEngineCore.abiVersion, MTS_ABI_VERSION)
+        XCTAssertEqual(MTS_ABI_VERSION, 1)
+    }
+
+    func testBundledConfigurationIsUpstreamsV050Export() throws {
+        let url = try XCTUnwrap(SheetMusicEngine.configURL())
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        XCTAssertEqual(config?["schema_version"] as? Int, 2)
+        XCTAssertEqual(config?["engine_abi"] as? Int, 1)
+        XCTAssertEqual(config?["model_version"] as? String, "v0.5.0")
+        let core = try ScoreEngineCore(configJSON: String(contentsOf: url, encoding: .utf8))
+        XCTAssertEqual(core.schemaVersion, 2)
+        // Upstream fills a missing field with its default (`{}` is its v0.5.0 default configuration),
+        // but refuses another schema or ABI, and anything that is not JSON.
+        XCTAssertThrowsError(try ScoreEngineCore(configJSON: #"{"schema_version": 1}"#))
+        XCTAssertThrowsError(try ScoreEngineCore(configJSON: #"{"engine_abi": 2}"#))
+        XCTAssertThrowsError(try ScoreEngineCore(configJSON: "not json"))
+    }
+
+    // MARK: Upstream parity
+
+    func testFixtureMatchesUpstream() async throws { try await checkUpstreamParity("fixture") }
+    func testKeyReleaseMatchesUpstream() async throws { try await checkUpstreamParity("fixture_kr") }
+    func testCorrectionsMatchUpstream() async throws { try await checkUpstreamParity("fixture_locks") }
+    func testRepeatedPassageMatchesUpstream() async throws { try await checkUpstreamParity("fixture_twice") }
+    func testMultiWindowModulationMatchesUpstream() async throws { try await checkUpstreamParity("modulation_kr") }
+    func testPickupMatchesUpstream() async throws { try await checkUpstreamParity("pickup") }
+    func testEndingsMatchUpstream() async throws { try await checkUpstreamParity("volta") }
+
+    private func checkUpstreamParity(_ name: String) async throws {
+        let reference = try EngineReference.load(name)
+        let (sheet, replay) = try await Self.score(reference)
+        XCTAssertEqual(replay.misses, [], "\(name): network inputs upstream never saw")
+        XCTAssertEqual(replay.calls, reference.models.rows.count, "\(name): network calls")
+        let title = reference.input.title, composer = reference.input.composer
+        let renditions: [(SheetRendition.Key, String)] = [
+            (.init(notes: .all, foldRepeats: true, title: title, composer: composer), "expected.musicxml"),
+            (.init(notes: .all, foldRepeats: false, title: title, composer: composer), "expected_unfolded.musicxml"),
+            (.init(notes: .clean, foldRepeats: true, title: title, composer: composer), "expected_clean.musicxml"),
+            (.init(notes: .clean, foldRepeats: false, title: title, composer: composer), "expected_clean_unfolded.musicxml"),
+            (.init(notes: .easy, foldRepeats: false, title: title, composer: composer), "expected_easy_unfolded.musicxml"),
+        ]
+        for (key, file) in renditions {
+            let rendition = try sheet.rendition(key)
+            let expected = try reference.document(file)
+            XCTAssertEqual(rendition.document, expected, "\(name): \(file) differs from upstream")
+            XCTAssertTrue(rendition.bars.isWellFormed, "\(name): \(file) bars")
+        }
+        // The engine's own engraving (session defaults) is the folded document (the session is
+        // given no composer: the composer's line is left out of both).
+        let composerLine = "\n    <creator type=\"composer\">\(composer)</creator>"
+        XCTAssertEqual(sheet.result.musicXML.replacingOccurrences(of: composerLine, with: ""),
+                       try reference.document("expected.musicxml").replacingOccurrences(of: composerLine, with: ""))
+
+        // What the app reads from the score JSON is what upstream's Python result says.
+        let expected = try reference.expectedScore()
+        let metadata = sheet.score.metadata
+        XCTAssertEqual(metadata.measureMap.count, expected.measure_map.count, name)
+        for (a, b) in zip(metadata.measureMap, expected.measure_map) {
+            XCTAssertEqual(a.measure, b.measure)
+            XCTAssertEqual(a.isPickup, b.isPickup)
+            XCTAssertEqual(a.displayTimeSignature, b.displayTimeSignature)
+            XCTAssertEqual(a.startQuarter, b.startQuarter, accuracy: 1e-9)
+            XCTAssertEqual(a.startSec, b.startSec, accuracy: 1e-9)
+            XCTAssertEqual(a.endSec, b.endSec, accuracy: 1e-9)
+        }
+        XCTAssertEqual(metadata.repeatMap?.folded ?? false, expected.repeat_map?.folded ?? false, name)
+        XCTAssertEqual(metadata.repeatMap?.repeats, expected.repeat_map?.repeats, name)
+        XCTAssertEqual(metadata.repeatMap?.unfoldedToVisual, expected.repeat_map?.unfoldedToVisual, name)
+        XCTAssertEqual(metadata.keySegments, expected.key_segments ?? [], name)
+        XCTAssertEqual(sheet.score.score?.keyFifths, expected.key_fifths)
+        XCTAssertEqual(sheet.score.score?.keyMode, expected.key_mode)
+        let beats = try XCTUnwrap(sheet.score.score?.beatGrid.beatsSec)
+        XCTAssertEqual(beats.count, expected.beats_sec.count)
+        for (a, b) in zip(beats, expected.beats_sec) { XCTAssertEqual(a, b, accuracy: 1e-9) }
+        XCTAssertEqual(sheet.unappliedCorrections, 0, name)
+    }
+
+    // MARK: What reaches the engine
+
+    func testCorrectionsBecomeTheLocksUpstreamWasGiven() throws {
+        let reference = try EngineReference.load("fixture_locks")
+        let sent = reference.corrections.engineLocks()
+        let given = try XCTUnwrap(reference.input.locks)
+        XCTAssertEqual(sent.count, given.count)
+        let names: [EngineLock.Kind: String] = [.downbeat: "downbeat", .beat: "beat", .grouping: "grouping",
+                                                .tempoScale: "tempo_scale", .writtenTS: "written_ts"]
+        for (lock, expected) in zip(sent, given) {
+            XCTAssertEqual(names[lock.kind], expected.kind)
+            XCTAssertEqual(lock.time, expected.time_sec, accuracy: 1e-12)
+            XCTAssertEqual(lock.end ?? -1, expected.end_time_sec ?? -1, accuracy: 1e-12)
+            switch lock.value {
+            case .none: XCTAssertNil(expected.value)
+            case .int(let v): XCTAssertEqual(Double(v), expected.value)
+            case .float(let v): XCTAssertEqual(v, expected.value)
+            }
+        }
+    }
+
+    func testEngineInputIsUpstreamsMIDIReading() throws {
+        let transcription = Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: [
+            TranscribedNote(onset: 1.0, offset: 1.0, key: 60, velocity: 0),
+            TranscribedNote(onset: 2.0, offset: 1.5, key: 62, velocity: 130),
+            TranscribedNote(onset: 3.0, offset: 3.5, key: 64, velocity: 64),
+        ], pedals: [SustainPedalEvent(onset: 0.5, offset: 2.5)], noteEnd: .soundEnd)
+        let input = try SheetMusicPipeline.input(from: transcription)
+        XCTAssertEqual(input.notes.map(\.id), ["n0", "n1", "n2"])
+        XCTAssertEqual(input.notes.map(\.offset), [1.02, 2.02, 3.5])
+        XCTAssertEqual(input.notes.map(\.velocity), [1, 127, 64])
+        XCTAssertEqual(input.pedals, [EnginePedal(onset: 0.5, offset: 2.5, value: 1)])
+    }
+
+    func testMalformedInputIsRejected() {
+        func input(_ notes: [TranscribedNote]) throws {
+            _ = try SheetMusicPipeline.input(from: Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: notes))
+        }
+        XCTAssertThrowsError(try input([])) { XCTAssertEqual($0 as? SheetMusicError, .noNotes) }
+        XCTAssertThrowsError(try input([TranscribedNote(onset: 0, offset: 1, key: 10, velocity: 60)]))
+        XCTAssertThrowsError(try input([TranscribedNote(onset: .nan, offset: 1, key: 60, velocity: 60)]))
+        XCTAssertThrowsError(try input([TranscribedNote(onset: 0, offset: 4000, key: 60, velocity: 60)]))
+    }
+
+    func testEngineFailuresAreReportedNotCrashed() async throws {
+        // A runner that returns the wrong outputs: the engine refuses them with a status.
+        final class Wrong: ScoreModelRunner, @unchecked Sendable {
+            func run(_ model: ScoreModelKind, inputs: [ScoreTensor]) throws -> [ScoreTensor] {
+                [ScoreTensor(name: "nonsense", shape: [1, 2], values: [0, 0])]
+            }
+        }
+        let reference = try EngineReference.load("fixture")
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly) { _ in Wrong() }
+        do {
+            _ = try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets, title: "x")
+            XCTFail("scored with wrong outputs")
+        } catch let error as SheetMusicError {
+            guard case .engine = error else { return XCTFail("\(error)") }
+        }
+    }
+
+    func testCancellingStopsTheSession() async throws {
+        let reference = try EngineReference.load("modulation_kr")
+        let replay = ReplayScoreModels(reference)
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly) { _ in replay }
+        let task = Task { try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets, title: "x") }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("not cancelled")
+        } catch is CancellationError {
+        }
+        XCTAssertLessThan(replay.calls, reference.models.rows.count)
+    }
+
+    func testReScoringRunsOnlyTheNetworksACorrectionChanges() async throws {
+        let reference = try EngineReference.load("fixture")
+        let replay = ReplayScoreModels(reference)
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly) { _ in replay }
+        _ = try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets, title: "a")
+        let first = replay.calls
+        // The title changes no network input: everything is remembered.
+        _ = try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets, title: "b")
+        XCTAssertEqual(replay.calls, first)
+    }
+
+    func testRenditionsOfOneResultCanBeWrittenConcurrently() async throws {
+        let reference = try EngineReference.load("fixture_twice")
+        let (sheet, _) = try await Self.score(reference)
+        let keys = ScoreOptions.Notes.allCases.flatMap { notes in
+            [true, false].map { SheetRendition.Key(notes: notes, foldRepeats: $0, title: "t", composer: "c") }
+        }
+        let documents = try await withThrowingTaskGroup(of: (SheetRendition.Key, String).self) { group in
+            for key in keys + keys { group.addTask { (key, try sheet.rendition(key).document) } }
+            var out: [SheetRendition.Key: Set<String>] = [:]
+            for try await (key, doc) in group { out[key, default: []].insert(doc) }
+            return out
+        }
+        for key in keys { XCTAssertEqual(documents[key]?.count, 1, "\(key) wrote different documents") }
+    }
+
+    // MARK: Bars
+
+    func testFoldedBarsCarryPrintedNumbersAndPasses() async throws {
+        let reference = try EngineReference.load("volta")
+        let (sheet, _) = try await Self.score(reference)
+        let unfolded = try sheet.rendition(.init(notes: .all, foldRepeats: false, title: "v", composer: ""))
+        let folded = try sheet.rendition(.init(notes: .all, foldRepeats: true, title: "v", composer: ""))
+        XCTAssertEqual(unfolded.bars.bars.count, folded.bars.bars.count, "one bar per measure played")
+        XCTAssertTrue(unfolded.bars.bars.allSatisfy { $0.printed == nil && $0.pass == nil })
+        let map = try XCTUnwrap(sheet.score.metadata.repeatMap)
+        XCTAssertTrue(map.folded)
+        for bar in folded.bars.bars where !bar.isPickup {
+            XCTAssertEqual(bar.printedNumber, map.unfoldedToVisual[String(bar.number)], "bar \(bar.number)")
+        }
+        let repeat0 = try XCTUnwrap(map.repeats.first)
+        XCTAssertEqual(folded.bars.bar(numbered: repeat0.unfoldedPass1[0])?.pass, 1)
+        XCTAssertEqual(folded.bars.bar(numbered: repeat0.unfoldedPass2[0])?.pass, 2)
+        XCTAssertEqual(folded.bars.bar(numbered: try XCTUnwrap(repeat0.volta2Unfolded)[0])?.pass, 2)
+        XCTAssertTrue(folded.bars.numbered)
+        XCTAssertTrue(folded.document.contains("<ending "))
+        // A simplified sheet with repeats folded: the engine maps only its own folding, so the
+        // roll draws the bars without numbers when the sheet folds anything.
+        let easy = try sheet.rendition(.init(notes: .easy, foldRepeats: true, title: "v", composer: ""))
+        XCTAssertEqual(easy.bars.numbered, !easy.document.contains("<repeat "))
+        XCTAssertTrue(easy.bars.bars.allSatisfy { $0.printed == nil && $0.pass == nil })
+    }
+
+    func testBarsAreTheDocumentsMeasuresOnTheRecording() async throws {
+        let reference = try EngineReference.load("pickup")
+        let (sheet, _) = try await Self.score(reference)
+        let numbers = MusicXMLMeasures.numbers(in: sheet.document)
+        XCTAssertEqual(sheet.bars.bars.map(\.number), numbers)
+        XCTAssertTrue(sheet.bars.isWellFormed)
+        let beats = try XCTUnwrap(sheet.score.score?.beatGrid.beatsSec)
+        for bar in sheet.bars.bars {
+            XCTAssertTrue(bar.beats.allSatisfy { b in beats.contains(b) && bar.contains(b) || abs(b - bar.start) < 1e-6 })
+        }
+        let map = sheet.score.metadata.measureMap
+        for bar in sheet.bars.bars {
+            let entry = try XCTUnwrap(map.first { $0.measure == bar.number })
+            XCTAssertEqual(bar.start, entry.startSec)
+            XCTAssertEqual(bar.timeSignatureLabel, entry.displayTimeSignature)
+        }
+    }
+
+    // MARK: Core ML
+
+    /// The bundled Core ML models (FP16 weights) against upstream's JAX outputs for the same inputs:
+    /// close, not equal (the app's scores may differ from upstream's where a decision is close).
+    func testCoreMLCPUIsCloseToJAX() async throws { try await checkCoreML(.cpuOnly) }
+    func testCoreMLAllIsCloseToJAX() async throws { try await checkCoreML(.all) }
+
+    private func checkCoreML(_ units: MLComputeUnits) async throws {
+        let reference = try EngineReference.load("fixture")
+        let models = try CoreMLScoreModels(computeUnits: units)
+        // Record what the engine asks the networks while it scores with the replayed outputs.
+        final class Tee: ScoreModelRunner, @unchecked Sendable {
+            let replay: ReplayScoreModels
+            let models: CoreMLScoreModels
+            var worst: [String: Float] = [:]
+            init(_ replay: ReplayScoreModels, _ models: CoreMLScoreModels) { self.replay = replay; self.models = models }
+            func run(_ model: ScoreModelKind, inputs: [ScoreTensor]) throws -> [ScoreTensor] {
+                let expected = try replay.run(model, inputs: inputs)
+                let actual = try models.run(model, inputs: inputs)
+                for e in expected {
+                    guard let a = actual.first(where: { $0.name == e.name }) else { throw SheetMusicError.incompatibleModel(e.name) }
+                    precondition(a.shape == e.shape, "\(e.name) \(a.shape) \(e.shape)")
+                    let key = "\(ReplayScoreModels.kindName(model)).\(e.name)"
+                    worst[key] = max(worst[key] ?? 0, zip(a.values, e.values).map { abs($0 - $1) }.max() ?? 0)
+                }
+                return expected
+            }
+        }
+        let tee = Tee(ReplayScoreModels(reference), models)
+        let engine = SheetMusicEngine(computeUnits: units) { _ in tee }
+        _ = try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets, title: "x")
+        XCTAssertEqual(Set(tee.worst.keys.map { $0.split(separator: ".")[0] }), ["model1", "beat_metre", "model2_pass1", "model2_pass2"])
+        for (name, error) in tee.worst.sorted(by: { $0.key < $1.key }) {
+            // FP16 weights: upstream's converter measured 0.01–0.02 on its own inputs.
+            XCTAssertLessThan(error, 0.25, "\(name) max abs error \(error)")
+        }
+    }
+
+    /// The app's whole path with the real models: scores and writes every rendition.
+    func testCoreMLScoresEndToEnd() async throws {
+        let reference = try EngineReference.load("fixture_twice")
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let sheet = try await engine.sheet(for: reference.transcription, noteOffsets: reference.noteOffsets, title: "e2e")
+        XCTAssertTrue(sheet.document.contains("<score-partwise"))
+        XCTAssertFalse(sheet.bars.isEmpty)
+        let folded = try sheet.rendition(.init(notes: .all, foldRepeats: true, title: "e2e", composer: ""))
+        XCTAssertTrue(folded.bars.isWellFormed)
+    }
+}

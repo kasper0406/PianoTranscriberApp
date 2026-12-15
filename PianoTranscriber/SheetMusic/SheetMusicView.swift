@@ -22,6 +22,7 @@ struct SheetMusicView: View {
     @State private var model: SheetMusicModel
     @State private var renderError: String?
     @State private var attempt = 0
+    @State private var confirmsDiscard = false
     @State private var tapChoice: ScoreTapChoice?
     /// Bumped when a section is picked in the strip, so the score scrolls to it.
     @State private var revealRequest = 0
@@ -107,7 +108,7 @@ struct SheetMusicView: View {
                 guard let document else { return }
                 #if DEBUG
                 DebugLaunchOptions.writeSheetMusicOutput(document, transcription: transcription)
-                if let result = model.sheet?.result { DebugLaunchOptions.writeSheetMusicResult(result) }
+                if let sheet = model.sheet { DebugLaunchOptions.writeSheetMusicResult(sheet.result.scoreJSON) }
                 Task { await DebugLaunchOptions.writeSheetMusicPDF(SheetMusicPDFExport(title: title, document: document)) }
                 #endif
             }
@@ -305,6 +306,15 @@ struct SheetMusicView: View {
                 .background(.regularMaterial, in: Capsule())
                 .accessibilityElement(children: .contain)
             }
+            if let note = model.correctionsNote, !model.isAdjusting || model.isReadOnly {
+                Text(note)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .accessibilityIdentifier("sheet-music-corrections-note")
+            }
             if let notice = model.notice {
                 Text(notice)
                     .font(.footnote.weight(.medium))
@@ -347,10 +357,11 @@ struct SheetMusicView: View {
                     })
                 }
             }
-        case .note(let quarter, let pitch, let grace):
+        case .note(let offset, let length, let pitch, let grace):
             // A pickup (measure 0) belongs to bar 0 and the first section; it has no bar line of its own.
             title = measure == 0 ? "Note in the pickup" : "Note in bar \(measure)"
-            if let note = model.noteOnset(measure: measure, quarter: quarter, pitch: pitch, grace: grace), !note.startsBar {
+            if let note = model.noteOnset(measureIndex: tap.measureIndex, offset: offset, length: length, pitch: pitch, grace: grace),
+               !note.startsBar {
                 actions.append(.init(label: "Bar starts here") { model.barStarts(atSeconds: note.seconds) })
             }
         case .measure:
@@ -412,6 +423,23 @@ struct SheetMusicView: View {
                 renderError = nil
                 attempt += 1
             }
+            // Corrections that can't be scored (by this version) must not lock the piece out:
+            // show it without them (they stay saved), or remove them, deliberately.
+            if renderError == nil, !model.isReadOnly, model.corrections.changesScore || model.corrections.hasUnappliedPins {
+                Button("Show Without Corrections") {
+                    Task { await model.showWithoutCorrections() }
+                }
+                Button("Remove Corrections", role: .destructive) {
+                    confirmsDiscard = true
+                }
+            }
+        }
+        .confirmationDialog("Remove all corrections to this piece?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("Remove Corrections", role: .destructive) {
+                Task { await model.discardCorrections() }
+            }
+        } message: {
+            Text("The score goes back to what the app writes on its own. This can't be undone.")
         }
     }
 
@@ -516,9 +544,9 @@ struct ScoreTap: Equatable {
     enum Kind: Equatable {
         /// The bar line where the measure at `measureIndex` starts.
         case barLine
-        /// A note drawn at `quarter` (quarter notes from the start of the score); `pitch` is MIDI,
-        /// `grace` whether it is drawn as a grace note.
-        case note(quarter: Double, pitch: Int?, grace: Bool = false)
+        /// A note drawn `offset` quarter notes into its measure, which is `length` quarter notes
+        /// long on the page; `pitch` is MIDI, `grace` whether it is drawn as a grace note.
+        case note(offset: Double, length: Double, pitch: Int?, grace: Bool = false)
         /// Somewhere in a measure, away from bar lines and notes.
         case measure
     }
@@ -549,8 +577,13 @@ struct ScoreTap: Equatable {
         case "barLine": self.kind = .barLine
         case "measure": self.kind = .measure
         case "note":
-            guard let quarter = (body["quarter"] as? NSNumber)?.doubleValue, quarter.isFinite,
-                  quarter >= 0, quarter <= Self.maxQuarter else { return nil }
+            func position(_ key: String) -> Double? {
+                guard let value = (body[key] as? NSNumber)?.doubleValue, value.isFinite, value >= 0, value <= Self.maxQuarter else { return nil }
+                return value
+            }
+            guard let quarter = position("quarter"), let start = position("measureStart"), let length = position("measureLength"),
+                  quarter >= start - 1e-9, length > 0 else { return nil }
+            let offset = quarter - start
             var pitch: Int?
             if let value = body["pitch"], !(value is NSNull) {
                 guard let number = (value as? NSNumber)?.doubleValue, number.isFinite,
@@ -559,9 +592,9 @@ struct ScoreTap: Equatable {
             }
             if let value = body["grace"], !(value is NSNull) {
                 guard let flag = value as? Bool else { return nil }
-                self.kind = .note(quarter: quarter, pitch: pitch, grace: flag)
+                self.kind = .note(offset: offset, length: length, pitch: pitch, grace: flag)
             } else {
-                self.kind = .note(quarter: quarter, pitch: pitch)
+                self.kind = .note(offset: offset, length: length, pitch: pitch)
             }
         default: return nil
         }
@@ -966,8 +999,8 @@ extension DebugLaunchOptions {
     }
 
     /// `-PTSheetMusicOutput <path>` writes every scored MusicXML document to that path, and the
-    /// scorer's input to `<path>.events.json` (the app-events format of
-    /// `tools/sheet-music/make_reference.py`) to compare with the Python reference.
+    /// scorer's input to `<path>.events.json` (seconds, MIDI keys and velocities) to compare with
+    /// upstream's Python pipeline.
     static func writeSheetMusicOutput(_ document: String, transcription: Transcription) {
         guard let path = UserDefaults.standard.string(forKey: "PTSheetMusicOutput") else { return }
         try? Data(document.utf8).write(to: URL(filePath: path), options: .atomic)
@@ -976,7 +1009,6 @@ extension DebugLaunchOptions {
                 ["onset_sec": $0.onset, "offset_sec": $0.offset, "midi_note": $0.key, "midi_velocity": $0.velocity] as [String: Any]
             },
             "pedals": transcription.pedals.map { ["onset_sec": $0.onset, "offset_sec": $0.offset] },
-            // `make_reference.py`'s input modes.
             "input_mode": SheetMusicPipeline.noteOffsets(for: transcription.noteEnd) == .keyRelease
                 ? "finger_release" : "sustain_extended",
         ]
@@ -985,39 +1017,11 @@ extension DebugLaunchOptions {
         }
     }
 
-    /// `-PTSheetMusicResultOutput <path>` writes the scored result (before simplifying or folding)
-    /// in the schema of the fixtures' `expected.json`, for upstream's writer to write from
-    /// (`build/scorer-features/real_docs.py`): checks the documents on a real transcription.
-    static func writeSheetMusicResult(_ r: ScoreResult) {
+    /// `-PTSheetMusicResultOutput <path>` writes the engine's score JSON (`mts_result_score_json`)
+    /// of the sheet shown, to compare with upstream's.
+    static func writeSheetMusicResult(_ json: Data) {
         guard let path = UserDefaults.standard.string(forKey: "PTSheetMusicResultOutput") else { return }
-        let g = r.grid
-        let json: [String: Any] = [
-            "beats_sec": g.beatsSec, "beat_confidences": g.beatConfidences, "downbeat_indices": g.downbeatIndices,
-            "pickup_beats": g.pickupBeats, "tempo_bpm_median": g.tempoBPMMedian,
-            "metre_segments": g.metreSegments.map {
-                ["start_bar": $0.startBar, "end_bar": $0.endBar, "pulse_grouping_id": $0.pulseGroupingID,
-                 "written_ts_id": $0.writtenTSID, "quarters_per_beat": $0.quartersPerBeat] as [String: Any]
-            },
-            "key_fifths": r.keyFifths, "key_mode": r.keyMode, "pickup_quarters": r.pickupQuarters,
-            "trim_offset_sec": r.trimOffsetSec, "scale_probs": r.scaleProbs.map(Double.init),
-            "key_segments": r.keySegments.map { [$0.startBar, $0.endBar, $0.fifths, $0.mode] as [Any] },
-            "tempo_segments": r.tempoSegments.map { [$0.startBar, $0.endBar, $0.bpm] as [Any] },
-            "metre_qpb_segments": r.metreQPBSegments.map { [$0.startBar, $0.endBar, $0.quartersPerBeat] as [Any] },
-            "notes": r.notes.map {
-                ["id": $0.id, "pitch": $0.pitch, "onset_sec": $0.onsetSec, "offset_sec": $0.offsetSec, "velocity": $0.velocity,
-                 "onset_beat": $0.onsetBeat, "duration_beat": $0.durationBeat, "onset_quarter": $0.onsetQuarter,
-                 "duration_quarter": $0.durationQuarter, "measure": $0.measure, "beat_in_measure": $0.beatInMeasure,
-                 "subdivision": $0.subdivision, "staff": $0.staff, "voice": $0.voice, "step": $0.step, "alter": $0.alter,
-                 "octave": $0.octave, "under_pedal": $0.underPedal, "is_grace": $0.isGrace] as [String: Any]
-            },
-            "pedal_lines": r.pedalLines.map {
-                ["onset_beat": $0.onsetBeat, "offset_beat": $0.offsetBeat, "onset_quarter": $0.onsetQuarter,
-                 "offset_quarter": $0.offsetQuarter]
-            },
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) {
-            try? data.write(to: URL(filePath: path), options: .atomic)
-        }
+        try? json.write(to: URL(filePath: path), options: .atomic)
     }
 
     /// `-PTSheetMusicPDFOutput <folder>` writes the exported PDF (as the share sheet gets it) into

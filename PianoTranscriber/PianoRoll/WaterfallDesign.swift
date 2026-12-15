@@ -516,7 +516,7 @@ final class WaterfallDesign: RollDesign {
         lines.fill(beatLines, with: .color(style.beatLine))
         lines.fill(barLines, with: .color(style.barLine))
 
-        guard let first else { return }
+        guard let first, bars.numbered else { return }
         let fontSize = max(10, frame.labelSize)
         let stride = RollBarLines.numberStride(barSpacing: CGFloat(RollBarLines.typicalBarLength(bars, near: first)) * pixelsPerSecond,
                                            minimumSpacing: fontSize * 2.6)

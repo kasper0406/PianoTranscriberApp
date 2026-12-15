@@ -65,7 +65,12 @@ final class SheetMusicModel {
     /// Stored corrections this version can't read: the score is shown without them, and they are
     /// never changed or overwritten (Adjust is unavailable).
     private(set) var ignoredNewerCorrections = false
-    var isReadOnly: Bool { ignoredNewerCorrections }
+    /// Stored corrections that could not be read at all (damaged): the score is shown without them.
+    private(set) var ignoredUnreadableCorrections = false
+    /// The score is shown without the stored corrections, which failed to score ("Show Without
+    /// Corrections"): they stay stored, untouched, until the user resets them.
+    private(set) var bypassingCorrections = false
+    var isReadOnly: Bool { ignoredNewerCorrections || bypassingCorrections }
     /// Bumped whenever `document` changes (a new sheet or rendition, adjusting or not), so the
     /// view can tell when it has drawn it.
     private(set) var sheetRevision = 0
@@ -106,6 +111,7 @@ final class SheetMusicModel {
                 Self.logger.error("Stored score corrections ignored: \(String(describing: error), privacy: .public)")
                 corrections = ScoreCorrections()
                 ignoredNewerCorrections = error as? ScoreCorrections.DecodingFailure != nil
+                ignoredUnreadableCorrections = !ignoredNewerCorrections
             }
         } else {
             corrections = ScoreCorrections()
@@ -136,7 +142,7 @@ final class SheetMusicModel {
     var canEdit: Bool { isSheetUpToDate && !isReadOnly }
 
     func renditionKey(for sheet: ScoredSheet) -> SheetRendition.Key {
-        SheetRendition.Key(notes: options.notes, foldRepeats: options.foldRepeats, title: title ?? sheet.result.title,
+        SheetRendition.Key(notes: options.notes, foldRepeats: options.foldRepeats, title: title ?? sheet.title,
                            composer: composer)
     }
 
@@ -151,9 +157,49 @@ final class SheetMusicModel {
     /// being scored is abandoned: it was never saved, so it is not shown either.
     func load() async {
         abandonPending()
+        bypassingCorrections = false
         generation += 1
         phase = .scoring(nil)
         await run(generation: generation, wanted: corrections, isLoad: true)
+    }
+
+    /// After scoring with the stored corrections failed: shows the score without them, leaving
+    /// them stored (Adjust is unavailable meanwhile, so nothing overwrites them).
+    func showWithoutCorrections() async {
+        guard corrections.changesScore || corrections.hasUnappliedPins else { return }
+        abandonPending()
+        bypassingCorrections = true
+        generation += 1
+        phase = .scoring(nil)
+        await run(generation: generation, wanted: ScoreCorrections(), isLoad: true)
+    }
+
+    /// Removes the stored corrections (asked for explicitly, after scoring with them failed) and
+    /// scores without them. Not done if they can't be saved.
+    func discardCorrections() async {
+        guard !ignoredNewerCorrections else { return }
+        do {
+            try save(ScoreCorrections())
+        } catch {
+            notice = Self.unsavedMessage
+            return
+        }
+        abandonPending()
+        corrections = ScoreCorrections()
+        undoStack = []
+        bypassingCorrections = false
+        await load()
+    }
+
+    /// What the score leaves out of the corrections, said on the reading screen (nil for nothing).
+    var correctionsNote: String? {
+        if bypassingCorrections { return "Shown without your corrections." }
+        if ignoredNewerCorrections { return "Shown without corrections made by a newer version." }
+        if ignoredUnreadableCorrections { return "Saved corrections couldn't be read and aren't applied." }
+        var parts: [String] = []
+        if corrections.hasUnappliedPins { parts.append("Pinned keys and clefs aren't applied by this version.") }
+        if let sheet, sheet.unappliedCorrections > 0 { parts.append("Some corrections couldn't be applied.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// Stops any scoring (the screen went away): a change still being scored is abandoned and
@@ -234,7 +280,7 @@ final class SheetMusicModel {
                 phase = .failed(error.localizedDescription)
                 return
             }
-            let infeasible = (error as? ReconcilerError) == .infeasibleLocks
+            let infeasible = (error as? SheetMusicError) == .infeasibleCorrections
             Self.logger.notice("A change could not be applied (\(infeasible ? "infeasible locks" : error.localizedDescription, privacy: .public)); reverting it")
             notice = infeasible ? Self.infeasibleMessage : error.localizedDescription
             abandonPending()
@@ -405,7 +451,7 @@ final class SheetMusicModel {
 
     /// Recording time of the bar line where `bar` (0-based) starts.
     func barLineSeconds(_ bar: Int) -> Double? {
-        guard let lines = sheet?.result.grid.downbeatsSec, bar > 0, bar < barLineCount else { return nil }
+        guard let lines = sheet?.barLines, bar > 0, bar < lines.count else { return nil }
         return lines[bar]
     }
 
@@ -430,44 +476,38 @@ final class SheetMusicModel {
         return lo <= hi ? lo...hi : nil
     }
 
-    /// Bars with a bar line that are printed: the grid can have a bar line after the last measure.
-    private var barLineCount: Int {
-        guard let sheet else { return 0 }
-        return min(sheet.result.grid.downbeatsSec.count, MusicXMLWriter.buildLayout(sheet.drawn).lastMeasure)
-    }
+    /// Full bars of the document Adjust shows.
+    private var barLineCount: Int { sheet?.barLines.count ?? 0 }
 
     /// Measures in the document (the page's measure indices run from 0 to this minus 1).
-    var documentMeasureCount: Int {
-        guard let sheet else { return 0 }
-        let layout = MusicXMLWriter.buildLayout(sheet.drawn)
-        return max(0, layout.lastMeasure - layout.firstMeasure + 1)
-    }
+    var documentMeasureCount: Int { sheet?.bars.bars.count ?? 0 }
 
     /// Measure numbers of the document in order (0 is a pickup).
-    var firstMeasureNumber: Int {
-        guard let sheet else { return 1 }
-        return MusicXMLWriter.buildLayout(sheet.drawn).firstMeasure
-    }
+    var firstMeasureNumber: Int { sheet?.bars.bars.first?.number ?? 1 }
 
-    /// The onset (recording seconds) of the note drawn at `quarter` (quarter notes from the start of
-    /// the document, as the page measures them) in `measure` with MIDI pitch `pitch`, if one is
-    /// close. Only a note of that pitch is taken, and none for a grace note (a bar doesn't start on
-    /// one): a tapped grace note gives nothing, and a tapped principal note is never matched to a
-    /// grace note drawn beside it.
-    func noteOnset(measure: Int, quarter: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
-        guard !grace, let sheet else { return nil }
-        // The document can start later than the result (a pickup trimmed to its first note, a
-        // silent one dropped): find the note where the result has it. A rolled chord is drawn at
-        // one onset, so look among the notes as drawn (their onset times are the played ones).
-        guard let offset = MusicXMLWriter.buildLayout(sheet.drawn).resultOffsetQuarters(measure: measure) else { return nil }
-        let target = quarter + offset
-        let candidates = sheet.drawn.notes.filter { n in
+    /// The onset (recording seconds) of the note drawn `offset` quarter notes into the document's
+    /// measure `measureIndex` (whose length on the page is `length` quarters) with MIDI pitch
+    /// `pitch`, if exactly one such note is close. Read from the engine's notes, placed by its
+    /// measure map (a pickup is aligned at its end, where it meets bar 1). Only a note of that
+    /// pitch is taken, and none for a grace note (a bar doesn't start on one); two candidates at
+    /// different times equally close give nothing.
+    func noteOnset(measureIndex: Int, offset: Double, length: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
+        guard !grace, let sheet, sheet.bars.bars.indices.contains(measureIndex), offset.isFinite, length.isFinite,
+              let notes = sheet.score.score?.notes else { return nil }
+        let number = sheet.bars.bars[measureIndex].number
+        guard let entry = sheet.score.metadata.measureMap.first(where: { $0.measure == number }) else { return nil }
+        let target = entry.isPickup ? entry.endQuarter - (length - offset) : entry.startQuarter + offset
+        let candidates = notes.filter { n in
             !n.isGrace && abs(n.onsetQuarter - target) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
+        }.sorted { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }
+        guard let best = candidates.first else { return nil }
+        if candidates.count > 1, abs(abs(candidates[1].onsetQuarter - target) - abs(best.onsetQuarter - target)) < 1e-6,
+           abs(candidates[1].onsetSec - best.onsetSec) > 1e-6 {
+            return nil
         }
-        guard let best = candidates.min(by: { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }) else { return nil }
         // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
         // can be played well before its bar line.
-        let startsBar = sheet.result.grid.downbeatsSec.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
+        let startsBar = sheet.barLines.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
         return (best.onsetSec, startsBar)
     }
 
@@ -492,45 +532,6 @@ final class SheetMusicModel {
         return lo...hi
     }
 
-    // MARK: Model evidence
-
-    /// The pinnable time signatures, most likely first by Model 1 over the section.
-    func timeSignatureChoices(for section: ScoreSection) -> [(label: String, probability: Double?)] {
-        let probs = sheet?.evidence.timeSignatureProbabilities(from: section.startSec, to: sectionEndSeconds(section))
-        let labels = MetreChoice.labels.enumerated().sorted { a, b in
-            let pa = probs?[a.element] ?? 0, pb = probs?[b.element] ?? 0
-            return pa != pb ? pa > pb : a.offset < b.offset
-        }.map(\.element)
-        return labels.map { ($0, probs?[$0]) }
-    }
-
-    /// Model 1's probability of the time signature the section shows, if it has one.
-    func timeSignatureConfidence(for section: ScoreSection) -> Double? {
-        guard let probs = sheet?.evidence.timeSignatureProbabilities(from: section.startSec, to: sectionEndSeconds(section)) else { return nil }
-        return probs[section.timeSignature.description]
-    }
-
-    /// Below this Model 1 probability for the time signature shown, a section is flagged as unsure.
-    static let unsureTimeSignatureBelow = 0.5
-
-    func isUnsure(_ section: ScoreSection) -> Bool {
-        guard section.pins.timeSignature == nil, let p = timeSignatureConfidence(for: section) else { return false }
-        return p < Self.unsureTimeSignatureBelow
-    }
-
-    /// Every key, best match for the section's notes first.
-    func keyChoices(for section: ScoreSection) -> [ScoreKey] {
-        let scores = sheet?.evidence.keyScores(from: section.startSec, to: sectionEndSeconds(section))
-        return ScoreKey.all.enumerated().sorted { a, b in
-            let sa = scores?[a.element] ?? 0, sb = scores?[b.element] ?? 0
-            if sa != sb { return sa > sb }
-            if abs(a.element.fifths) != abs(b.element.fifths) { return abs(a.element.fifths) < abs(b.element.fifths) }
-            return a.offset < b.offset
-        }.map(\.element)
-    }
-
-    private func sectionEndSeconds(_ section: ScoreSection) -> Double? {
-        let all = sections
-        return section.index + 1 < all.count ? all[section.index + 1].startSec : nil
-    }
+    /// The time signatures a section can be pinned to.
+    var timeSignatureChoices: [String] { MetreChoice.labels }
 }

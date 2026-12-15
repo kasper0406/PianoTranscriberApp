@@ -145,14 +145,14 @@ final class RollBarsSource {
     /// The printed bars of `sheet` (every note), and them encoded for saving.
     @concurrent
     static func bars(of sheet: ScoredSheet, key: Data) async -> (ScoreBars, Data?) {
-        let bars = ScoreBars(sheet: sheet)
+        let bars = sheet.bars
         return (bars, try? StoredScoreBars(key: key, bars: bars).encoded())
     }
 
     /// The printed bars of `rendition`, and them encoded for saving.
     @concurrent
     static func bars(of rendition: SheetRendition, key: Data) async -> (ScoreBars, Data?) {
-        let bars = ScoreBars(rendition: rendition)
+        let bars = rendition.bars
         return (bars, try? StoredScoreBars(key: key, bars: bars).encoded())
     }
 }
