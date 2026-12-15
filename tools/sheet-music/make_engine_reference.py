@@ -11,8 +11,10 @@ writes upstream's MusicXML with `scorer.musicxml.export_musicxml`:
   expected_unfolded.musicxml     `repeat_config=RepeatConfig(min_bars=1_000_000)`: no repeat qualifies
   expected_clean_unfolded.musicxml, expected_easy_unfolded.musicxml
                                  the same with `simplify="clean"` / `"easy"`
-  expected_clean.musicxml        `simplify="clean"` with upstream's default repeat detection
-  expected_score.json            the result's measure map, repeat map, key segments and grid
+  expected_clean.musicxml, expected_easy.musicxml
+                                 `simplify="clean"` / `"easy"` with upstream's default repeat detection
+  expected_score.json            the result's measure map, repeat map, key segments, grid, metre
+                                 segments and quantised notes
   models.json + models.f32z      every network row the session asked for: the SHA-256 of each
                                  input tensor row (little-endian float32, C order, batch row
                                  removed) and the JAX outputs for that row (raw-DEFLATE
@@ -52,6 +54,7 @@ from scorer.types import NoteEvent, PedalInterval  # noqa: E402
 UPSTREAM = Path(sys.argv[1])
 CKPT = Path(sys.argv[2])
 FIXTURES = Path(sys.argv[3])
+APP_CONFIG = Path(__file__).resolve().parents[2] / "PianoTranscriber/Resources/MidiToScoreRuntimeConfig.json"
 
 # The engine's input tensor names, as the bundled runtime_config.json gives them (Python's request
 # dict always says x / valid_mask / x_global / global_mask).
@@ -108,6 +111,8 @@ def provenance():
         "upstream_commit": commit,
         "upstream_tracked_changes": bool(dirty),
         "checkpoints_sha256": {p.name: sha256_file(p) for p in sorted(CKPT.glob("*.pkl"))},
+        # The engine configuration the app's tests replay these with (exported with these checkpoints).
+        "app_runtime_config_sha256": sha256_file(APP_CONFIG),
         "batch_sizes": 1,
         "jax_platform": "cpu",
     }
@@ -157,6 +162,7 @@ def main():
 
         export_musicxml(result, case / "expected.musicxml")
         export_musicxml(result, case / "expected_clean.musicxml", simplify="clean")
+        export_musicxml(result, case / "expected_easy.musicxml", simplify="easy")
         export_musicxml(result, case / "expected_unfolded.musicxml", repeat_config=NO_REPEATS)
         for mode in ("clean", "easy"):
             export_musicxml(result, case / f"expected_{mode}_unfolded.musicxml", simplify=mode, repeat_config=NO_REPEATS)
@@ -171,6 +177,12 @@ def main():
             "key_mode": result.key_mode,
             "trim_offset_sec": meta.get("trim_offset_sec"),
             "beats_sec": [float(b) for b in getattr(grid, "beats_sec", [])],
+            "downbeat_indices": [int(i) for i in getattr(grid, "downbeat_indices", [])],
+            "pickup_beats": int(getattr(grid, "pickup_beats", 0)),
+            "metre_segments": meta.get("metre_segments"),
+            "notes": [{"note_id": n.note_id, "onset_quarter": float(n.onset_quarter),
+                       "duration_quarter": float(n.duration_quarter), "staff": int(n.staff), "voice": int(n.voice),
+                       "step": n.step, "alter": int(n.alter)} for n in result.notes],
         }
         (case / "expected_score.json").write_text(json.dumps(score, indent=1, default=lambda o: o.__dict__ if hasattr(o, "__dict__") else list(o)) + "\n")
 

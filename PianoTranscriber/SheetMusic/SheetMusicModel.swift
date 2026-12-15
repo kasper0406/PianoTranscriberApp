@@ -65,12 +65,28 @@ final class SheetMusicModel {
     /// Stored corrections this version can't read: the score is shown without them, and they are
     /// never changed or overwritten (Adjust is unavailable).
     private(set) var ignoredNewerCorrections = false
-    /// Stored corrections that could not be read at all (damaged): the score is shown without them.
+    /// Stored corrections that could not be read at all (damaged): the score is shown without them,
+    /// and they stay stored, untouched, until the user removes them.
     private(set) var ignoredUnreadableCorrections = false
     /// The score is shown without the stored corrections, which failed to score ("Show Without
-    /// Corrections"): they stay stored, untouched, until the user resets them.
+    /// Corrections"): they stay stored, untouched, until the user removes them.
     private(set) var bypassingCorrections = false
-    var isReadOnly: Bool { ignoredNewerCorrections || bypassingCorrections }
+    /// Adjust is unavailable: editing would overwrite stored corrections the score leaves out.
+    var isReadOnly: Bool { ignoredNewerCorrections || ignoredUnreadableCorrections || bypassingCorrections }
+    /// Why Adjust is unavailable, and whether removing the stored corrections (asked for
+    /// explicitly) makes it available again.
+    var readOnlyReason: (title: String, message: String, canRemove: Bool)? {
+        if ignoredNewerCorrections { return ("Corrections from a newer version", Self.readOnlyMessage, false) }
+        if ignoredUnreadableCorrections {
+            return ("Corrections can't be read",
+                    "The saved corrections to this piece are damaged, so the score is shown without them. Remove them to adjust the score again.", true)
+        }
+        if bypassingCorrections {
+            return ("Shown without corrections",
+                    "The score is shown without your corrections because they couldn't be scored. Remove them to adjust the score again, or try again later.", true)
+        }
+        return nil
+    }
     /// Bumped whenever `document` changes (a new sheet or rendition, adjusting or not), so the
     /// view can tell when it has drawn it.
     private(set) var sheetRevision = 0
@@ -174,8 +190,8 @@ final class SheetMusicModel {
         await run(generation: generation, wanted: ScoreCorrections(), isLoad: true)
     }
 
-    /// Removes the stored corrections (asked for explicitly, after scoring with them failed) and
-    /// scores without them. Not done if they can't be saved.
+    /// Removes the stored corrections (asked for explicitly, after scoring with them failed or
+    /// when they are damaged) and scores without them. Not done if they can't be saved.
     func discardCorrections() async {
         guard !ignoredNewerCorrections else { return }
         do {
@@ -188,6 +204,7 @@ final class SheetMusicModel {
         corrections = ScoreCorrections()
         undoStack = []
         bypassingCorrections = false
+        ignoredUnreadableCorrections = false
         await load()
     }
 
@@ -487,23 +504,26 @@ final class SheetMusicModel {
 
     /// The onset (recording seconds) of the note drawn `offset` quarter notes into the document's
     /// measure `measureIndex` (whose length on the page is `length` quarters) with MIDI pitch
-    /// `pitch`, if exactly one such note is close. Read from the engine's notes, placed by its
-    /// measure map (a pickup is aligned at its end, where it meets bar 1). Only a note of that
-    /// pitch is taken, and none for a grace note (a bar doesn't start on one); two candidates at
-    /// different times equally close give nothing.
+    /// `pitch`. Read from the engine's notes of that measure, placed by its measure map (a pickup
+    /// is aligned at its end, where it meets bar 1), less than `tapQuarters` from the tap: the
+    /// engine draws a rolled chord on its first note's onset though it places the later notes up to
+    /// that much after it. A note placed where the tap is wins; otherwise the nearest, unless
+    /// another of that pitch at another time is nearly as near (which was tapped is uncertain).
+    /// Nothing without a pitch, or for a grace note (a bar doesn't start on one).
     func noteOnset(measureIndex: Int, offset: Double, length: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
-        guard !grace, let sheet, sheet.bars.bars.indices.contains(measureIndex), offset.isFinite, length.isFinite,
-              let notes = sheet.score.score?.notes else { return nil }
+        guard !grace, let pitch, let sheet, sheet.bars.bars.indices.contains(measureIndex), offset.isFinite, length.isFinite,
+              length > 0, (0...length).contains(offset), let notes = sheet.score.score?.notes else { return nil }
         let number = sheet.bars.bars[measureIndex].number
         guard let entry = sheet.score.metadata.measureMap.first(where: { $0.measure == number }) else { return nil }
         let target = entry.isPickup ? entry.endQuarter - (length - offset) : entry.startQuarter + offset
         let candidates = notes.filter { n in
-            !n.isGrace && abs(n.onsetQuarter - target) < 0.26 && (pitch.map { n.pitch == $0 } ?? true)
+            !n.isGrace && n.measure == number && n.pitch == pitch && abs(n.onsetQuarter - target) < Self.tapQuarters
         }.sorted { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }
         guard let best = candidates.first else { return nil }
-        if candidates.count > 1, abs(abs(candidates[1].onsetQuarter - target) - abs(best.onsetQuarter - target)) < 1e-6,
-           abs(candidates[1].onsetSec - best.onsetSec) > 1e-6 {
-            return nil
+        let distance = abs(best.onsetQuarter - target)
+        let margin = distance < Self.samePlaceQuarters ? Self.samePlaceQuarters : Self.clearlyNearerQuarters
+        for other in candidates.dropFirst() where abs(other.onsetSec - best.onsetSec) > 1e-6 {
+            if abs(other.onsetQuarter - target) < distance + margin { return nil }
         }
         // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
         // can be played well before its bar line.
@@ -513,6 +533,14 @@ final class SheetMusicModel {
 
     /// A note this close to a bar line already starts that bar.
     static let sameOnsetSeconds = 0.08
+    /// How far (in quarters) a tapped note's placement may be from where it is drawn (less than):
+    /// upstream draws a rolled chord whose notes it placed up to half a quarter apart on one onset
+    /// (`max_onset_quarter_spread` in `crates/score-engraving/src/interpretation/ornaments.rs`).
+    static let tapQuarters = 0.5
+    /// A note this close to the tap is where it is drawn.
+    static let samePlaceQuarters = 0.001
+    /// A drawn-elsewhere note is taken only if every other candidate is this much farther away.
+    static let clearlyNearerQuarters = 0.25
 
     /// The nearest section start (not the first) within `maxBars` of `bar`; none when a section
     /// already starts at `bar`.

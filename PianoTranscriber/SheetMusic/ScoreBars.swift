@@ -168,14 +168,12 @@ extension ScoreBars {
     }
 
     /// The measures of a rendition with repeats folded, in recording order: each bar played, with
-    /// the number the sheet prints and its pass, from the engine's repeat map. The engine describes
-    /// only its own folding of every note: for a simplified rendition (`map` nil) the bars are
-    /// drawn without numbers.
+    /// the number the sheet prints and its pass, from the engine's repeat map of its folding of
+    /// every note (so `document` is a rendition of every note). Without a folding map the sheet is
+    /// the unfolded one.
     init(score: EngineScore, foldedDocument document: String, map: EngineScore.RepeatMap?) {
         guard let map, map.folded else {
             self.init(score: score, document: document)
-            // Nothing was folded (no repeat signs): the numbers are the unfolded ones.
-            if document.contains("<repeat ") { numbered = false }
             return
         }
         let visual = map.unfoldedToVisual

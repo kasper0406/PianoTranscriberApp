@@ -179,9 +179,12 @@ struct RollCanvasView: View {
             let names = sounding.prefix(6).map { PianoKeys.name($0.key) }.joined(separator: ", ")
             parts.append(String(localized: "Playing \(names)"))
         }
-        if let bar = shownBars?.bar(at: position) {
+        if let bars = shownBars, let bar = bars.bar(at: position) {
             if bar.isPickup {
                 parts.append(String(localized: "Pickup bar"))
+            } else if !bars.numbered {
+                // The sheet's numbers for these bars are unknown (a simplified sheet with repeats folded).
+                parts.append(String(localized: "Bar"))
             } else if bar.pass == 2 {
                 parts.append(String(localized: "Bar \(bar.printedNumber), second time"))
             } else if bar.pass == 1 {

@@ -379,5 +379,1353 @@
   18.501935569047927,
   18.999036881551145,
   19.501867472082377
+ ],
+ "downbeat_indices": [
+  0,
+  4,
+  8,
+  12,
+  16,
+  20,
+  24,
+  28,
+  32,
+  36
+ ],
+ "pickup_beats": 0,
+ "metre_segments": [
+  [
+   0,
+   10,
+   {
+    "numerator": 4,
+    "denominator": 4
+   }
+  ]
+ ],
+ "notes": [
+  {
+   "note_id": "n0",
+   "onset_quarter": 0.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "D",
+   "alter": 0
+  },
+  {
+   "note_id": "n1",
+   "onset_quarter": 0.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n2",
+   "onset_quarter": 0.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n3",
+   "onset_quarter": 0.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n4",
+   "onset_quarter": 0.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n5",
+   "onset_quarter": 0.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n6",
+   "onset_quarter": 1.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n7",
+   "onset_quarter": 1.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n8",
+   "onset_quarter": 1.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n9",
+   "onset_quarter": 2.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n10",
+   "onset_quarter": 2.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n11",
+   "onset_quarter": 2.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n12",
+   "onset_quarter": 3.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "D",
+   "alter": 0
+  },
+  {
+   "note_id": "n13",
+   "onset_quarter": 3.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n14",
+   "onset_quarter": 3.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n15",
+   "onset_quarter": 4.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n16",
+   "onset_quarter": 4.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 1
+  },
+  {
+   "note_id": "n17",
+   "onset_quarter": 4.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "F",
+   "alter": 1
+  },
+  {
+   "note_id": "n18",
+   "onset_quarter": 4.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n19",
+   "onset_quarter": 5.0,
+   "duration_quarter": 1.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n20",
+   "onset_quarter": 5.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 1
+  },
+  {
+   "note_id": "n21",
+   "onset_quarter": 5.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "D",
+   "alter": 1
+  },
+  {
+   "note_id": "n22",
+   "onset_quarter": 6.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n23",
+   "onset_quarter": 6.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "F",
+   "alter": 1
+  },
+  {
+   "note_id": "n24",
+   "onset_quarter": 6.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "D",
+   "alter": 1
+  },
+  {
+   "note_id": "n25",
+   "onset_quarter": 7.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "D",
+   "alter": 1
+  },
+  {
+   "note_id": "n26",
+   "onset_quarter": 7.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 1
+  },
+  {
+   "note_id": "n27",
+   "onset_quarter": 7.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n28",
+   "onset_quarter": 7.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n29",
+   "onset_quarter": 8.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 1
+  },
+  {
+   "note_id": "n30",
+   "onset_quarter": 8.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n31",
+   "onset_quarter": 8.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n32",
+   "onset_quarter": 8.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n33",
+   "onset_quarter": 8.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "F",
+   "alter": 1
+  },
+  {
+   "note_id": "n34",
+   "onset_quarter": 9.0,
+   "duration_quarter": 3.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n35",
+   "onset_quarter": 9.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n36",
+   "onset_quarter": 10.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 2,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n37",
+   "onset_quarter": 10.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n38",
+   "onset_quarter": 11.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n39",
+   "onset_quarter": 11.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "D",
+   "alter": 1
+  },
+  {
+   "note_id": "n40",
+   "onset_quarter": 12.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n41",
+   "onset_quarter": 12.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n42",
+   "onset_quarter": 12.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n43",
+   "onset_quarter": 12.25,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n44",
+   "onset_quarter": 12.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n45",
+   "onset_quarter": 12.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n46",
+   "onset_quarter": 13.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n47",
+   "onset_quarter": 13.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n48",
+   "onset_quarter": 13.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n49",
+   "onset_quarter": 13.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n50",
+   "onset_quarter": 14.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n51",
+   "onset_quarter": 14.0,
+   "duration_quarter": 1.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n52",
+   "onset_quarter": 14.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n53",
+   "onset_quarter": 15.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n54",
+   "onset_quarter": 15.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n55",
+   "onset_quarter": 16.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n56",
+   "onset_quarter": 16.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n57",
+   "onset_quarter": 16.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n58",
+   "onset_quarter": 16.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n59",
+   "onset_quarter": 16.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n60",
+   "onset_quarter": 16.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n61",
+   "onset_quarter": 17.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n62",
+   "onset_quarter": 17.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n63",
+   "onset_quarter": 17.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n64",
+   "onset_quarter": 17.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n65",
+   "onset_quarter": 18.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n66",
+   "onset_quarter": 18.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n67",
+   "onset_quarter": 18.5,
+   "duration_quarter": 1.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n68",
+   "onset_quarter": 18.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n69",
+   "onset_quarter": 19.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n70",
+   "onset_quarter": 19.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n71",
+   "onset_quarter": 19.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "D",
+   "alter": 0
+  },
+  {
+   "note_id": "n72",
+   "onset_quarter": 20.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n73",
+   "onset_quarter": 20.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n74",
+   "onset_quarter": 20.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n75",
+   "onset_quarter": 20.25,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n76",
+   "onset_quarter": 20.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n77",
+   "onset_quarter": 21.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n78",
+   "onset_quarter": 21.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n79",
+   "onset_quarter": 21.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n80",
+   "onset_quarter": 22.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n81",
+   "onset_quarter": 22.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n82",
+   "onset_quarter": 22.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n83",
+   "onset_quarter": 22.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n84",
+   "onset_quarter": 23.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n85",
+   "onset_quarter": 23.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n86",
+   "onset_quarter": 23.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n87",
+   "onset_quarter": 23.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n88",
+   "onset_quarter": 24.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n89",
+   "onset_quarter": 24.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n90",
+   "onset_quarter": 24.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n91",
+   "onset_quarter": 24.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n92",
+   "onset_quarter": 24.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n93",
+   "onset_quarter": 24.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n94",
+   "onset_quarter": 25.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n95",
+   "onset_quarter": 25.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n96",
+   "onset_quarter": 25.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n97",
+   "onset_quarter": 26.0,
+   "duration_quarter": 2.0,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n98",
+   "onset_quarter": 26.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n99",
+   "onset_quarter": 27.0,
+   "duration_quarter": 0.125,
+   "staff": 1,
+   "voice": 1,
+   "step": "D",
+   "alter": 0
+  },
+  {
+   "note_id": "n100",
+   "onset_quarter": 27.0,
+   "duration_quarter": 0.16666666666666666,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n101",
+   "onset_quarter": 27.125,
+   "duration_quarter": 0.125,
+   "staff": 1,
+   "voice": 1,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n102",
+   "onset_quarter": 27.25,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "D",
+   "alter": 0
+  },
+  {
+   "note_id": "n103",
+   "onset_quarter": 27.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n104",
+   "onset_quarter": 28.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n105",
+   "onset_quarter": 28.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n106",
+   "onset_quarter": 28.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n107",
+   "onset_quarter": 28.25,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n108",
+   "onset_quarter": 28.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n109",
+   "onset_quarter": 29.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n110",
+   "onset_quarter": 29.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n111",
+   "onset_quarter": 30.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n112",
+   "onset_quarter": 30.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n113",
+   "onset_quarter": 30.5,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n114",
+   "onset_quarter": 31.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n115",
+   "onset_quarter": 31.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n116",
+   "onset_quarter": 31.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n117",
+   "onset_quarter": 32.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n118",
+   "onset_quarter": 32.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n119",
+   "onset_quarter": 32.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n120",
+   "onset_quarter": 32.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n121",
+   "onset_quarter": 32.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n122",
+   "onset_quarter": 33.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n123",
+   "onset_quarter": 33.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n124",
+   "onset_quarter": 33.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n125",
+   "onset_quarter": 33.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n126",
+   "onset_quarter": 34.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n127",
+   "onset_quarter": 34.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n128",
+   "onset_quarter": 34.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n129",
+   "onset_quarter": 35.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n130",
+   "onset_quarter": 35.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n131",
+   "onset_quarter": 36.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n132",
+   "onset_quarter": 36.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n133",
+   "onset_quarter": 36.0,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n134",
+   "onset_quarter": 36.25,
+   "duration_quarter": 0.25,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n135",
+   "onset_quarter": 36.5,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n136",
+   "onset_quarter": 37.0,
+   "duration_quarter": 1.0,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n137",
+   "onset_quarter": 37.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n138",
+   "onset_quarter": 37.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "B",
+   "alter": 0
+  },
+  {
+   "note_id": "n139",
+   "onset_quarter": 38.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n140",
+   "onset_quarter": 38.0,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n141",
+   "onset_quarter": 38.5,
+   "duration_quarter": 0.5,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n142",
+   "onset_quarter": 38.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  },
+  {
+   "note_id": "n143",
+   "onset_quarter": 39.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "C",
+   "alter": 0
+  },
+  {
+   "note_id": "n144",
+   "onset_quarter": 39.0,
+   "duration_quarter": 1.0,
+   "staff": 1,
+   "voice": 1,
+   "step": "G",
+   "alter": 0
+  },
+  {
+   "note_id": "n145",
+   "onset_quarter": 39.0,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "A",
+   "alter": 0
+  },
+  {
+   "note_id": "n146",
+   "onset_quarter": 39.5,
+   "duration_quarter": 0.5,
+   "staff": 2,
+   "voice": 2,
+   "step": "E",
+   "alter": 0
+  }
  ]
 }

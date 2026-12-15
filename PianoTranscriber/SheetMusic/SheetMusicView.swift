@@ -74,10 +74,22 @@ struct SheetMusicView: View {
             .navigationTitle("Sheet Music")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .alert("Corrections from a newer version", isPresented: $showsReadOnly) {
-                Button("OK", role: .cancel) {}
+            .alert(model.readOnlyReason?.title ?? "", isPresented: $showsReadOnly, presenting: model.readOnlyReason) { reason in
+                if reason.canRemove {
+                    Button("Remove Corrections…", role: .destructive) { confirmsDiscard = true }
+                    Button("Cancel", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            } message: { reason in
+                Text(reason.message)
+            }
+            .confirmationDialog("Remove all corrections to this piece?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+                Button("Remove Corrections", role: .destructive) {
+                    Task { await model.discardCorrections() }
+                }
             } message: {
-                Text(SheetMusicModel.readOnlyMessage)
+                Text("The score goes back to what the app writes on its own. This can't be undone.")
             }
             .alert("Can't Make the PDF", isPresented: Binding(get: { pdfError != nil }, set: { if !$0 { pdfError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -133,8 +145,8 @@ struct SheetMusicView: View {
                 optionsMenu
                     .disabled(pdfRequest != nil)
                 Button {
-                    // Corrections saved by a newer version stay as they are: editing them here
-                    // would replace them with what this version understands.
+                    // Stored corrections the score leaves out (from a newer version, damaged, or
+                    // set aside after they failed) stay as they are: editing would replace them.
                     if model.isReadOnly { showsReadOnly = true } else { model.isAdjusting = true }
                 } label: {
                     Label("Adjust", systemImage: "slider.horizontal.3")
@@ -433,13 +445,6 @@ struct SheetMusicView: View {
                     confirmsDiscard = true
                 }
             }
-        }
-        .confirmationDialog("Remove all corrections to this piece?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
-            Button("Remove Corrections", role: .destructive) {
-                Task { await model.discardCorrections() }
-            }
-        } message: {
-            Text("The score goes back to what the app writes on its own. This can't be undone.")
         }
     }
 

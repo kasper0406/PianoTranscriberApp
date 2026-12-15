@@ -25,6 +25,64 @@ final class RollBarsMeasurementTests: XCTestCase {
         return (ContinuousClock.now - t).seconds
     }
 
+    /// The process's physical footprint (what iOS limits an app by), in bytes.
+    static func footprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return status == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// A piece of `minutes` at 120 bpm: on every beat a bass note and a three-note chord, and a
+    /// melody note between beats (about 5 notes a beat, 600 a minute), with the pedal changing
+    /// every bar.
+    static func longPiece(minutes: Double) -> Transcription {
+        var notes: [TranscribedNote] = []
+        var pedals: [SustainPedalEvent] = []
+        let beats = Int(minutes * 120)
+        let bass = [36, 43, 41, 38], melody = [72, 74, 76, 77, 79, 77, 76, 74]
+        for b in 0..<beats {
+            let t = 0.5 + Double(b) * 0.5
+            notes.append(TranscribedNote(onset: t, offset: t + 0.45, key: bass[(b / 4) % 4], velocity: b % 4 == 0 ? 96 : 80))
+            for p in [60, 64, 67] { notes.append(TranscribedNote(onset: t, offset: t + 0.24, key: p, velocity: 70)) }
+            notes.append(TranscribedNote(onset: t + 0.25, offset: t + 0.48, key: melody[b % 8], velocity: 64))
+            if b % 4 == 0 { pedals.append(SustainPedalEvent(onset: t + 0.02, offset: t + 1.95)) }
+        }
+        return Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: notes, pedals: pedals, noteEnd: .soundEnd)
+    }
+
+    /// Peak memory and time of scoring long pieces with the bundled networks (CPU), and of
+    /// writing their renditions: what the length limit (`SheetMusicPipeline.maxSeconds`) rests on.
+    /// Minutes from `TEST_RUNNER_PT_MEASURE_MINUTES` (default "30,60,120").
+    func testMeasureLongPieces() async throws {
+        try XCTSkipUnless(enabled, "set TEST_RUNNER_PT_MEASURE_BARS=1")
+        let list = (ProcessInfo.processInfo.environment["PT_MEASURE_MINUTES"] ?? "30,60,120")
+            .split(separator: ",").compactMap { Double($0) }
+        for minutes in list {
+            let piece = Self.longPiece(minutes: minutes)
+            let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+            let base = Self.footprint()
+            let peak = ManagedAtomicPeak(base)
+            let sampler = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "footprint"))
+            sampler.schedule(deadline: .now(), repeating: .milliseconds(20))
+            sampler.setEventHandler { peak.note(Self.footprint()) }
+            sampler.resume()
+            let started = ContinuousClock.now
+            let sheet = try await engine.sheet(for: piece, noteOffsets: .sustainExtended, title: "Long")
+            let scored = (ContinuousClock.now - started).seconds
+            let rendition = try sheet.rendition(.init(notes: .easy, foldRepeats: true, title: "Long", composer: ""))
+            let total = (ContinuousClock.now - started).seconds
+            sampler.cancel()
+            peak.note(Self.footprint())
+            print("LONG minutes=\(minutes) notes=\(piece.notes.count) measures=\(sheet.bars.bars.count) scored=\(f1(scored))s " +
+                  "withRendition=\(f1(total))s base=\(base / 1_048_576)MB peak=\(peak.value / 1_048_576)MB " +
+                  "added=\((peak.value - min(base, peak.value)) / 1_048_576)MB document=\(sheet.document.utf8.count / 1024)KB " +
+                  "rendition=\(rendition.document.utf8.count / 1024)KB")
+        }
+    }
+
     private func f(_ x: Double) -> String { String(format: "%.3f", x) }
     private func f1(_ x: Double) -> String { String(format: "%.1f", x) }
     private func kb(_ n: Int) -> String { String(format: "%.0fKB", Double(n) / 1024) }
@@ -230,4 +288,13 @@ private final class MeasureSilentEngine: PlaybackEngine {
     func play() throws { isPlaying = true }
     func pause() { isPlaying = false }
     func setPlaybackTime(_ time: TimeInterval) { playbackPosition = time }
+}
+
+/// The largest value noted, from any thread.
+private final class ManagedAtomicPeak: @unchecked Sendable {
+    private let lock = NSLock()
+    private var peak: UInt64
+    init(_ start: UInt64) { peak = start }
+    func note(_ value: UInt64) { lock.withLock { peak = max(peak, value) } }
+    var value: UInt64 { lock.withLock { peak } }
 }

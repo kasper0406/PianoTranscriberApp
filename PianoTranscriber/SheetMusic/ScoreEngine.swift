@@ -155,11 +155,13 @@ final class ScoreEngineCore: @unchecked Sendable {
                runner: ScoreModelRunner, onRequest: (ScoreModelKind) -> Void = { _ in }) throws -> EngineResult {
         let session = try lock.withLock { try makeSession(notes: notes, pedals: pedals, locks: locks, options: options) }
         defer { mts_session_destroy(session) }
+        func stopIfCancelled() throws {
+            guard Task.isCancelled else { return }
+            _ = mts_session_cancel(session)
+            throw CancellationError()
+        }
         while true {
-            if Task.isCancelled {
-                _ = mts_session_cancel(session)
-                throw CancellationError()
-            }
+            try stopIfCancelled()
             var action = MTS_NextAction()
             try ScoreEngineError.check(mts_session_next(session, &action), mts_session_last_error(session))
             let kind = action.kind
@@ -182,6 +184,8 @@ final class ScoreEngineCore: @unchecked Sendable {
                 guard let request else { continue }
                 onRequest(request.model)
                 let outputs = try runner.run(request.model, inputs: request.inputs)
+                // A prediction can take a while: don't let the engine go on with work nobody wants.
+                try stopIfCancelled()
                 try Self.submit(outputs, requestID: request.id, session: session)
             default:
                 throw ScoreEngineError(status: Int32(MTS_STATUS_STATE_ERROR.rawValue), message: "unknown action \(kind)")
@@ -601,13 +605,14 @@ final class CoreMLScoreModels: ScoreModelRunner, @unchecked Sendable {
             var features: [String: MLFeatureValue] = [:]
             for tensor in inputs {
                 let array = try MLMultiArray(shape: tensor.shape.map { NSNumber(value: $0) }, dataType: .float32)
-                let strides = array.strides.map(\.intValue)
-                guard strides == ScoreEngineCore.rowMajorStrides(tensor.shape) else {
-                    throw SheetMusicError.incompatibleModel("input '\(tensor.name)' is not row-major")
+                // The strides and buffer to write are the ones this access gives (it may move the storage).
+                let copied = array.withUnsafeMutableBytes { raw, strides -> Bool in
+                    guard Array(strides) == ScoreEngineCore.rowMajorStrides(tensor.shape),
+                          raw.count >= tensor.values.count * MemoryLayout<Float>.size else { return false }
+                    tensor.values.withUnsafeBytes { raw.copyMemory(from: $0) }
+                    return true
                 }
-                array.withUnsafeMutableBytes { raw, _ in
-                    tensor.values.withUnsafeBufferPointer { raw.baseAddress!.copyMemory(from: $0.baseAddress!, byteCount: $0.count * 4) }
-                }
+                guard copied else { throw SheetMusicError.incompatibleModel("input '\(tensor.name)' is not a row-major float32 array") }
                 features[tensor.name] = MLFeatureValue(multiArray: array)
             }
             let output: MLFeatureProvider

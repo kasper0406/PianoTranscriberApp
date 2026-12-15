@@ -100,9 +100,9 @@ enum SheetMusicPipeline {
         }
     }
 
-    /// Longest piece the app scores (the app records at most 20 minutes; older transcriptions up to
-    /// an hour). The engine holds its whole beat tracker input in memory, about 0.6 GB an hour.
-    static let maxSeconds = 1.0 * 3600
+    /// Longest piece the app scores, as before the engine: well above the app's 20-minute recording
+    /// and import limit, and transcriptions made when the limit was an hour.
+    static let maxSeconds = 2.0 * 3600
 
     /// The engine's input for a transcription, as upstream reads a performance MIDI file
     /// (`parse_performance_midi`): a note whose end is not after its start sounds for 20 ms, and
@@ -112,7 +112,7 @@ enum SheetMusicPipeline {
         guard !transcription.notes.isEmpty else { throw SheetMusicError.noNotes }
         func validTime(_ t: Double) -> Bool { t.isFinite && t >= 0 && t <= maxSeconds }
         func timeError(_ a: Double, _ b: Double) -> SheetMusicError {
-            .invalidInput(a.isFinite && b.isFinite && max(a, b) > maxSeconds ? "it is longer than an hour" : "an event has an invalid time")
+            .invalidInput(a.isFinite && b.isFinite && max(a, b) > maxSeconds ? "it is longer than two hours" : "an event has an invalid time")
         }
         var notes: [EngineNote] = []
         notes.reserveCapacity(transcription.notes.count)
@@ -252,6 +252,12 @@ actor SheetMusicEngine {
                     progress(SheetMusicProgress($0))
                 }
             } catch let error as ScoreEngineError {
+                // Upstream reports locks no beat grid satisfies as an invalid argument whose message
+                // says so (it has no status of its own for them).
+                if !locks.isEmpty, error.isInvalidInput,
+                   error.message.localizedCaseInsensitiveContains("infeasible") {
+                    throw SheetMusicError.infeasibleCorrections
+                }
                 throw SheetMusicError.engine(error.description)
             }
         }
@@ -281,10 +287,6 @@ actor SheetMusicEngine {
             throw SheetMusicError.engine("unreadable score: \(error.localizedDescription)")
         }
         guard score.hasScore, score.score != nil else { throw SheetMusicError.noNotes }
-        // Locks can leave the engine almost no beats (a beat scale the tempo range can't take).
-        if !locks.isEmpty && !Self.isUsable(beats: score.score?.beatGrid.beatsSec ?? []) {
-            throw SheetMusicError.infeasibleCorrections
-        }
         let document: String
         do {
             document = try result.reEngrave(ScoredSheet.adjustEngraving(title: title))
@@ -294,7 +296,8 @@ actor SheetMusicEngine {
         let bars = ScoreBars(score: score, document: document)
         let sections = ScoreSection.derive(score: score, bars: bars, corrections: corrections)
         let applied = score.score?.beatGrid.locks?.count ?? 0
-        let unapplied = max(0, locks.count - applied)
+        // Locks the engine dropped, and pins that could not be sent as locks.
+        let unapplied = max(0, locks.count - applied) + corrections.unsentPinCount
 
         let elapsed = ContinuousClock.now - started
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
@@ -302,12 +305,5 @@ actor SheetMusicEngine {
         Self.logger.notice("Scored: notes=\(input.notes.count) computeUnits=\(TranscriptionEngine.describe(units), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) cpuFallback=\(usedFallback) locks=\(locks.count) unapplied=\(unapplied) memoHits=\(self.models?.hits ?? 0) memoMisses=\(self.models?.misses ?? 0)")
         return ScoredSheet(result: result, score: score, title: title, document: document, bars: bars, corrections: corrections,
                            sections: sections, unappliedCorrections: unapplied, seconds: seconds)
-    }
-
-    /// At least four beats, at no less than 20 beats per minute (the slowest tempo marked).
-    static func isUsable(beats: [Double]) -> Bool {
-        guard beats.count >= 4 else { return false }
-        let intervals = zip(beats.dropFirst(), beats).map { $0 - $1 }.sorted()
-        return intervals[intervals.count / 2] <= 3.0
     }
 }

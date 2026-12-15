@@ -190,23 +190,43 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     /// govern exactly the bars `ScoreSection.derive` shows for the section. Sections with a start
     /// that is not a finite time after the previous one's are skipped.
     func engineLocks() -> [EngineLock] {
-        var out: [EngineLock] = []
-        for (i, s) in sections.enumerated() {
-            guard s.start.isFinite else { continue }
-            let start = Self.lockTime(forStart: s.start)
-            let end = sectionEnd(i).map(Self.lockTime(forStart:))
-            if let end, !(end > start) { continue }
-            if let label = s.pins.timeSignature, let g = MetreChoice.grouping(for: label), let ts = MetreChoice.writtenTSID(for: label) {
-                out.append(EngineLock(kind: .grouping, time: start, end: end, value: .int(Int32(g))))
-                out.append(EngineLock(kind: .writtenTS, time: start, end: end, value: .int(Int32(ts))))
-            }
-            if let scale = s.pins.beatScale, scale.isFinite, scale > 0 {
-                out.append(EngineLock(kind: .tempoScale, time: start, end: end, value: .float(scale)))
-            }
-        }
+        var out = sectionLocks().locks
         let bars = Set(downbeats.filter { $0.isFinite && $0 >= 0 }).union(edgeLocks())
         out += bars.sorted().map { EngineLock(kind: .downbeat, time: $0) }
         return out
+    }
+
+    /// Time signature and beat scale pins `engineLocks()` can't send: a time signature the engine
+    /// has no lock for, a beat scale that isn't a positive number, or a pin on a section whose
+    /// start isn't a time after the previous section's (stored by hand or by another version).
+    var unsentPinCount: Int { sectionLocks().unsent }
+
+    private func sectionLocks() -> (locks: [EngineLock], unsent: Int) {
+        var out: [EngineLock] = []
+        var unsent = 0
+        for (i, s) in sections.enumerated() {
+            let pinned = (s.pins.timeSignature != nil ? 1 : 0) + (s.pins.beatScale != nil ? 1 : 0)
+            guard s.start.isFinite, s.start >= 0 else { unsent += pinned; continue }
+            let start = Self.lockTime(forStart: s.start)
+            let end = sectionEnd(i).map(Self.lockTime(forStart:))
+            if let end, !(end > start) { unsent += pinned; continue }
+            if let label = s.pins.timeSignature {
+                if let g = MetreChoice.grouping(for: label), let ts = MetreChoice.writtenTSID(for: label) {
+                    out.append(EngineLock(kind: .grouping, time: start, end: end, value: .int(Int32(g))))
+                    out.append(EngineLock(kind: .writtenTS, time: start, end: end, value: .int(Int32(ts))))
+                } else {
+                    unsent += 1
+                }
+            }
+            if let scale = s.pins.beatScale {
+                if scale.isFinite, scale > 0 {
+                    out.append(EngineLock(kind: .tempoScale, time: start, end: end, value: .float(scale)))
+                } else {
+                    unsent += 1
+                }
+            }
+        }
+        return (out, unsent)
     }
 
     /// Whether a section's pins change where its bar lines fall (a time signature or a beat scale).
@@ -293,7 +313,10 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         let earlier = derived[index - 1], later = derived[index]
         alignToShown(derived)
         var pins = sections[index - 1].pins
-        if pins.timeSignature == nil && later.timeSignature != earlier.timeSignature {
+        // Keeps the earlier section's time signature across the merged bars, when it is one the
+        // engine can be asked for (it writes others, such as 5/8, that it has no lock for).
+        if pins.timeSignature == nil && later.timeSignature != earlier.timeSignature,
+           MetreChoice.grouping(for: earlier.timeSignature) != nil {
             pins.timeSignature = earlier.timeSignature
         }
         sections[index - 1].pins = pins

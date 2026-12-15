@@ -1,4 +1,5 @@
 {
+ "app_runtime_config_sha256": "1fa5f5386d6b02a358260fd903cdc8fa23e70cf23593f72d0e9e52f7ee69fb42",
  "batch_sizes": 1,
  "checkpoints_sha256": {
   "beat_metre_transformer.pkl": "1ef7ebcc4e881633755680f292ec596eba859ed7e822ce34935839023079f926",
