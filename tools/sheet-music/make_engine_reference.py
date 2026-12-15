@@ -45,6 +45,7 @@ sys.path.insert(0, sys.argv[1])
 from scorer.m2 import eval_m2  # noqa: E402
 from scorer.m2.beat_metre_nnx import load_beat_metre_checkpoint  # noqa: E402
 from scorer.m2.beatgrid_v2 import UserOverrideLock  # noqa: E402
+from scorer.m2.vocab import PULSE_GROUPING_NAMES, WRITTEN_TS_NAMES, compatible_written_ts_ids  # noqa: E402
 from scorer.m2.train_model1 import load_model1_checkpoint  # noqa: E402
 from scorer.m2.train_model2 import load_model2_checkpoint  # noqa: E402
 from scorer.musicxml import export_musicxml  # noqa: E402
@@ -136,6 +137,13 @@ def main():
 
     eval_m2._session_model_kwargs = batch_one
     (FIXTURES / "PROVENANCE.json").write_text(json.dumps(provenance(), indent=1, sort_keys=True) + "\n")
+    # The lock vocabularies: which written time signatures each pulse grouping honours.
+    vocabulary = {
+        "written_ts_names": list(WRITTEN_TS_NAMES),
+        "pulse_grouping_names": list(PULSE_GROUPING_NAMES),
+        "compatible_written_ts_ids": [list(compatible_written_ts_ids(g)) for g in range(len(PULSE_GROUPING_NAMES))],
+    }
+    (FIXTURES / "vocabulary.json").write_text(json.dumps(vocabulary, indent=1) + "\n")
 
     for case in sorted(p.parent for p in FIXTURES.glob("*/input.json")):
         spec = json.loads((case / "input.json").read_text())

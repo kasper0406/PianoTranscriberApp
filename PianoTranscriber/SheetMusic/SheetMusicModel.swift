@@ -504,12 +504,13 @@ final class SheetMusicModel {
 
     /// The onset (recording seconds) of the note drawn `offset` quarter notes into the document's
     /// measure `measureIndex` (whose length on the page is `length` quarters) with MIDI pitch
-    /// `pitch`. Read from the engine's notes of that measure, placed by its measure map (a pickup
-    /// is aligned at its end, where it meets bar 1), less than `tapQuarters` from the tap: the
-    /// engine draws a rolled chord on its first note's onset though it places the later notes up to
-    /// that much after it. A note placed where the tap is wins; otherwise the nearest, unless
-    /// another of that pitch at another time is nearly as near (which was tapped is uncertain).
-    /// Nothing without a pitch, or for a grace note (a bar doesn't start on one).
+    /// `pitch`. Read from the engine's notes, placed by its measure map (a pickup is aligned at its
+    /// end, where it meets bar 1), at most `tapQuarters` from the tap: the engine draws a rolled
+    /// chord on one onset though its notes are placed up to that far apart, and moves one that
+    /// starts just before a bar line into the bar (so notes of the measure and of the one before
+    /// it). A note placed where the tap is wins; otherwise the notes found must share one onset,
+    /// or which was tapped is uncertain and nothing is found. Nothing without a pitch, or for a
+    /// grace note (a bar doesn't start on one).
     func noteOnset(measureIndex: Int, offset: Double, length: Double, pitch: Int?, grace: Bool = false) -> (seconds: Double, startsBar: Bool)? {
         guard !grace, let pitch, let sheet, sheet.bars.bars.indices.contains(measureIndex), offset.isFinite, length.isFinite,
               length > 0, (0...length).contains(offset), let notes = sheet.score.score?.notes else { return nil }
@@ -517,14 +518,12 @@ final class SheetMusicModel {
         guard let entry = sheet.score.metadata.measureMap.first(where: { $0.measure == number }) else { return nil }
         let target = entry.isPickup ? entry.endQuarter - (length - offset) : entry.startQuarter + offset
         let candidates = notes.filter { n in
-            !n.isGrace && n.measure == number && n.pitch == pitch && abs(n.onsetQuarter - target) < Self.tapQuarters
-        }.sorted { abs($0.onsetQuarter - target) < abs($1.onsetQuarter - target) }
-        guard let best = candidates.first else { return nil }
-        let distance = abs(best.onsetQuarter - target)
-        let margin = distance < Self.samePlaceQuarters ? Self.samePlaceQuarters : Self.clearlyNearerQuarters
-        for other in candidates.dropFirst() where abs(other.onsetSec - best.onsetSec) > 1e-6 {
-            if abs(other.onsetQuarter - target) < distance + margin { return nil }
+            !n.isGrace && n.pitch == pitch && abs(n.onsetQuarter - target) <= Self.tapQuarters + 1e-6
+                && (n.measure == number || (n.measure == number - 1 && n.onsetQuarter < target))
         }
+        let atTap = candidates.filter { abs($0.onsetQuarter - target) < Self.samePlaceQuarters }
+        let found = atTap.isEmpty ? candidates : atTap
+        guard let best = found.first, found.allSatisfy({ abs($0.onsetSec - best.onsetSec) < 1e-6 }) else { return nil }
         // Judged by time, not by where the note is drawn: notes squeezed onto a bar's first beat
         // can be played well before its bar line.
         let startsBar = sheet.barLines.contains { abs($0 - best.onsetSec) < Self.sameOnsetSeconds }
@@ -533,14 +532,12 @@ final class SheetMusicModel {
 
     /// A note this close to a bar line already starts that bar.
     static let sameOnsetSeconds = 0.08
-    /// How far (in quarters) a tapped note's placement may be from where it is drawn (less than):
-    /// upstream draws a rolled chord whose notes it placed up to half a quarter apart on one onset
+    /// How far (in quarters) a tapped note's placement may be from where it is drawn: upstream
+    /// draws a rolled chord whose notes it placed up to half a quarter apart on one onset
     /// (`max_onset_quarter_spread` in `crates/score-engraving/src/interpretation/ornaments.rs`).
     static let tapQuarters = 0.5
     /// A note this close to the tap is where it is drawn.
     static let samePlaceQuarters = 0.001
-    /// A drawn-elsewhere note is taken only if every other candidate is this much farther away.
-    static let clearlyNearerQuarters = 0.25
 
     /// The nearest section start (not the first) within `maxBars` of `bar`; none when a section
     /// already starts at `bar`.

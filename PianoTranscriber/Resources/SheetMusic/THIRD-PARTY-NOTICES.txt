@@ -8,7 +8,7 @@ The scorer is midi-to-score's Rust engine, linked with the Rust crates listed be
 Each library below is under the MIT License. The licence text follows the list.
 
 - midi-to-score v0.5.0 (https://github.com/kasper0406/midi-to-score): its scoring engine
-  and its model weights (research and prototyping weights; see the README)
+  (the code; the model weights are not under this licence, see below)
   Copyright (c) 2026 Kasper Nielsen
 
 - serde 1.0.230, serde_core 1.0.230 and serde_json 1.0.157 (https://github.com/serde-rs),
@@ -40,6 +40,16 @@ Each library below is under the MIT License. The licence text follows the list.
 - typescript-collections 1.3 (https://github.com/basarat/typescript-collections)
   Copyright (c) 2013 Basarat Ali Syed
   Copyright (c) 2011-2013 Mauricio Santos
+
+midi-to-score v0.4.0 model weights
+----------------------------------
+
+The sheet music networks are midi-to-score's v0.4.0 prototype weights, converted to Core ML.
+They are not covered by the MIT License below. midi-to-score trained them on (n)ASAP
+(CC BY-NC-SA 4.0), PERiScoPe v1.1 (non-commercial research), ATEPP v1.2 (CC BY 4.0),
+Vienna 4x22 (CC BY 4.0) and filtered PDMX (CC BY 4.0), and marks them as for research and
+prototyping only: commercial distribution needs weights retrained without the non-commercial
+sources.
 
 MIT License
 -----------

@@ -233,6 +233,7 @@ final class ScoreEngineTests: XCTestCase {
             let rendition = try sheet.rendition(key)
             let expected = try reference.document(file)
             XCTAssertEqual(rendition.document, expected, "\(name): \(file) differs from upstream")
+            Self.assertValidMusicXML(rendition.document, name: "\(name): \(file)")
             XCTAssertTrue(rendition.bars.isWellFormed, "\(name): \(file) bars")
         }
         // The engine's own engraving (session defaults) is the folded document (the session is
@@ -525,13 +526,96 @@ final class ScoreEngineTests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(Double(agree["voice"] ?? 0) / total, 0.8, "\(label) \(name): voice agreement")
             XCTAssertEqual(sheet.unappliedCorrections, 0)
+            let timings = await engine.lastTimings
+            XCTAssertEqual(timings?.computeUnits, units, "\(label) \(name): ran as asked")
+            XCTAssertEqual(timings?.usedCPUFallback, false, "\(label) \(name): no fallback to the CPU")
             for notes in ScoreOptions.Notes.allCases {
                 for fold in [true, false] {
                     let rendition = try sheet.rendition(.init(notes: notes, foldRepeats: fold, title: "e2e", composer: ""))
-                    XCTAssertTrue(rendition.document.contains("<score-partwise"))
+                    Self.assertValidMusicXML(rendition.document, name: "\(label) \(name) \(notes) \(fold)")
                     XCTAssertTrue(rendition.bars.isWellFormed && !rendition.bars.isEmpty, "\(label) \(name) \(notes) \(fold)")
                 }
             }
         }
+    }
+
+    /// Well-formed XML whose every measure fills exactly its time signature in each voice, with
+    /// balanced ties and pedals (the invariants upstream's `validate_musicxml` checks).
+    static func assertValidMusicXML(_ xml: String, name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let checker = MusicXMLChecker()
+        let parser = XMLParser(data: Data(xml.utf8))
+        parser.delegate = checker
+        XCTAssertTrue(parser.parse(), "\(name): MusicXML is not well-formed: \(String(describing: parser.parserError))", file: file, line: line)
+        XCTAssertEqual(checker.tieStarts, checker.tieStops, "\(name): ties", file: file, line: line)
+        XCTAssertEqual(checker.pedalStarts, checker.pedalStops, "\(name): pedals", file: file, line: line)
+        XCTAssertGreaterThan(checker.notes, 0, "\(name): notes", file: file, line: line)
+        XCTAssertTrue(checker.badMeasures.isEmpty, "\(name): measures with wrong voice durations: \(checker.badMeasures)", file: file, line: line)
+    }
+}
+
+/// Counts ties/pedals and checks each voice of each measure sums to the measure length (a voice's
+/// `<forward>` skips count towards it). The Swift port's test checker, unchanged.
+private final class MusicXMLChecker: NSObject, XMLParserDelegate {
+    var tieStarts = 0, tieStops = 0, pedalStarts = 0, pedalStops = 0, notes = 0
+    var badMeasures: [String] = []
+
+    private var divisions = 24
+    private var beats = 4, beatType = 4
+    private var measureNumber = ""
+    private var implicit = false
+    private var voiceTotals: [Int: Int] = [:]
+    private var text = ""
+    private var inNote = false, isChord = false, isRest = false
+    private var noteDuration = 0, noteVoice = 0
+    private var inForward = false, forwardDuration = 0, forwardVoice = 0
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                attributes: [String: String] = [:]) {
+        text = ""
+        switch name {
+        case "measure":
+            measureNumber = attributes["number"] ?? "?"
+            implicit = attributes["implicit"] == "yes"
+            voiceTotals = [:]
+        case "note":
+            inNote = true; isChord = false; isRest = false; noteDuration = 0; noteVoice = 0
+        case "chord": isChord = true
+        case "rest": isRest = true
+        case "forward": inForward = true; forwardDuration = 0; forwardVoice = noteVoice
+        case "tie" where attributes["type"] == "start": tieStarts += 1
+        case "tie" where attributes["type"] == "stop": tieStops += 1
+        case "pedal" where attributes["type"] == "start": pedalStarts += 1
+        case "pedal" where attributes["type"] == "stop": pedalStops += 1
+        default: break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch name {
+        case "divisions": divisions = Int(value) ?? divisions
+        case "beats": beats = Int(value) ?? beats
+        case "beat-type": beatType = Int(value) ?? beatType
+        case "duration" where inNote: noteDuration = Int(value) ?? 0
+        case "voice" where inNote: noteVoice = Int(value) ?? 0
+        case "duration" where inForward: forwardDuration = Int(value) ?? 0
+        case "voice" where inForward: forwardVoice = Int(value) ?? forwardVoice
+        case "forward":
+            inForward = false
+            voiceTotals[forwardVoice, default: 0] += forwardDuration
+        case "note":
+            inNote = false
+            if !isRest { notes += 1 }
+            if !isChord { voiceTotals[noteVoice, default: 0] += noteDuration }
+        case "measure":
+            let expected = beats * divisions * 4 / beatType
+            for (voice, total) in voiceTotals where implicit ? total > expected : total != expected {
+                badMeasures.append("m\(measureNumber) v\(voice): \(total)/\(expected)")
+            }
+        default: break
+        }
+        text = ""
     }
 }

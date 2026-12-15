@@ -176,6 +176,11 @@ actor SheetMusicEngine {
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "PianoTranscriber", category: "SheetMusic")
 
+    /// Whether an engine error message is upstream's rejection of the locks it was given.
+    static func isLockRejection(_ message: String) -> Bool {
+        message.localizedCaseInsensitiveContains("infeasible") || message.localizedCaseInsensitiveContains("failed user lock verification")
+    }
+
     /// Sheet music models are small; the GPU keeps closest to the reference on the Mac.
     /// The simulator runs them on the CPU (as it does the transcription model).
     /// In DEBUG builds `-PTScoreComputeUnits cpuAndGPU|cpuAndNeuralEngine|all|cpuOnly` overrides it.
@@ -253,9 +258,10 @@ actor SheetMusicEngine {
                 }
             } catch let error as ScoreEngineError {
                 // Upstream reports locks no beat grid satisfies as an invalid argument whose message
-                // says so (it has no status of its own for them).
-                if !locks.isEmpty, error.isInvalidInput,
-                   error.message.localizedCaseInsensitiveContains("infeasible") {
+                // says so (it has no status of its own for them): "Infeasible user override locks"
+                // from its reconciler, or "… beatgrid failed user lock verification." from its
+                // session (`crates/score-engine/src/session.rs`).
+                if !locks.isEmpty, error.isInvalidInput, Self.isLockRejection(error.message) {
                     throw SheetMusicError.infeasibleCorrections
                 }
                 throw SheetMusicError.engine(error.description)

@@ -37,22 +37,26 @@ struct ScoreKey: Codable, Hashable, Sendable {
 /// each (the written time signature is only honoured within a compatible grouping). Ids are the
 /// engine's vocabularies (`crates/score-domain/src/vocabulary.rs`).
 enum MetreChoice {
+    /// The picker's choices. A section can also hold (and keep, merged) any other written time
+    /// signature the engine has a lock for.
     static let labels = ["2/4", "3/4", "4/4", "2/2", "3/8", "6/8", "9/8", "12/8", "5/4", "6/4", "3/2"]
 
     /// The engine's written time signatures, by id.
     static let writtenTSNames = ["4/4", "3/4", "2/4", "6/8", "2/2", "12/8", "3/8", "9/8", "12/16", "3/2", "6/4", "5/4",
                                  "5/8", "24/16", "4/8", "4/2", "6/16", "other"]
 
-    /// Pulse grouping id (the engine's `PULSE_GROUPING_NAMES`) for a time signature label.
+    /// Pulse grouping id (the engine's `PULSE_GROUPING_NAMES`) for a written time signature: one
+    /// whose `compatible_written_ts_ids` list has it (every written time signature but "other").
     static func grouping(for label: String) -> Int? {
         switch label {
         case "2/4", "2/2": 0
         case "3/4", "3/8", "3/2": 1
-        case "4/4": 2
-        case "6/8", "6/4": 3
+        case "4/4", "4/8", "4/2": 2
+        case "6/8", "6/4", "6/16": 3
         case "9/8": 4
-        case "12/8": 5
-        case "5/4": 7
+        case "12/8", "12/16": 5
+        case "5/4", "5/8": 7
+        case "24/16": 8
         default: nil
         }
     }
@@ -191,15 +195,22 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     /// that is not a finite time after the previous one's are skipped.
     func engineLocks() -> [EngineLock] {
         var out = sectionLocks().locks
-        let bars = Set(downbeats.filter { $0.isFinite && $0 >= 0 }).union(edgeLocks())
+        let bars = Set(downbeats.filter(Self.isTime)).union(edgeLocks())
         out += bars.sorted().map { EngineLock(kind: .downbeat, time: $0) }
         return out
     }
 
-    /// Time signature and beat scale pins `engineLocks()` can't send: a time signature the engine
-    /// has no lock for, a beat scale that isn't a positive number, or a pin on a section whose
-    /// start isn't a time after the previous section's (stored by hand or by another version).
-    var unsentPinCount: Int { sectionLocks().unsent }
+    /// Corrections `engineLocks()` can't send: a time signature the engine has no lock for, a beat
+    /// scale that isn't a positive number, a pin on a section whose start isn't a time after the
+    /// previous section's, or a bar start that isn't a time (stored by hand or by another version).
+    var unsentPinCount: Int { sectionLocks().unsent + downbeats.filter { !Self.isTime($0) }.count }
+
+    private static func isTime(_ seconds: Double) -> Bool { seconds.isFinite && seconds >= 0 }
+
+    private static func sendable(_ pins: Pins) -> Bool {
+        pins.timeSignature.map { MetreChoice.writtenTSID(for: $0) != nil } ?? false
+            || pins.beatScale.map { $0.isFinite && $0 > 0 } ?? false
+    }
 
     private func sectionLocks() -> (locks: [EngineLock], unsent: Int) {
         var out: [EngineLock] = []
@@ -229,8 +240,9 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         return (out, unsent)
     }
 
-    /// Whether a section's pins change where its bar lines fall (a time signature or a beat scale).
-    private static func pinsBars(_ pins: Pins) -> Bool { pins.timeSignature != nil || pins.beatScale != nil }
+    /// Whether a section's pins change where its bar lines fall (a time signature or a beat scale
+    /// the engine is sent).
+    private static func pinsBars(_ pins: Pins) -> Bool { sendable(pins) }
 
     /// Bar lines at both edges of each section whose pins place bars. Without them the engine is
     /// free to keep the bar phase it has on either side, so the section's first or last bar can
@@ -314,7 +326,7 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
         alignToShown(derived)
         var pins = sections[index - 1].pins
         // Keeps the earlier section's time signature across the merged bars, when it is one the
-        // engine can be asked for (it writes others, such as 5/8, that it has no lock for).
+        // engine can be asked for (not "other").
         if pins.timeSignature == nil && later.timeSignature != earlier.timeSignature,
            MetreChoice.grouping(for: earlier.timeSignature) != nil {
             pins.timeSignature = earlier.timeSignature
@@ -397,8 +409,12 @@ struct ScoreSection: Equatable, Sendable, Identifiable {
         let keyRuns = score.metadata.keySegments
         let fallbackKey = ScoreKey(fifths: score.score?.keyFifths ?? 0, mode: score.score?.keyMode ?? "major")
 
+        // A section's metre is the engine's nominal one: an irregular bar (a lead-in, a bar cut
+        // short where a metre is pinned) prints its own time signature but changes no section.
+        let nominal = Dictionary(score.metadata.measureMap.map { ($0.measure, $0.nominalTimeSignature) }, uniquingKeysWith: { a, _ in a })
         func timeSignature(atBar bar: Int) -> String {
-            full.indices.contains(bar) ? full[bar].timeSignatureLabel : (full.last?.timeSignatureLabel ?? "4/4")
+            guard let b = full.indices.contains(bar) ? full[bar] : full.last else { return "4/4" }
+            return nominal[b.number] ?? b.timeSignatureLabel
         }
         func key(atBar bar: Int) -> ScoreKey {
             guard let s = keyRuns.first(where: { $0.startBar <= bar && bar < $0.endBar }) ?? keyRuns.last else { return fallbackKey }

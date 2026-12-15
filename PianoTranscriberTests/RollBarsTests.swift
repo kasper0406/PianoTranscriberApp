@@ -19,7 +19,28 @@ private func barsTranscription(_ name: String) throws -> (Transcription, Data) {
     return (transcription, events)
 }
 
+/// One of the Swift port's scorer fixtures (`Fixtures/SheetMusic/<name>/input.json`: notes and
+/// pedals, `input_mode` sustain_extended or finger_release) as an app transcription.
+func sheetMusicFixtureTranscription(_ name: String) throws -> Transcription {
+    let url = try XCTUnwrap(Bundle(for: RollBarsTests.self).url(forResource: "input", withExtension: "json",
+                                                                 subdirectory: "Fixtures/SheetMusic/\(name)"), name)
+    struct Input: Decodable {
+        struct Note: Decodable { var onset: Double; var offset: Double; var pitch: Int; var velocity: Int }
+        struct Pedal: Decodable { var onset: Double; var offset: Double }
+        var notes: [Note]
+        var pedals: [Pedal]
+        var input_mode: String
+    }
+    let input = try JSONDecoder().decode(Input.self, from: Data(contentsOf: url))
+    return Transcription(audioFileUrl: URL(filePath: "/dev/null"),
+                         notes: input.notes.map { TranscribedNote(onset: $0.onset, offset: $0.offset, key: $0.pitch, velocity: $0.velocity) },
+                         pedals: input.pedals.map { SustainPedalEvent(onset: $0.onset, offset: $0.offset) },
+                         noteEnd: input.input_mode == "finger_release" ? .keyRelease : .soundEnd)
+}
+
 final class RollBarsTests: XCTestCase {
+    static let fixtures = ["fixture", "waltz_3_4", "jig_6_8", "etude_4_4", "modulation_4_4", "pickup_4_4", "lead_in_4_4",
+                           "sections_4_4", "waltz_3_4_fr", "etude_4_4_fr", "modulation_4_4_fr", "fixture_fr"]
 
     // MARK: - Bars are the printed measures
 
@@ -69,6 +90,31 @@ final class RollBarsTests: XCTestCase {
                 // Pinned 3/4 with a halved beat from 10 s: the bars follow the corrected grid.
                 XCTAssertEqual(bars.bars.first?.timeSignatureLabel, "3/4")
                 XCTAssertTrue(bars.bars.contains { $0.timeSignatureLabel == "2/4" })
+            default: break
+            }
+        }
+    }
+
+    /// On the Swift port's scorer fixtures (a waltz, a jig in 6/8, a pickup, a lead-in, sections,
+    /// key-release inputs), scored by the app's whole path on Core ML.
+    func testBarsAreThePrintedMeasuresOnEveryFixture() async throws {
+        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        for name in Self.fixtures {
+            let transcription = try sheetMusicFixtureTranscription(name)
+            let sheet = try await engine.sheet(for: transcription, noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd),
+                                               title: name)
+            try Self.checkBarsArePrintedMeasures(sheet, name)
+            let bars = sheet.bars
+            switch name {
+            case "pickup_4_4":
+                XCTAssertEqual(bars.bars.first?.number, 0, "a pickup is measure 0")
+                XCTAssertEqual(bars.bars.first?.end, sheet.barLines.first, "up to the first bar line")
+                XCTAssertGreaterThan(bars.bars.first?.beats.count ?? 0, 0)
+            case "lead_in_4_4":
+                XCTAssertEqual(bars.bars.first(where: { $0.number == 1 })?.start, sheet.barLines.first)
+            case "jig_6_8":
+                XCTAssertTrue(bars.bars.filter { !$0.isPickup }.allSatisfy { $0.timeSignatureLabel == "6/8" || $0 == bars.bars.last },
+                              "\(bars.bars.map(\.timeSignatureLabel))")
             default: break
             }
         }

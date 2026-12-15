@@ -55,10 +55,11 @@ final class RollBarsMeasurementTests: XCTestCase {
 
     /// Peak memory and time of scoring long pieces with the bundled networks (CPU), and of
     /// writing their renditions: what the length limit (`SheetMusicPipeline.maxSeconds`) rests on.
-    /// Minutes from `TEST_RUNNER_PT_MEASURE_MINUTES` (default "30,60,120").
+    /// Minutes from `TEST_RUNNER_PT_MEASURE_MINUTES` (default "30,60,119"); lines are also appended to
+    /// `TEST_RUNNER_PT_MEASURE_OUT` when set.
     func testMeasureLongPieces() async throws {
         try XCTSkipUnless(enabled, "set TEST_RUNNER_PT_MEASURE_BARS=1")
-        let list = (ProcessInfo.processInfo.environment["PT_MEASURE_MINUTES"] ?? "30,60,120")
+        let list = (ProcessInfo.processInfo.environment["PT_MEASURE_MINUTES"] ?? "30,60,119")
             .split(separator: ",").compactMap { Double($0) }
         for minutes in list {
             let piece = Self.longPiece(minutes: minutes)
@@ -76,10 +77,20 @@ final class RollBarsMeasurementTests: XCTestCase {
             let total = (ContinuousClock.now - started).seconds
             sampler.cancel()
             peak.note(Self.footprint())
-            print("LONG minutes=\(minutes) notes=\(piece.notes.count) measures=\(sheet.bars.bars.count) scored=\(f1(scored))s " +
+            let line = ("LONG minutes=\(minutes) notes=\(piece.notes.count) measures=\(sheet.bars.bars.count) scored=\(f1(scored))s " +
                   "withRendition=\(f1(total))s base=\(base / 1_048_576)MB peak=\(peak.value / 1_048_576)MB " +
                   "added=\((peak.value - min(base, peak.value)) / 1_048_576)MB document=\(sheet.document.utf8.count / 1024)KB " +
                   "rendition=\(rendition.document.utf8.count / 1024)KB")
+            print(line)
+            if let out = ProcessInfo.processInfo.environment["PT_MEASURE_OUT"] {
+                let handle = FileHandle(forWritingAtPath: out) ?? {
+                    FileManager.default.createFile(atPath: out, contents: nil)
+                    return FileHandle(forWritingAtPath: out)
+                }()
+                handle?.seekToEndOfFile()
+                handle?.write(Data((line + "\n").utf8))
+                try? handle?.close()
+            }
         }
     }
 
