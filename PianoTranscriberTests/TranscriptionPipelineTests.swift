@@ -432,7 +432,7 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(decoded.pedals.first?.offset ?? -1, 1.0, accuracy: 0.041)
     }
 
-    /// The calibrated finger-release preset of audio-to-midi v0.5.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`).
+    /// The calibrated finger-release preset of audio-to-midi v0.5.0, unchanged in v0.7.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`).
     func testDecoderUsesTheFingerReleasePreset() throws {
         let config = MidiDecoder.fingerReleaseConfig(validFrames: 1234)
         XCTAssertEqual(config.onset_threshold, 0.40)
