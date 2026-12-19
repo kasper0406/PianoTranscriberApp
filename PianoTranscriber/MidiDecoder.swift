@@ -86,6 +86,12 @@ struct ModelOutputHeads {
             }
         }
     }
+
+    /// Whether one window of one head holds NaN or infinity.
+    func containsNonFinite(head: Head, window: Int) -> Bool {
+        let count = framesPerWindow * channels(of: head)
+        return self[keyPath: head.keyPath][(window * count)..<((window + 1) * count)].contains { !$0.isFinite }
+    }
 }
 
 enum MidiDecoder {

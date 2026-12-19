@@ -177,7 +177,7 @@ final class TranscriptionLibraryTests: XCTestCase {
 
     func testImportWithTheRealModelPersistsTheTranscriptionExactly() async throws {
         let source = try sourceAudio(named: "fixture.wav")
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+        let engine = try modelEngine()
         let produced = Box<Transcription?>(nil)
         let record = try await library.importAudio(from: source) { url in
             let transcription = try await engine.transcribe(url) { _ in }

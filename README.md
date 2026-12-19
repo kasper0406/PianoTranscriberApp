@@ -45,13 +45,13 @@ Besides note onsets, velocities and the sustain pedal, the model (since v0.5.0) 
 
 Turning the model's output into notes is done by a small Rust library from the same project, [rust-plugins](https://github.com/kasper0406/audio-to-midi/tree/main/rust-plugins) (C ABI v4). A prebuilt static build is checked in under `model_utils/` as `ModelUtil.xcframework`, built from tag v0.5.0; v0.7.0 changes only its training-data code, not the decoder or the C ABI, so it was not rebuilt. To change that logic, rebuild it with `build-ios-lib.sh` in `rust-plugins` and replace the framework's libraries and the headers.
 
-To update the model, export the release checkpoint with `tools/model/export_coreml.py`, run from the model repository checked out at the release tag (it needs `stablehlo-coreml` and `coremltools`; v0.7.0 was exported with stablehlo-coreml 0.1.7 and coremltools 9.0, on Linux), and replace `Audio2Midi.mlpackage`:
+To update the model, export the release checkpoint with the model repository's own `export.py` (it needs `stablehlo-coreml` and `coremltools`; v0.7.0 was exported with stablehlo-coreml 0.1.7 and coremltools 9.0; on Linux the export finishes and only its final `MLModel.predict` check, which needs macOS, fails) and replace `Audio2Midi.mlpackage`:
 
 ```bash
-python /path/to/PianoTranscriberApp/tools/model/export_coreml.py --checkpoint ./audio_to_midi_checkpoints --output Audio2Midi.mlpackage
+python export.py --checkpoint ./audio_to_midi_checkpoints --output Audio2Midi.mlpackage --no-plot
 ```
 
-This is the model repository's `export.py` export with FP16 weights, inputs and outputs, but computing in float32. `export.py` itself also computes in FP16. For v0.7.0 that export gives NaN on the macOS CPU and note ends off by up to 1.3 s in the simulator, while the float32-compute export matches the JAX model.
+The model computes in FP16 and the app runs it on the GPU (`.cpuAndGPU`), with no CPU fallback: Core ML's CPU kernels compute the v0.7.0 FP16 graph wrongly (NaN after the first attention, wrong outputs after the GEGLU blocks; the same package is correct on the GPU and the Neural Engine). A failed or non-finite prediction fails the transcription. The simulator cannot compute the model either (its GPU returns empty predictions), so transcription fails there and the tests that need the model's output run on a device only.
 
 The parity tests in `TranscriptionPipelineTests` run the app's CoreML model and Rust decoder on `PianoTranscriberTests/Fixtures/fixture.wav` and compare the notes and pedal with reference events from the Python pipeline (`reference_events.json`, and `reference_events_mono.json` for the mono sum); regenerate those with the new model when it changes, from the model repository checked out at the release tag with the checkpoint unpacked in it:
 

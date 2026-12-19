@@ -10,6 +10,19 @@ import CoreML
 @testable import PianoTranscriber
 
 @MainActor
+extension XCTestCase {
+    /// The engine for tests that need the model's real output: the app's compute units on a device.
+    /// Skipped in the simulator, where nothing computes the fp16 model correctly: its GPU returns
+    /// empty predictions and Core ML's CPU kernels give NaN or wrong values.
+    nonisolated func modelEngine() throws -> TranscriptionEngine {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs the model's real output: run on a device (the simulator cannot compute the fp16 model)")
+        #else
+        return TranscriptionEngine(computeUnits: .cpuAndGPU)
+        #endif
+    }
+}
+
 final class TranscriptionPipelineTests: XCTestCase {
 
     private var tempDir: URL!
@@ -486,10 +499,10 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertNil(TranscriptionEngine.parseComputeUnits(nil))
     }
 
-    func testGPUFailureFallsBackToCPUAndMatchesCPUResult() async throws {
+    /// There is no CPU fallback (Core ML's CPU kernels compute the fp16 model wrongly): a failed
+    /// prediction fails the transcription, after exactly one attempt on the configured units.
+    func testPredictionFailureFailsTheTranscriptionWithoutARetry() async throws {
         let audioUrl = try writeWav("sine12.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 12)])
-        let cpu = try await TranscriptionEngine(computeUnits: .cpuOnly).transcribe(audioUrl) { _ in }
-
         final class Calls: @unchecked Sendable {
             let lock = NSLock()
             private var units: [MLComputeUnits] = []
@@ -500,28 +513,17 @@ final class TranscriptionPipelineTests: XCTestCase {
         let calls = Calls()
         let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { units in
             calls.add(units)
-            if units != .cpuOnly { throw Refused() }
+            throw Refused()
         }
-        let result = try await engine.transcribe(audioUrl) { _ in }
-
-        // 12 s -> 3 windows -> one batch: GPU attempt fails, the retry and nothing else runs on CPU.
-        XCTAssertEqual(calls.all, [.cpuAndGPU, .cpuOnly])
-        XCTAssertEqual(result.notes, cpu.notes)
-        let lastTimings = await engine.lastTimings
-        let timings = try XCTUnwrap(lastTimings)
-        XCTAssertTrue(timings.usedCPUFallback)
-        XCTAssertEqual(timings.computeUnits, .cpuOnly)
-    }
-
-    func testCPUFailureIsNotRetried() async throws {
-        let audioUrl = try writeWav("sine6.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 6)])
-        struct Refused: Error {}
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly) { _ in throw Refused() }
         do {
             _ = try await engine.transcribe(audioUrl) { _ in }
             XCTFail("expected a prediction failure")
-        } catch TranscriptionError.predictionFailed {
+        } catch TranscriptionError.predictionFailed(let error) {
+            XCTAssertTrue(error is Refused, "\(error)")
         }
+        XCTAssertEqual(calls.all, [.cpuAndGPU])
+        let timings = await engine.lastTimings
+        XCTAssertNil(timings)
     }
 
     // MARK: - Full pipeline on the reference fixtures
@@ -538,7 +540,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     func testFixtureTranscriptionMatchesPythonReference() async throws {
         let audioUrl = try fixtureURL()
         let reference = try loadReference("reference_events")
-        let transcription = try await transcribeOnCPU(audioUrl, label: "fixture")
+        let transcription = try await transcribeWithTheModel(audioUrl, label: "fixture")
         assertMatches(transcription, reference, label: "fixture")
     }
 
@@ -550,7 +552,7 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertNil(try AudioLoader.load(url: monoUrl, sampleRate: 16_000).right)
 
         let reference = try loadReference("reference_events_mono")
-        let transcription = try await transcribeOnCPU(monoUrl, label: "fixture-mono")
+        let transcription = try await transcribeWithTheModel(monoUrl, label: "fixture-mono")
         assertMatches(transcription, reference, label: "fixture-mono")
         // Summing the stereo fixture's channels gives different events: the stereo parity test
         // above would fail if the app mixed the channels down.
@@ -563,7 +565,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     func testSwappedChannelsDoNotReproduceTheStereoReference() async throws {
         let fixture = try AudioLoader.load(url: try fixtureURL(), sampleRate: 16_000)
         let swappedUrl = try writeWav("fixture_swapped.wav", sampleRate: 16_000, channels: [try XCTUnwrap(fixture.right), fixture.left])
-        let transcription = try await transcribeOnCPU(swappedUrl, label: "fixture-swapped")
+        let transcription = try await transcribeWithTheModel(swappedUrl, label: "fixture-swapped")
         XCTAssertFalse(eventsAgree(transcription, try loadReference("reference_events")),
                        "Swapped channels must not reproduce the stereo reference")
     }
@@ -608,8 +610,8 @@ final class TranscriptionPipelineTests: XCTestCase {
         })
         let longUrl = try writeWav("long44k.wav", sampleRate: 44_100, channels: [left, right])
 
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
-        final class ProgressLog { var values: [Double] = [] }
+        let engine = try modelEngine()
+        final class ProgressLog: @unchecked Sendable { var values: [Double] = [] }
         let progressLog = ProgressLog()
         let transcription = try await engine.transcribe(longUrl) { progress in
             if case .inferring(let fraction) = progress { progressLog.values.append(fraction) }
@@ -669,9 +671,8 @@ final class TranscriptionPipelineTests: XCTestCase {
         return reference
     }
 
-    /// CPU: the simulator's GPU path runs without error but yields no notes for this model.
-    private func transcribeOnCPU(_ url: URL, label: String) async throws -> Transcription {
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+    private func transcribeWithTheModel(_ url: URL, label: String) async throws -> Transcription {
+        let engine = try modelEngine()
         let start = Date()
         let transcription = try await engine.transcribe(url) { _ in }
         let timings = await engine.lastTimings
@@ -697,7 +698,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     }
 
     /// Parity with the Python reference. The app runs the float16 CoreML export with the Rust decoder
-    /// (on the CPU in the simulator), whose probabilities differ from the reference's by up to a few
+    /// (on the GPU of a device), whose probabilities differ from the reference's by up to a few
     /// hundredths; so a time may move by a frame and a velocity by one step. Notes must match one to
     /// one: none missing, extra or on another key, onsets within 10 ms. Pedals marked `robust` in the
     /// reference (reproduced when the pedal thresholds move by ±0.02) must be reproduced within a
@@ -938,20 +939,40 @@ final class TranscriptionPipelineTests: XCTestCase {
         return Double(crossings.count - 1) * sampleRate / Double(crossings.last! - crossings.first!)
     }
 
-    /// The simulator's GPU returns all-zero outputs without an error; the engine must notice and
-    /// finish on the CPU. On a device the same check guards against a compute unit failing silently.
-    func testSilentlyEmptyPredictionFallsBackToCPU() async throws {
-        let bundle = Bundle(for: Self.self)
-        let audioUrl = try XCTUnwrap(bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures"))
-        let cpu = try await TranscriptionEngine(computeUnits: .cpuOnly).transcribe(audioUrl) { _ in }
-        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU)
-        let gpu = try await engine.transcribe(audioUrl) { _ in }
-        XCTAssertFalse(cpu.notes.isEmpty)
-        XCTAssertEqual(gpu.notes.count, cpu.notes.count)
+    /// The simulator's GPU returns all-zero outputs without an error and its CPU (like Core ML's
+    /// CPU on a device) computes the fp16 model wrongly: both must fail the transcription rather
+    /// than produce notes. On a device the same checks guard against a compute unit failing silently.
+    func testTheSimulatorsComputeUnitsFailInsteadOfGivingWrongNotes() async throws {
         #if targetEnvironment(simulator)
-        let timings = await engine.lastTimings
-        XCTAssertEqual(timings?.usedCPUFallback, true)
+        let audioUrl = try fixtureURL()
+        do {
+            _ = try await TranscriptionEngine(computeUnits: .cpuAndGPU).transcribe(audioUrl) { _ in }
+            XCTFail("expected the simulator GPU's empty prediction to fail the transcription")
+        } catch TranscriptionError.predictionFailed(let error) {
+            XCTAssertTrue(error is TranscriptionEngine.EmptyPredictionError, "\(error)")
+        }
+        do {
+            _ = try await TranscriptionEngine(computeUnits: .cpuOnly).transcribe(audioUrl) { _ in }
+            print("[cpu] Core ML's CPU now gives finite outputs for the fp16 model; check whether its fp16 kernels were fixed")
+        } catch TranscriptionError.predictionFailed(let error) {
+            XCTAssertTrue(error is TranscriptionEngine.NonFinitePredictionError, "\(error)")
+        }
+        #else
+        throw XCTSkip("Simulator only")
         #endif
+    }
+
+    func testNonFiniteOutputsAreDetected() {
+        var heads = ModelOutputHeads(numWindows: 2, framesPerWindow: 3, pedalChannels: 3)
+        XCTAssertFalse(heads.containsNonFinite(head: .onset, window: 1))
+        let values: [Float] = (0..<(3 * 88)).map { $0 == 100 ? .nan : 0.25 }
+        values.withUnsafeBufferPointer { heads.store($0, frameStride: 88, channelStride: 1, head: .onset, window: 1) }
+        XCTAssertFalse(heads.containsNonFinite(head: .onset, window: 0))
+        XCTAssertTrue(heads.containsNonFinite(head: .onset, window: 1))
+        XCTAssertFalse(heads.containsNonFinite(head: .velocity, window: 1))
+        let infinite: [Float] = [0, .infinity, 0, 0, 0, 0, 0, 0, 0]
+        infinite.withUnsafeBufferPointer { heads.store($0, frameStride: 3, channelStride: 1, head: .pedal, window: 0) }
+        XCTAssertTrue(heads.containsNonFinite(head: .pedal, window: 0))
     }
 
     func testAllZeroDetection() throws {
