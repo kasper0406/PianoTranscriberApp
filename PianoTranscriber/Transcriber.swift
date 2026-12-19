@@ -12,9 +12,9 @@ import os
 actor TranscriptionEngine {
     /// Model sample rate (not stored in the CoreML package; contract of the audio-to-midi export).
     static let sampleRate = 16_000.0
-    /// Identifies the bundled model (audio-to-midi v0.5.0, EMA). Stored with every saved
+    /// Identifies the bundled model (audio-to-midi v0.7.0, EMA). Stored with every saved
     /// transcription so results can be found and re-transcribed after a model update.
-    static let modelIdentifier = "v0.5.0"
+    static let modelIdentifier = "v0.7.0"
     /// Overlap between consecutive 5 s windows.
     static let overlapSeconds = 0.5
     /// Windows per CoreML batch prediction; bounds input/output memory per step.
@@ -29,7 +29,9 @@ actor TranscriptionEngine {
         }
         #endif
         #if targetEnvironment(simulator)
-        // The simulator's GPU path runs this model without an error but returns no notes.
+        // The simulator's GPU path runs this model without an error but returns no notes, and
+        // Core ML's CPU kernels compute its fp16 graph wrongly, so transcription fails in the
+        // simulator (invalid values). Transcribe on a device.
         return .cpuOnly
         #else
         return .cpuAndGPU
@@ -62,7 +64,6 @@ actor TranscriptionEngine {
         let computeUnits: MLComputeUnits
         let windows: Int
         let inferenceSeconds: Double
-        let usedCPUFallback: Bool
         var millisecondsPerWindow: Double { windows > 0 ? inferenceSeconds * 1000 / Double(windows) : 0 }
     }
 
@@ -72,7 +73,6 @@ actor TranscriptionEngine {
     private let modelURL: URL?
     private let computeUnits: MLComputeUnits
     private var loadedModel: LoadedModel?
-    private var cpuFallbackModel: LoadedModel?
     /// Timings of the most recent successful transcription.
     private(set) var lastTimings: Timings?
     /// Test seam: called before each batch prediction with the compute units about to be used;
@@ -94,9 +94,7 @@ actor TranscriptionEngine {
         try MidiDecoder.checkAPIVersion()
         await progress(.loadingAudio)
 
-        var model = try loadModelIfNeeded()
-        var activeUnits = computeUnits
-        var usedFallback = false
+        let model = try loadModelIfNeeded()
         let audio = try Self.loadAudio(audioFileUrl)
         try Task.checkCancellation()
 
@@ -116,21 +114,17 @@ actor TranscriptionEngine {
             try Task.checkCancellation()
             let batch = window..<min(numWindows, window + Self.batchSize)
             let started = ContinuousClock.now
+            // No CPU fallback: Core ML's CPU kernels compute the fp16 model wrongly (NaN after its
+            // attention, wrong GEGLU outputs), so a failed or invalid prediction fails the
+            // transcription and the user can retry it, e.g. once the app is back in the foreground
+            // (iOS refuses GPU work in the background).
             do {
                 try autoreleasepool {
-                    try runBatch(model, units: activeUnits, windows: batch, audio: audio, layout: layout, into: &heads)
+                    try runBatch(model, windows: batch, audio: audio, layout: layout, into: &heads)
                 }
-            } catch TranscriptionError.predictionFailed(let error) where activeUnits != .cpuOnly {
-                // iOS can refuse GPU/ANE work in the background. Retry this window on the CPU and
-                // stay there for the rest of this transcription. A failure on the CPU propagates.
-                try Task.checkCancellation()
-                Self.logger.warning("Prediction failed on \(Self.describe(activeUnits), privacy: .public) (\(error.localizedDescription, privacy: .public)); retrying on cpuOnly")
-                model = try loadCPUFallbackModel()
-                activeUnits = .cpuOnly
-                usedFallback = true
-                try autoreleasepool {
-                    try runBatch(model, units: activeUnits, windows: batch, audio: audio, layout: layout, into: &heads)
-                }
+            } catch TranscriptionError.predictionFailed(let error) {
+                Self.logger.error("Prediction failed on \(Self.describe(self.computeUnits), privacy: .public): \(error.localizedDescription, privacy: .public)")
+                throw TranscriptionError.predictionFailed(error)
             }
             inference += ContinuousClock.now - started
             window = batch.upperBound
@@ -149,16 +143,16 @@ actor TranscriptionEngine {
         try Task.checkCancellation()
 
         let seconds = Double(inference.components.seconds) + Double(inference.components.attoseconds) / 1e18
-        let timings = Timings(computeUnits: activeUnits, windows: numWindows, inferenceSeconds: seconds, usedCPUFallback: usedFallback)
+        let timings = Timings(computeUnits: computeUnits, windows: numWindows, inferenceSeconds: seconds)
         lastTimings = timings
-        Self.logger.info("Transcribed: computeUnits=\(Self.describe(timings.computeUnits), privacy: .public) windows=\(timings.windows) inferenceSeconds=\(timings.inferenceSeconds, format: .fixed(precision: 3)) msPerWindow=\(timings.millisecondsPerWindow, format: .fixed(precision: 1)) cpuFallback=\(timings.usedCPUFallback)")
+        Self.logger.info("Transcribed: computeUnits=\(Self.describe(timings.computeUnits), privacy: .public) windows=\(timings.windows) inferenceSeconds=\(timings.inferenceSeconds, format: .fixed(precision: 3)) msPerWindow=\(timings.millisecondsPerWindow, format: .fixed(precision: 1))")
         return Transcription(audioFileUrl: audioFileUrl, notes: decoded.notes, pedals: decoded.pedals)
     }
 
-    private func runBatch(_ model: LoadedModel, units: MLComputeUnits, windows: Range<Int>,
+    private func runBatch(_ model: LoadedModel, windows: Range<Int>,
                           audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads) throws {
         if let predictionHook {
-            do { try predictionHook(units) } catch { throw TranscriptionError.predictionFailed(error) }
+            do { try predictionHook(computeUnits) } catch { throw TranscriptionError.predictionFailed(error) }
         }
         try model.predict(windows: windows, audio: audio, layout: layout, into: &heads)
     }
@@ -180,16 +174,6 @@ actor TranscriptionEngine {
         return loaded
     }
 
-    /// Loaded lazily on the first GPU/ANE failure, then reused.
-    private func loadCPUFallbackModel() throws -> LoadedModel {
-        if let cpuFallbackModel {
-            return cpuFallbackModel
-        }
-        let loaded = try loadModel(computeUnits: .cpuOnly)
-        cpuFallbackModel = loaded
-        return loaded
-    }
-
     private func loadModel(computeUnits: MLComputeUnits) throws -> LoadedModel {
         guard let modelURL else { throw TranscriptionError.modelNotFound }
         let configuration = MLModelConfiguration()
@@ -207,7 +191,7 @@ actor TranscriptionEngine {
 /// A CoreML model validated against the expected contract, with shapes read from its description:
 /// input `samples` (…, 2, windowSamples), channel 0 left and channel 1 right (since v0.4.0 the model
 /// processes them separately, so the order matters); outputs `onset`/`key_offset`/`key_frame`/`velocity`
-/// (…, frames, 88) and `pedal` (…, frames, 3). The v0.5.0 export also has the acoustic `offset` and
+/// (…, frames, 88) and `pedal` (…, frames, 3). The export (since v0.5.0) also has the acoustic `offset` and
 /// `frame` heads, which the app does not read (see `ModelOutputHeads`).
 private struct LoadedModel {
     let model: MLModel
@@ -297,6 +281,9 @@ private struct LoadedModel {
                     throw TranscriptionError.predictionFailed(TranscriptionEngine.EmptyPredictionError())
                 }
                 try store(array, head: head, window: window, into: &heads)
+                if heads.containsNonFinite(head: head, window: window) {
+                    throw TranscriptionError.predictionFailed(TranscriptionEngine.NonFinitePredictionError(head: head.featureName))
+                }
             }
         }
     }
@@ -388,9 +375,16 @@ final class TranscriptionController {
 extension TranscriptionEngine {
     /// A working model never outputs a velocity head of exact zeros (it is a sigmoid), but a
     /// compute unit that silently fails does: the simulator's GPU returns all-zero outputs
-    /// without an error. Treated as a failed prediction so the CPU fallback takes over.
+    /// without an error. Treated as a failed prediction.
     struct EmptyPredictionError: LocalizedError {
         var errorDescription: String? { "The model returned an empty prediction." }
+    }
+
+    /// Every head is a sigmoid, so NaN or infinity means the compute unit computed the model
+    /// wrongly (Core ML's fp16 CPU kernels do, for this model). Treated as a failed prediction.
+    struct NonFinitePredictionError: LocalizedError {
+        let head: String
+        var errorDescription: String? { "The model returned invalid values ('\(head)')." }
     }
 
     static func isAllZero(_ array: MLMultiArray) -> Bool {
