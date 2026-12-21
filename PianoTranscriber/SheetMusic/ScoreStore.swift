@@ -25,10 +25,10 @@ enum ScoreStoreKey {
     /// Identifies everything that decides the scorer's output apart from its input: this file's
     /// formats, the code (the build's Mach-O UUID: every build of the app, so an update that
     /// changes the engine always invalidates), the bundled networks and the runtime configuration.
-    /// Computed once per launch (hashes ~18 MB); call off the main thread.
+    /// Computed once per launch (hashes ~160 MB); call off the main thread.
     static let scorerFingerprint: Data = {
         var hash = SHA256()
-        hash.update(data: Data("PianoTranscriber score store 2; midi-to-score v0.5.0 score-ffi C ABI \(MTS_ABI_VERSION)".utf8))
+        hash.update(data: Data("PianoTranscriber score store 3; midi-to-score v1.0.0 score-ffi C ABI \(MTS_ABI_VERSION)".utf8))
         hash.update(data: buildUUID() ?? Data("no-uuid".utf8))
         // Outputs differ slightly between compute units (the simulator and `-PTScoreComputeUnits` use others).
         hash.update(data: Data("units \(SheetMusicEngine.defaultComputeUnits.rawValue)".utf8))

@@ -143,21 +143,9 @@ extension ScoredSheet {
         if key.engraving == Self.adjustEngraving(title: title) {
             return SheetRendition(sheetID: id, key: key, document: document, bars: bars)
         }
-        let document = try result.reEngrave(key.engraving)
-        var bars: ScoreBars
-        if key.foldRepeats && key.notes == .all {
-            bars = ScoreBars(score: score, foldedDocument: document, map: score.metadata.repeatMap)
-        } else if key.foldRepeats {
-            // The engine's repeat map describes its folding of every note (the session's own
-            // engraving), not of a simplified sheet: the bars are those of the same notes with
-            // repeats written out, drawn without numbers when the sheet folds anything.
-            var unfolded = key
-            unfolded.foldRepeats = false
-            bars = ScoreBars(score: score, document: try result.reEngrave(unfolded.engraving))
-            if document.contains("<repeat ") { bars.numbered = false }
-        } else {
-            bars = ScoreBars(score: score, document: document)
-        }
+        let (document, layout) = try result.engrave(key.engraving)
+        let bars = key.foldRepeats ? ScoreBars(score: score, foldedDocument: document, map: layout.repeatMap)
+            : ScoreBars(score: score, document: document)
         return SheetRendition(sheetID: id, key: key, document: document, bars: bars)
     }
 }

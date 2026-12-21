@@ -437,7 +437,7 @@ struct SheetMusicView: View {
             }
             // Corrections that can't be scored (by this version) must not lock the piece out:
             // show it without them (they stay saved), or remove them, deliberately.
-            if renderError == nil, !model.isReadOnly, model.corrections.changesScore || model.corrections.hasUnappliedPins {
+            if renderError == nil, !model.isReadOnly, model.corrections.changesScore {
                 Button("Show Without Corrections") {
                     Task { await model.showWithoutCorrections() }
                 }

@@ -53,7 +53,7 @@ final class RollBarsMeasurementTests: XCTestCase {
         return Transcription(audioFileUrl: URL(filePath: "/dev/null"), notes: notes, pedals: pedals, noteEnd: .soundEnd)
     }
 
-    /// Peak memory and time of scoring long pieces with the bundled networks (CPU), and of
+    /// Peak memory and time of scoring long pieces with the bundled networks, and of
     /// writing their renditions: what the length limit (`SheetMusicPipeline.maxSeconds`) rests on.
     /// Minutes from `TEST_RUNNER_PT_MEASURE_MINUTES` (default "30,60,119"); lines are also appended to
     /// `TEST_RUNNER_PT_MEASURE_OUT` when set.
@@ -63,7 +63,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             .split(separator: ",").compactMap { Double($0) }
         for minutes in list {
             let piece = Self.longPiece(minutes: minutes)
-            let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+            let engine = try networkEngine()
             let base = Self.footprint()
             let peak = ManagedAtomicPeak(base)
             let sampler = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "footprint"))
@@ -143,7 +143,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             let offsets = SheetMusicPipeline.noteOffsets(for: t.noteEnd)
 
             // Printed measures, without and with corrections.
-            let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+            let engine = try networkEngine()
             var started = ContinuousClock.now
             let plain = try await engine.sheet(for: t, noteOffsets: offsets, title: name, progress: { _ in })
             let cold = (ContinuousClock.now - started).seconds
@@ -177,7 +177,7 @@ final class RollBarsMeasurementTests: XCTestCase {
                 + checked.joined(separator: ", "))
 
             // Roll, then the sheet: the session's sheet.
-            let session = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly))
+            let session = try SheetScoreSession(engine: networkEngine())
             session.subject = .init(transcription: t, noteOffsets: offsets)
             let rolled = try await session.sheet(title: name, corrections: ScoreCorrections())
             _ = await RollBarsSource.bars(of: rolled, key: Data())
@@ -195,7 +195,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             let correctionToRoll = (ContinuousClock.now - started).seconds
 
             // The sheet opened 1 s into the roll's cold scoring: it joins.
-            let coldSession = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly))
+            let coldSession = try SheetScoreSession(engine: networkEngine())
             coldSession.subject = .init(transcription: t, noteOffsets: offsets)
             let rollJoin = Task { try await coldSession.sheet(title: name, corrections: ScoreCorrections()) }
             try await Task.sleep(for: .seconds(1))
@@ -233,7 +233,7 @@ final class RollBarsMeasurementTests: XCTestCase {
             var key = Data()
             let tKey = Self.time { key = ScoreStoreKey.bars(eventsData: eventsData, corrections: ScoreCorrections()) }
 
-            let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+            let engine = try networkEngine()
             var started = ContinuousClock.now
             let sheet = try await engine.sheet(for: t, noteOffsets: offsets, title: file, progress: { _ in })
             let tCold = (ContinuousClock.now - started).seconds

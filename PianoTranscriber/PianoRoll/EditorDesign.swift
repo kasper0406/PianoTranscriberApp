@@ -806,7 +806,7 @@ final class EditorDesign: RollDesign {
             let signature = bars.showsTimeSignature(at: index)
             guard !bar.isPickup else { return }
             let x = viewport.x(bar.start)
-            let numbered = bars.numbered && (signature || RollBarLines.isNumbered(bar, stride: stride))
+            let numbered = signature || RollBarLines.isNumbered(bar, stride: stride)
             ticks.addRect(CGRect(x: x - 0.5, y: numbered ? ruler.minY + 3 : ruler.maxY - 9, width: 1,
                                  height: numbered ? ruler.height - 3 : 9))
             guard numbered else { return }

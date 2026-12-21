@@ -61,30 +61,8 @@ struct ScoreBar: Codable, Equatable, Sendable {
 struct ScoreBars: Codable, Equatable, Sendable {
     /// In time order and contiguous: each bar ends where the next starts; numbers go up by one.
     var bars: [ScoreBar]
-    /// False when the numbers the sheet prints are not known (a simplified sheet with repeats
-    /// folded: the engine maps only its own folding of every note): bars are drawn unnumbered.
-    var numbered = true
 
     static let empty = ScoreBars(bars: [])
-
-    init(bars: [ScoreBar], numbered: Bool = true) {
-        self.bars = bars
-        self.numbered = numbered
-    }
-
-    private enum CodingKeys: String, CodingKey { case bars, numbered }
-
-    init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        bars = try c.decode([ScoreBar].self, forKey: .bars)
-        numbered = try c.decodeIfPresent(Bool.self, forKey: .numbered) ?? true
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(bars, forKey: .bars)
-        if !numbered { try c.encode(false, forKey: .numbered) }
-    }
 
     var isEmpty: Bool { bars.isEmpty }
 
@@ -168,9 +146,8 @@ extension ScoreBars {
     }
 
     /// The measures of a rendition with repeats folded, in recording order: each bar played, with
-    /// the number the sheet prints and its pass, from the engine's repeat map of its folding of
-    /// every note (so `document` is a rendition of every note). Without a folding map the sheet is
-    /// the unfolded one.
+    /// the number the sheet prints and its pass, from the engine's repeat map of `document` itself
+    /// (`EngineLayout.repeatMap`). Without a folding map the sheet is the unfolded one.
     init(score: EngineScore, foldedDocument document: String, map: EngineScore.RepeatMap?) {
         guard let map, map.folded else {
             self.init(score: score, document: document)
@@ -252,7 +229,6 @@ extension ScoreBars {
             if let printed = bar.printed { add(UInt8(1)); add(Int64(printed)) }
             if let pass = bar.pass { add(UInt8(2)); add(Int64(pass)) }
         }
-        if !numbered { add(UInt8(3)) }
         return Data(hash.finalize())
     }
 }

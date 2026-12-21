@@ -1,12 +1,90 @@
 {
 "rows": [
 {
-"model": "model1",
+"model": "model1_long",
+"contract_key": "model1_long_beat_tracker:XS",
 "inputs": {
-"x": "4df6b397bcf89990331cf017d470da4c0e8ab6a22c403d4c88b2eeb65032e47c",
+"x": "dfc6767c302e78711015aa1faf73a366c1ad39fe549e433b1af98cffe3aa2130",
+"valid_mask": "4b2f4500726be14b6671202fb214ac79838dca0df83b3be81451b9eb0416e55d",
+"ev_feats": "001913fa111ae77eaa071a6409089f3fb3989de7bdf878c25768837cb41ceae9",
+"ev_times": "9f0329195c794f3f3cbd8e2fc5fb26035235fc74c2dc57900a909ebaf5d3359c",
+"ev_mask": "b3b83b77f68a61b0b08037151c5978f0886572ee568e67bed162de03b97678e5"
+},
+"outputs": {
+"event_logits": {
+"shape": [
+3072,
+3
+],
+"offset": 0,
+"count": 9216
+},
+"grouping_logits": {
+"shape": [
+1536,
+10
+],
+"offset": 9216,
+"count": 15360
+},
+"ibi_logits": {
+"shape": [
+3072,
+55
+],
+"offset": 24576,
+"count": 168960
+},
+"phase_sc": {
+"shape": [
+3072,
+2
+],
+"offset": 193536,
+"count": 6144
+},
+"subbeat_logits": {
+"shape": [
+3072
+],
+"offset": 199680,
+"count": 3072
+},
+"subframe": {
+"shape": [
+3072
+],
+"offset": 202752,
+"count": 3072
+},
+"ts_change_logits": {
+"shape": [
+1536
+],
+"offset": 205824,
+"count": 1536
+},
+"written_ts_logits": {
+"shape": [
+1536,
+18
+],
+"offset": 207360,
+"count": 27648
+}
+}
+},
+{
+"model": "model1",
+"contract_key": "model1_beat_tracker",
+"inputs": {
+"x": "417a3a06548e51e535dedff863e515b7dad833c9c554d008cb3907710a2b0e08",
 "valid_mask": "4fcbec4ade9b5fcfda8422bf0b5f41c5b79645bf5e47e7af4a947470a1822770",
-"x_global": "b66593876f762b3674a62e11692cc5870f2cf9719b06f4f56b03fc9d85f5a931",
-"global_mask": "21b4594cdab6b4c6dacf4cf1ff676185aacaa215a058691f5088802ed3cd27c1"
+"x_global": "772fd0f658bf65bce91978908bb419695eae297f12e96765e3d5de24f7b62428",
+"global_mask": "21b4594cdab6b4c6dacf4cf1ff676185aacaa215a058691f5088802ed3cd27c1",
+"ev_feats": "7888d88611e78f061e687a213669e83089e4d8bf61d798a85359c333bf2ff00b",
+"ev_times": "9735d37ddf18af3c7db2a85c986a7fd88580a2a36e0becb9627182529fc38ea2",
+"ev_mask": "b3d367cb30bb8c0ab6172aa01f321341d8483b5f0b15f3b2a295aa0806b61d37"
 },
 "outputs": {
 "event_logits": {
@@ -14,7 +92,7 @@
 1536,
 3
 ],
-"offset": 0,
+"offset": 235008,
 "count": 4608
 },
 "grouping_logits": {
@@ -22,44 +100,44 @@
 768,
 10
 ],
-"offset": 4608,
+"offset": 239616,
 "count": 7680
 },
 "ibi_logits": {
 "shape": [
 1536,
-49
+55
 ],
-"offset": 12288,
-"count": 75264
+"offset": 247296,
+"count": 84480
 },
 "phase_sc": {
 "shape": [
 1536,
 2
 ],
-"offset": 87552,
+"offset": 331776,
 "count": 3072
 },
 "subbeat_logits": {
 "shape": [
 1536
 ],
-"offset": 90624,
+"offset": 334848,
 "count": 1536
 },
 "subframe": {
 "shape": [
 1536
 ],
-"offset": 92160,
+"offset": 336384,
 "count": 1536
 },
 "ts_change_logits": {
 "shape": [
 768
 ],
-"offset": 93696,
+"offset": 337920,
 "count": 768
 },
 "written_ts_logits": {
@@ -67,18 +145,22 @@
 768,
 18
 ],
-"offset": 94464,
+"offset": 338688,
 "count": 13824
 }
 }
 },
 {
 "model": "model1",
+"contract_key": "model1_beat_tracker",
 "inputs": {
-"x": "340ed8f1755879c70ac7b0ade04fe195771cf45611a9f8e7126d3a540da34c5a",
+"x": "68d8951d4e456da8311d89d7cd6eb67dc094d28c96f5fb0babc265e9358f71d7",
 "valid_mask": "fed2c526267f8e70cadfb7f2c79ed9687f6ce137e267ad520808cf5317d7d659",
-"x_global": "fcf7d7b3666dc8d8eec0ae36058b88fd0ce63bd86c21f6f0e647796387241fae",
-"global_mask": "42abe95175bdf371cc3d301640fab79606bea3fe6269ebc03e55adddbf34958c"
+"x_global": "3213df83983a23dc04a2b045f0c4a7dbc163366db5fbcb617c2f603e206afac4",
+"global_mask": "42abe95175bdf371cc3d301640fab79606bea3fe6269ebc03e55adddbf34958c",
+"ev_feats": "0f20c1cfb23182e4cbffdb849e34fa9b18459583dd29623decc4f83d0fc2c5e6",
+"ev_times": "01948cd5b9cd030ceb8aa4cab70e488cde8bf5216ec1a142fc7a1fd189b4b72a",
+"ev_mask": "06cbf8de09fe756dc8396733657a97ab7cc1acddaae1b21ae139be83dc584a48"
 },
 "outputs": {
 "event_logits": {
@@ -86,7 +168,7 @@
 1536,
 3
 ],
-"offset": 108288,
+"offset": 352512,
 "count": 4608
 },
 "grouping_logits": {
@@ -94,44 +176,44 @@
 768,
 10
 ],
-"offset": 112896,
+"offset": 357120,
 "count": 7680
 },
 "ibi_logits": {
 "shape": [
 1536,
-49
+55
 ],
-"offset": 120576,
-"count": 75264
+"offset": 364800,
+"count": 84480
 },
 "phase_sc": {
 "shape": [
 1536,
 2
 ],
-"offset": 195840,
+"offset": 449280,
 "count": 3072
 },
 "subbeat_logits": {
 "shape": [
 1536
 ],
-"offset": 198912,
+"offset": 452352,
 "count": 1536
 },
 "subframe": {
 "shape": [
 1536
 ],
-"offset": 200448,
+"offset": 453888,
 "count": 1536
 },
 "ts_change_logits": {
 "shape": [
 768
 ],
-"offset": 201984,
+"offset": 455424,
 "count": 768
 },
 "written_ts_logits": {
@@ -139,23 +221,24 @@
 768,
 18
 ],
-"offset": 202752,
+"offset": 456192,
 "count": 13824
 }
 }
 },
 {
 "model": "beat_metre",
+"contract_key": "beat_metre_transformer",
 "inputs": {
-"x_beats": "6ec97e12c40e2437336726a6ba9f5e19944fe9f42312af76c646bdc086c43072",
-"valid_mask": "20208258d7d7eac7aa3311d7891aff14ec11099fb647bb25a367cfccd1981f38"
+"x_beats": "0b3884afa207705f908686ad36bff91d5e56497862f583f955a1bc4fc46bb7dd",
+"valid_mask": "d2a393ad18567c2e55924e7bada87d4604b03a3cada577e30c8b416cc931fc06"
 },
 "outputs": {
 "downbeat_logits": {
 "shape": [
 1024
 ],
-"offset": 216576,
+"offset": 470016,
 "count": 1024
 },
 "grouping_logits": {
@@ -163,7 +246,7 @@
 1024,
 10
 ],
-"offset": 217600,
+"offset": 471040,
 "count": 10240
 },
 "octave_logits": {
@@ -171,7 +254,7 @@
 1024,
 3
 ],
-"offset": 227840,
+"offset": 481280,
 "count": 3072
 },
 "written_ts_logits": {
@@ -179,15 +262,57 @@
 1024,
 18
 ],
-"offset": 230912,
+"offset": 484352,
+"count": 18432
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "30ad1e2577f65009817fa40d0c6c200ba75d9c18cbb263655c8dd5e1a0728788",
+"valid_mask": "d2a393ad18567c2e55924e7bada87d4604b03a3cada577e30c8b416cc931fc06"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 502784,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 503808,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 514048,
+"count": 3072
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 517120,
 "count": 18432
 }
 }
 },
 {
 "model": "model2_pass1",
+"contract_key": "model2_pass1",
 "inputs": {
-"x": "d4363efcf09bcd712f0f22f2fdc2bc96802263fb10ce721215a2bc7778a9bfac",
+"x": "b66b1880eecca09f68b8571367466a510c7819fc6204c4a000d1193e3f77c249",
 "valid_mask": "bac15bcd716372cf510b56f0f299ef6f28b00d50ecaddadc63aace849f7bd383"
 },
 "outputs": {
@@ -196,14 +321,14 @@
 512,
 29
 ],
-"offset": 249344,
+"offset": 535552,
 "count": 14848
 },
 "scale_logits": {
 "shape": [
 3
 ],
-"offset": 264192,
+"offset": 550400,
 "count": 3
 },
 "staff_logits": {
@@ -211,15 +336,16 @@
 512,
 2
 ],
-"offset": 264195,
+"offset": 550403,
 "count": 1024
 }
 }
 },
 {
 "model": "model2_pass2",
+"contract_key": "model2_pass2",
 "inputs": {
-"x": "4fcc64a1bb8f01396e2e1f8936ab7ff19ccb98e8b10fe7beb807f9796eeedaeb",
+"x": "e9def2f675d3c0678822aa9badf6f0f605586b5f54c62ba3d833a135e278c6c1",
 "valid_mask": "bac15bcd716372cf510b56f0f299ef6f28b00d50ecaddadc63aace849f7bd383"
 },
 "outputs": {
@@ -227,7 +353,7 @@
 "shape": [
 512
 ],
-"offset": 265219,
+"offset": 551427,
 "count": 512
 },
 "duration_logits": {
@@ -235,15 +361,23 @@
 512,
 25
 ],
-"offset": 265731,
+"offset": 551939,
 "count": 12800
+},
+"ottava_logits": {
+"shape": [
+512,
+3
+],
+"offset": 564739,
+"count": 1536
 },
 "spelling_logits": {
 "shape": [
 512,
 7
 ],
-"offset": 278531,
+"offset": 566275,
 "count": 3584
 },
 "voice_logits": {
@@ -251,8 +385,90 @@
 512,
 514
 ],
-"offset": 282115,
+"offset": 569859,
 "count": 263168
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "8f37b1f3654e79d833bd9cbd0b9ba329ba3d39e6f5cb1df284044c212eb44fa4",
+"valid_mask": "4fc3a0c194916a8f9e6d1bbb7e3307d16399b3d4e55aff3915f489d97fc5333d"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 833027,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 834051,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 844291,
+"count": 3072
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 847363,
+"count": 18432
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "c8fde7c9b054cec3c28e1d7341106c4633811e148bbcfb4bc96847d3a91dd538",
+"valid_mask": "4fc3a0c194916a8f9e6d1bbb7e3307d16399b3d4e55aff3915f489d97fc5333d"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 865795,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 866819,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 877059,
+"count": 3072
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 880131,
+"count": 18432
 }
 }
 }

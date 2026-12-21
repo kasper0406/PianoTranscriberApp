@@ -1,120 +1,80 @@
 {
   "schema_version": 2,
   "engine_abi": 1,
-  "model_bundle_id": "v0.5.0",
-  "model_version": "v0.5.0",
-  "offset_semantics": 0.0,
+  "model_bundle_id": "v1.0.0",
   "feature_schema": {
-    "model1_input_dim": 284,
-    "beat_metre_feature_dim": 96,
+    "model1_input_dim": 290,
+    "model1_global_dim": 70,
+    "model1_ibi_bins": 55,
+    "model1_event_dim": 48,
+    "model1_event_tokens": 512,
+    "beat_metre_feature_dim": 138,
     "model2_pass1_dim": 64,
-    "model2_pass2_extra_dim": 20
-  },
-  "model1": {
-    "event_calib": {
-      "event_temp": 1.0,
-      "event_bias": [
-        0.0,
-        0.4,
-        0.2
-      ]
-    },
-    "prior_logit_offsets": {},
-    "reconciler_config": {
-      "max_candidates_per_5min": 2500,
-      "candidate_block_size": 4,
-      "beam_width": 32,
-      "ibi_weight": 0.65,
-      "grouping_weight": 0.8,
-      "huber_weight": 0.5,
-      "huber_delta_bins": 1.5,
-      "fermata_cost": 4.5,
-      "metre_change_cost": 60.0,
-      "written_ts_change_cost": 18.0,
-      "event_logodds_scale": 1.0,
-      "downbeat_bonus": 0.0,
-      "phase_weight": 0.8,
-      "phase_resync_cost": 9.0,
-      "tempo_band_min_bin": 0,
-      "tempo_band_max_bin": 48,
-      "global_phase_align": true,
-      "max_ibi_delta_bins": 5,
-      "rubato_extra_cost": 1.0,
-      "subbeat_weight": 0.35,
-      "duration_normalize": false,
-      "missed_beat_weight": 0.5,
-      "anchor_tempo": true,
-      "anchor_max_drift_bins": 1,
-      "anchor_barline_drift_bins": 2
-    }
-  },
-  "reconciler": {
-    "max_candidates_per_5min": 2500,
-    "candidate_block_size": 4,
-    "beam_width": 32,
-    "ibi_weight": 0.65,
-    "grouping_weight": 0.8,
-    "huber_weight": 0.5,
-    "huber_delta_bins": 1.5,
-    "fermata_cost": 4.5,
-    "metre_change_cost": 60.0,
-    "written_ts_change_cost": 18.0,
-    "event_logodds_scale": 1.0,
-    "downbeat_bonus": 0.0,
-    "phase_weight": 0.8,
-    "phase_resync_cost": 9.0,
-    "tempo_band_min_bin": 0,
-    "tempo_band_max_bin": 48,
-    "global_phase_align": true,
-    "max_ibi_delta_bins": 5,
-    "rubato_extra_cost": 1.0,
-    "subbeat_weight": 0.35,
-    "duration_normalize": false,
-    "missed_beat_weight": 0.5,
-    "anchor_tempo": true,
-    "anchor_max_drift_bins": 1,
-    "anchor_barline_drift_bins": 2
-  },
-  "beat_metre_refiner": {
-    "metre_change_cost": 120.0,
-    "boundary_bonus": 10.0,
-    "min_dwell_bars": 6,
-    "strong_boundary_thresh": 0.25,
-    "written_ts_change_cost": 65.0,
-    "written_ts_min_dwell_bars": 6,
-    "grouping_weight": 1.0,
-    "downbeat_weight": 1.2,
-    "bm_wts_weight": 0.75,
-    "wts_rel_weight": 0.5,
-    "joint_wts_change_frac": 0.25,
-    "incomplete_bar_switch_cost": 9.0,
-    "local_boundary_max_shift_bars": 2
-  },
-  "rerank": {
-    "dp_weight": 1.0,
-    "beat_metre_weight": 1.0,
-    "onset_nll_weight": 0.35,
-    "fallback_weight": 2.0,
-    "extreme_subdiv_weight": 1.0,
-    "scale_mismatch_weight": 1.5,
-    "written_ts_prior_weight": 0.35,
-    "max_windows": 2,
-    "window_notes": 512,
-    "normalize_dp_scores": true,
-    "enable_disputed_windowing": true,
-    "disputed_window_min_notes": 48,
-    "disputed_window_weight": 0.35
-  },
-  "ottava": {
-    "neural_weight": 0.75,
-    "neural_weight_8va": 0.75,
-    "neural_weight_8vb": 1.25,
-    "cost_8va": 1.15,
-    "cost_8vb": 1.65,
-    "bias_8va": 0.0,
-    "bias_8vb": 0.0
+    "model2_pass2_extra_dim": 38
   },
   "models": {
+    "beat_metre_transformer": {
+      "file": "beat_metre_transformer.mlir",
+      "mlir_file": "beat_metre_transformer.mlir",
+      "coreml_package": "MidiToScore_BeatMetre.mlpackage",
+      "compute_precision": "fp32",
+      "input_names": [
+        "x_beats",
+        "valid_mask"
+      ],
+      "output_names": [
+        "downbeat_logits",
+        "grouping_logits",
+        "octave_logits",
+        "written_ts_logits"
+      ],
+      "input_shapes": {
+        "x_beats": [
+          1,
+          1024,
+          138
+        ],
+        "valid_mask": [
+          1,
+          1024
+        ]
+      },
+      "output_shapes": {
+        "downbeat_logits": [
+          1,
+          1024
+        ],
+        "grouping_logits": [
+          1,
+          1024,
+          10
+        ],
+        "octave_logits": [
+          1,
+          1024,
+          3
+        ],
+        "written_ts_logits": [
+          1,
+          1024,
+          18
+        ]
+      },
+      "dtypes": {
+        "x_beats": "float32",
+        "valid_mask": "float32",
+        "downbeat_logits": "float32",
+        "grouping_logits": "float32",
+        "octave_logits": "float32",
+        "written_ts_logits": "float32"
+      },
+      "member_names": [
+        "bm_v9b_conv",
+        "bm_v7c_conv",
+        "bm_v7_rich"
+      ],
+      "checkpoint_step": null
+    },
     "model1_beat_tracker": {
       "file": "model1_beat_tracker.mlir",
       "mlir_file": "model1_beat_tracker.mlir",
@@ -124,7 +84,10 @@
         "x",
         "valid_mask",
         "x_global",
-        "global_mask"
+        "global_mask",
+        "ev_feats",
+        "ev_times",
+        "ev_mask"
       ],
       "output_names": [
         "event_logits",
@@ -140,7 +103,7 @@
         "x": [
           1,
           1536,
-          284
+          290
         ],
         "valid_mask": [
           1,
@@ -149,11 +112,24 @@
         "x_global": [
           1,
           192,
-          64
+          70
         ],
         "global_mask": [
           1,
           192
+        ],
+        "ev_feats": [
+          1,
+          512,
+          48
+        ],
+        "ev_times": [
+          1,
+          512
+        ],
+        "ev_mask": [
+          1,
+          512
         ]
       },
       "output_shapes": {
@@ -170,7 +146,7 @@
         "ibi_logits": [
           1,
           1536,
-          49
+          55
         ],
         "phase_sc": [
           1,
@@ -200,6 +176,9 @@
         "valid_mask": "float32",
         "x_global": "float32",
         "global_mask": "float32",
+        "ev_feats": "float32",
+        "ev_times": "float32",
+        "ev_mask": "float32",
         "event_logits": "float32",
         "grouping_logits": "float32",
         "ibi_logits": "float32",
@@ -209,28 +188,422 @@
         "ts_change_logits": "float32",
         "written_ts_logits": "float32"
       },
-      "x_shape": [
-        1,
-        1536,
-        284
-      ],
-      "mask_shape": [
-        1,
-        1536
-      ],
-      "x_global_shape": [
-        1,
-        192,
-        64
-      ],
-      "global_mask_shape": [
-        1,
-        192
-      ],
       "frame_rate_hz": 50.0,
       "frame_hop_sec": 0.02,
       "stride": 2,
-      "checkpoint_step": 16000
+      "checkpoint_step": 15000
+    },
+    "model1_long_beat_tracker:L": {
+      "file": "model1_long_L.mlir",
+      "mlir_file": "model1_long_L.mlir",
+      "coreml_package": "MidiToScore_BeatTrackerLong.mlpackage",
+      "compute_precision": "fp16",
+      "input_names": [
+        "x",
+        "valid_mask",
+        "ev_feats",
+        "ev_times",
+        "ev_mask"
+      ],
+      "output_names": [
+        "event_logits",
+        "grouping_logits",
+        "ibi_logits",
+        "phase_sc",
+        "subbeat_logits",
+        "subframe",
+        "ts_change_logits",
+        "written_ts_logits"
+      ],
+      "input_shapes": {
+        "x": [
+          1,
+          20480,
+          290
+        ],
+        "valid_mask": [
+          1,
+          20480
+        ],
+        "ev_feats": [
+          1,
+          4096,
+          48
+        ],
+        "ev_times": [
+          1,
+          4096
+        ],
+        "ev_mask": [
+          1,
+          4096
+        ]
+      },
+      "output_shapes": {
+        "event_logits": [
+          1,
+          20480,
+          3
+        ],
+        "grouping_logits": [
+          1,
+          10240,
+          10
+        ],
+        "ibi_logits": [
+          1,
+          20480,
+          55
+        ],
+        "phase_sc": [
+          1,
+          20480,
+          2
+        ],
+        "subbeat_logits": [
+          1,
+          20480
+        ],
+        "subframe": [
+          1,
+          20480
+        ],
+        "ts_change_logits": [
+          1,
+          10240
+        ],
+        "written_ts_logits": [
+          1,
+          10240,
+          18
+        ]
+      },
+      "dtypes": {
+        "x": "float32",
+        "valid_mask": "float32",
+        "ev_feats": "float32",
+        "ev_times": "float32",
+        "ev_mask": "float32",
+        "event_logits": "float32",
+        "grouping_logits": "float32",
+        "ibi_logits": "float32",
+        "phase_sc": "float32",
+        "subbeat_logits": "float32",
+        "subframe": "float32",
+        "ts_change_logits": "float32",
+        "written_ts_logits": "float32"
+      },
+      "rope_extrap": "yarn",
+      "checkpoint_step": 8000
+    },
+    "model1_long_beat_tracker:M": {
+      "file": "model1_long_M.mlir",
+      "mlir_file": "model1_long_M.mlir",
+      "coreml_package": "MidiToScore_BeatTrackerLong.mlpackage",
+      "compute_precision": "fp16",
+      "input_names": [
+        "x",
+        "valid_mask",
+        "ev_feats",
+        "ev_times",
+        "ev_mask"
+      ],
+      "output_names": [
+        "event_logits",
+        "grouping_logits",
+        "ibi_logits",
+        "phase_sc",
+        "subbeat_logits",
+        "subframe",
+        "ts_change_logits",
+        "written_ts_logits"
+      ],
+      "input_shapes": {
+        "x": [
+          1,
+          12288,
+          290
+        ],
+        "valid_mask": [
+          1,
+          12288
+        ],
+        "ev_feats": [
+          1,
+          3072,
+          48
+        ],
+        "ev_times": [
+          1,
+          3072
+        ],
+        "ev_mask": [
+          1,
+          3072
+        ]
+      },
+      "output_shapes": {
+        "event_logits": [
+          1,
+          12288,
+          3
+        ],
+        "grouping_logits": [
+          1,
+          6144,
+          10
+        ],
+        "ibi_logits": [
+          1,
+          12288,
+          55
+        ],
+        "phase_sc": [
+          1,
+          12288,
+          2
+        ],
+        "subbeat_logits": [
+          1,
+          12288
+        ],
+        "subframe": [
+          1,
+          12288
+        ],
+        "ts_change_logits": [
+          1,
+          6144
+        ],
+        "written_ts_logits": [
+          1,
+          6144,
+          18
+        ]
+      },
+      "dtypes": {
+        "x": "float32",
+        "valid_mask": "float32",
+        "ev_feats": "float32",
+        "ev_times": "float32",
+        "ev_mask": "float32",
+        "event_logits": "float32",
+        "grouping_logits": "float32",
+        "ibi_logits": "float32",
+        "phase_sc": "float32",
+        "subbeat_logits": "float32",
+        "subframe": "float32",
+        "ts_change_logits": "float32",
+        "written_ts_logits": "float32"
+      },
+      "rope_extrap": "yarn",
+      "checkpoint_step": 8000
+    },
+    "model1_long_beat_tracker:S": {
+      "file": "model1_long_S.mlir",
+      "mlir_file": "model1_long_S.mlir",
+      "coreml_package": "MidiToScore_BeatTrackerLong.mlpackage",
+      "compute_precision": "fp16",
+      "input_names": [
+        "x",
+        "valid_mask",
+        "ev_feats",
+        "ev_times",
+        "ev_mask"
+      ],
+      "output_names": [
+        "event_logits",
+        "grouping_logits",
+        "ibi_logits",
+        "phase_sc",
+        "subbeat_logits",
+        "subframe",
+        "ts_change_logits",
+        "written_ts_logits"
+      ],
+      "input_shapes": {
+        "x": [
+          1,
+          6144,
+          290
+        ],
+        "valid_mask": [
+          1,
+          6144
+        ],
+        "ev_feats": [
+          1,
+          1536,
+          48
+        ],
+        "ev_times": [
+          1,
+          1536
+        ],
+        "ev_mask": [
+          1,
+          1536
+        ]
+      },
+      "output_shapes": {
+        "event_logits": [
+          1,
+          6144,
+          3
+        ],
+        "grouping_logits": [
+          1,
+          3072,
+          10
+        ],
+        "ibi_logits": [
+          1,
+          6144,
+          55
+        ],
+        "phase_sc": [
+          1,
+          6144,
+          2
+        ],
+        "subbeat_logits": [
+          1,
+          6144
+        ],
+        "subframe": [
+          1,
+          6144
+        ],
+        "ts_change_logits": [
+          1,
+          3072
+        ],
+        "written_ts_logits": [
+          1,
+          3072,
+          18
+        ]
+      },
+      "dtypes": {
+        "x": "float32",
+        "valid_mask": "float32",
+        "ev_feats": "float32",
+        "ev_times": "float32",
+        "ev_mask": "float32",
+        "event_logits": "float32",
+        "grouping_logits": "float32",
+        "ibi_logits": "float32",
+        "phase_sc": "float32",
+        "subbeat_logits": "float32",
+        "subframe": "float32",
+        "ts_change_logits": "float32",
+        "written_ts_logits": "float32"
+      },
+      "rope_extrap": "yarn",
+      "checkpoint_step": 8000
+    },
+    "model1_long_beat_tracker:XS": {
+      "file": "model1_long_XS.mlir",
+      "mlir_file": "model1_long_XS.mlir",
+      "coreml_package": "MidiToScore_BeatTrackerLong.mlpackage",
+      "compute_precision": "fp16",
+      "input_names": [
+        "x",
+        "valid_mask",
+        "ev_feats",
+        "ev_times",
+        "ev_mask"
+      ],
+      "output_names": [
+        "event_logits",
+        "grouping_logits",
+        "ibi_logits",
+        "phase_sc",
+        "subbeat_logits",
+        "subframe",
+        "ts_change_logits",
+        "written_ts_logits"
+      ],
+      "input_shapes": {
+        "x": [
+          1,
+          3072,
+          290
+        ],
+        "valid_mask": [
+          1,
+          3072
+        ],
+        "ev_feats": [
+          1,
+          1024,
+          48
+        ],
+        "ev_times": [
+          1,
+          1024
+        ],
+        "ev_mask": [
+          1,
+          1024
+        ]
+      },
+      "output_shapes": {
+        "event_logits": [
+          1,
+          3072,
+          3
+        ],
+        "grouping_logits": [
+          1,
+          1536,
+          10
+        ],
+        "ibi_logits": [
+          1,
+          3072,
+          55
+        ],
+        "phase_sc": [
+          1,
+          3072,
+          2
+        ],
+        "subbeat_logits": [
+          1,
+          3072
+        ],
+        "subframe": [
+          1,
+          3072
+        ],
+        "ts_change_logits": [
+          1,
+          1536
+        ],
+        "written_ts_logits": [
+          1,
+          1536,
+          18
+        ]
+      },
+      "dtypes": {
+        "x": "float32",
+        "valid_mask": "float32",
+        "ev_feats": "float32",
+        "ev_times": "float32",
+        "ev_mask": "float32",
+        "event_logits": "float32",
+        "grouping_logits": "float32",
+        "ibi_logits": "float32",
+        "phase_sc": "float32",
+        "subbeat_logits": "float32",
+        "subframe": "float32",
+        "ts_change_logits": "float32",
+        "written_ts_logits": "float32"
+      },
+      "rope_extrap": "yarn",
+      "checkpoint_step": 8000
     },
     "model2_pass1": {
       "file": "model2_pass1.mlir",
@@ -280,17 +653,7 @@
         "scale_logits": "float32",
         "staff_logits": "float32"
       },
-      "x_shape": [
-        1,
-        512,
-        64
-      ],
-      "mask_shape": [
-        1,
-        512
-      ],
-      "returns_hidden": false,
-      "hidden_shape": null
+      "returns_hidden": false
     },
     "model2_pass2": {
       "file": "model2_pass2.mlir",
@@ -304,6 +667,7 @@
       "output_names": [
         "duration_log_q",
         "duration_logits",
+        "ottava_logits",
         "spelling_logits",
         "voice_logits"
       ],
@@ -311,7 +675,7 @@
         "x": [
           1,
           512,
-          84
+          102
         ],
         "valid_mask": [
           1,
@@ -337,6 +701,11 @@
           1,
           512,
           514
+        ],
+        "ottava_logits": [
+          1,
+          512,
+          3
         ]
       },
       "dtypes": {
@@ -344,92 +713,136 @@
         "valid_mask": "float32",
         "duration_log_q": "float32",
         "duration_logits": "float32",
+        "ottava_logits": "float32",
         "spelling_logits": "float32",
         "voice_logits": "float32"
       },
-      "x_shape": [
-        1,
-        512,
-        84
-      ],
-      "mask_shape": [
-        1,
-        512
-      ],
       "shared_encoder": false,
       "full_window_voice_pointer": true,
-      "enable_ottava_head": false,
-      "pass2_extra_dim": 20,
-      "use_voice_rel_bias": false,
-      "ottava_logits_dim": 0,
+      "enable_ottava_head": true,
+      "pass2_extra_dim": 38,
+      "use_voice_rel_bias": true,
+      "ottava_logits_dim": 3,
       "voice_logits_dim": 514,
-      "checkpoint_step": 1000
-    },
-    "beat_metre_transformer": {
-      "file": "beat_metre_transformer.mlir",
-      "mlir_file": "beat_metre_transformer.mlir",
-      "coreml_package": "MidiToScore_BeatMetre.mlpackage",
-      "compute_precision": "fp32",
-      "input_names": [
-        "x_beats",
-        "valid_mask"
-      ],
-      "output_names": [
-        "downbeat_logits",
-        "grouping_logits",
-        "octave_logits",
-        "written_ts_logits"
-      ],
-      "input_shapes": {
-        "x_beats": [
-          1,
-          1024,
-          96
-        ],
-        "valid_mask": [
-          1,
-          1024
-        ]
-      },
-      "output_shapes": {
-        "downbeat_logits": [
-          1,
-          1024
-        ],
-        "grouping_logits": [
-          1,
-          1024,
-          10
-        ],
-        "octave_logits": [
-          1,
-          1024,
-          3
-        ],
-        "written_ts_logits": [
-          1,
-          1024,
-          18
-        ]
-      },
-      "dtypes": {
-        "x_beats": "float32",
-        "valid_mask": "float32",
-        "downbeat_logits": "float32",
-        "grouping_logits": "float32",
-        "octave_logits": "float32",
-        "written_ts_logits": "float32"
-      },
-      "x_shape": [
-        1,
-        1024,
-        96
-      ],
-      "mask_shape": [
-        1,
-        1024
-      ],
-      "checkpoint_step": 5000
+      "checkpoint_step": null
     }
-  }
+  },
+  "model1": {
+    "event_calib": {
+      "event_temp": 1.0,
+      "event_bias": [
+        0.0,
+        0.4,
+        0.2
+      ]
+    },
+    "prior_logit_offsets": {},
+    "model1_long_enabled": true,
+    "long_blend_weight": 0.4,
+    "auto_slow_tail_prob_thresh": 0.4,
+    "cluster_gap_sec": 0.03,
+    "model1_long_buckets": [
+      {
+        "name": "XS",
+        "window_frames": 3072,
+        "max_events": 1024,
+        "hop_frames": 1536,
+        "contract_key": "model1_long_beat_tracker:XS"
+      },
+      {
+        "name": "S",
+        "window_frames": 6144,
+        "max_events": 1536,
+        "hop_frames": 3072,
+        "contract_key": "model1_long_beat_tracker:S"
+      },
+      {
+        "name": "M",
+        "window_frames": 12288,
+        "max_events": 3072,
+        "hop_frames": 6144,
+        "contract_key": "model1_long_beat_tracker:M"
+      },
+      {
+        "name": "L",
+        "window_frames": 20480,
+        "max_events": 4096,
+        "hop_frames": 10240,
+        "contract_key": "model1_long_beat_tracker:L"
+      }
+    ]
+  },
+  "beat_metre": {
+    "nom1_blend_weight": 0.35
+  },
+  "reconciler": {
+    "max_candidates_per_5min": 2500,
+    "candidate_block_size": 4,
+    "beam_width": 32,
+    "ibi_weight": 0.65,
+    "grouping_weight": 0.8,
+    "huber_weight": 0.5,
+    "huber_delta_bins": 1.5,
+    "fermata_cost": 4.5,
+    "metre_change_cost": 60.0,
+    "written_ts_change_cost": 18.0,
+    "event_logodds_scale": 1.0,
+    "downbeat_bonus": 0.0,
+    "phase_weight": 0.8,
+    "phase_resync_cost": 9.0,
+    "tempo_band_min_bin": 0,
+    "tempo_band_max_bin": 48,
+    "global_phase_align": true,
+    "max_ibi_delta_bins": 5,
+    "rubato_extra_cost": 1.0,
+    "subbeat_weight": 0.35,
+    "duration_normalize": false,
+    "missed_beat_weight": 0.5,
+    "anchor_tempo": true,
+    "anchor_max_drift_bins": 1,
+    "anchor_barline_drift_bins": 2
+  },
+  "beat_metre_refiner": {
+    "metre_change_cost": 120.0,
+    "boundary_bonus": 10.0,
+    "min_dwell_bars": 6,
+    "strong_boundary_thresh": 0.25,
+    "written_ts_change_cost": 65.0,
+    "written_ts_min_dwell_bars": 6,
+    "grouping_weight": 1.0,
+    "downbeat_weight": 1.2,
+    "bm_wts_weight": 0.75,
+    "wts_rel_weight": 0.5,
+    "joint_wts_change_frac": 0.25,
+    "incomplete_bar_switch_cost": 9.0,
+    "local_boundary_max_shift_bars": 2,
+    "bar_phase_resync_cost": 28.0,
+    "bar_phase_resync_min_dwell_bars": 6
+  },
+  "rerank": {
+    "dp_weight": 1.0,
+    "beat_metre_weight": 1.0,
+    "onset_nll_weight": 0.35,
+    "fallback_weight": 2.0,
+    "extreme_subdiv_weight": 1.0,
+    "scale_mismatch_weight": 1.5,
+    "written_ts_prior_weight": 0.35,
+    "max_windows": 2,
+    "window_notes": 512,
+    "normalize_dp_scores": true,
+    "enable_disputed_windowing": true,
+    "disputed_window_min_notes": 48,
+    "disputed_window_weight": 0.35
+  },
+  "ottava": {
+    "neural_weight": 0.75,
+    "neural_weight_8va": 0.75,
+    "neural_weight_8vb": 1.25,
+    "cost_8va": 1.15,
+    "cost_8vb": 1.65,
+    "bias_8va": 0.0,
+    "bias_8vb": 0.0
+  },
+  "offset_semantics": 0.0,
+  "model_version": "v1.0.0"
 }

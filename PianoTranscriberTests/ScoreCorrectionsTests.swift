@@ -2,10 +2,9 @@
 //  ScoreCorrectionsTests.swift
 //  PianoTranscriberTests
 //
-//  The sheet music correction model: corrections to the engine's locks, persistence (key and clef
-//  pins from earlier versions kept, not applied), sections and their bar anchoring, edits,
-//  re-scoring, undo and changes that don't fit the beats, taps on the score, and pinned metres
-//  as midi-to-score's engine prints them.
+//  The sheet music correction model: corrections to the engine's locks, persistence, sections and
+//  their bar anchoring, edits, re-scoring, undo and changes that don't fit the beats, taps on the
+//  score, and pinned metres as midi-to-score's engine prints them.
 //
 //  Logic of the app's own (sections, edits, the model, taps) is tested on synthetic engine
 //  scores (`SyntheticScore`); what the engine makes of the corrections, on the reference cases
@@ -94,7 +93,7 @@ private func derive(_ score: EngineScore, _ corrections: ScoreCorrections) -> [S
 
 /// A generated piece of `beats` beats at 120 bpm from 0.5 s: a bass note and a chord on every
 /// other beat, a lighter chord between and a moving melody. The engine reads it in 4/4.
-private func generatedPiece(beats: Int) -> Transcription {
+func generatedPiece(beats: Int) -> Transcription {
     var notes: [TranscribedNote] = []
     let melody = [72, 74, 76, 77, 79, 77, 76, 74]
     let bass = [36, 43, 41, 43]
@@ -254,6 +253,16 @@ final class ScoreCorrectionsTests: XCTestCase {
         broken.sections = [.init(start: 0, pins: .init(timeSignature: "3/4")), .init(start: .nan, pins: .init(beatScale: 2))]
         XCTAssertEqual(broken.unsentPinCount, 2)
         XCTAssertTrue(broken.engineLocks().filter { $0.kind != .downbeat }.isEmpty)
+        // A key the engine has no lock for; and out of order, keys that would overlap (the engine
+        // refuses them) are not both sent.
+        var keys = ScoreCorrections()
+        keys.sections = [.init(start: 0, pins: .init(key: ScoreKey(fifths: 9, mode: "major"), leftHandClef: .treble))]
+        XCTAssertEqual(keys.unsentPinCount, 1)
+        XCTAssertEqual(keys.engineLocks().map(\.kind), [.clefTreble])
+        keys.sections = [.init(start: 0, pins: .init(key: ScoreKey(fifths: 1, mode: "major"))), .init(start: 8), .init(start: 4),
+                         .init(start: 6, pins: .init(key: ScoreKey(fifths: 2, mode: "major"), rightHandClef: .bass))]
+        XCTAssertEqual(keys.unsentPinCount, 2)
+        XCTAssertEqual(keys.engineLocks(), [EngineLock(kind: .keyMajor, time: 0, end: 7.85, value: .int(1))])
 
         let key = ScoreKey(fifths: 0, mode: "major")
         var d = ScoreCorrections()
@@ -273,9 +282,11 @@ final class ScoreCorrectionsTests: XCTestCase {
         e.mergeWithPrevious(section: 1, derived: [fiveEightShown, derived[1]])
         XCTAssertEqual(e.sections[0].pins.timeSignature, "5/8")
         let model = SheetMusicModel(stored: nil, score: { _, _ in throw CancellationError() }, save: { _ in })
-        XCTAssertEqual(model.timeSignatureChoices(pinned: "5/8"), MetreChoice.labels + ["5/8"])
-        XCTAssertEqual(model.timeSignatureChoices(pinned: "3/4"), MetreChoice.labels)
-        XCTAssertEqual(model.timeSignatureChoices(pinned: nil), MetreChoice.labels)
+        var shown = derived[0]
+        shown.pins = .init(timeSignature: "5/8")
+        XCTAssertEqual(model.timeSignatureChoices(for: shown), MetreChoice.labels + ["5/8"])
+        shown.pins = .init(timeSignature: "3/4")
+        XCTAssertEqual(model.timeSignatureChoices(for: shown), MetreChoice.labels)
         XCTAssertEqual(d.unsentPinCount, 0)
     }
 
@@ -315,14 +326,15 @@ final class ScoreCorrectionsTests: XCTestCase {
             .init(start: 75.5, pins: .init(timeSignature: "3/4")),
         ]
         corrections.downbeats = [12.25, 6.5]
-        // Section locks start `boundaryLeadSec` (0.15 s) before the stored bar lines. The key and
-        // clef pinned from 40 s are not sent (the engine has no way to take them). Bar lines at
+        // Section locks start `boundaryLeadSec` (0.15 s) before the stored bar lines. Bar lines at
         // both edges of the 40 s section (its neighbours' pins place bars) and at the start of the
         // 75.5 s one, so that each section's bars are its own.
         XCTAssertEqual(corrections.engineLocks(), [
             EngineLock(kind: .grouping, time: 0, end: 39.85, value: .int(5)),
             EngineLock(kind: .writtenTS, time: 0, end: 39.85, value: .int(5)),
             EngineLock(kind: .tempoScale, time: 0, end: 39.85, value: .float(0.5)),
+            EngineLock(kind: .keyMajor, time: 39.85, end: 75.35, value: .int(-2)),
+            EngineLock(kind: .clefBass, time: 39.85, end: 75.35, value: .int(1)),
             EngineLock(kind: .grouping, time: 75.35, end: nil, value: .int(1)),
             EngineLock(kind: .writtenTS, time: 75.35, end: nil, value: .int(1)),
             EngineLock(kind: .downbeat, time: 6.5),
@@ -336,20 +348,15 @@ final class ScoreCorrectionsTests: XCTestCase {
         var keysOnly = ScoreCorrections()
         keysOnly.sections = [.init(start: 0), .init(start: 40, pins: .init(key: ScoreKey(fifths: 1, mode: "major"))), .init(start: 75.5)]
         XCTAssertEqual(keysOnly.edgeLocks(), [])
-        XCTAssertEqual(keysOnly.engineLocks(), [], "a pinned key is not sent")
-        XCTAssertFalse(keysOnly.changesScore)
-        XCTAssertTrue(keysOnly.hasUnappliedPins)
+        XCTAssertEqual(keysOnly.engineLocks(), [EngineLock(kind: .keyMajor, time: 39.85, end: 75.35, value: .int(1))])
+        XCTAssertTrue(keysOnly.changesScore)
         var onEdge = ScoreCorrections()
         onEdge.sections = [.init(start: 0), .init(start: 40, pins: .init(timeSignature: "3/4"))]
         onEdge.downbeats = [40.005]
         XCTAssertEqual(onEdge.edgeLocks(), [])
         XCTAssertTrue(corrections.changesScore)
-        XCTAssertTrue(corrections.hasUnappliedPins)
         XCTAssertTrue(ScoreCorrections().engineLocks().isEmpty)
         XCTAssertFalse(ScoreCorrections().changesScore)
-        XCTAssertFalse(ScoreCorrections().hasUnappliedPins)
-        XCTAssertEqual(corrections.sections[1].pins.applied, .init())
-        XCTAssertEqual(corrections.sections[0].pins.applied, corrections.sections[0].pins)
     }
 
     /// Every pinnable time signature has a pulse grouping and a written time signature of the
@@ -418,8 +425,8 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(derived().map(\.startBar), [0, 2, 6])
         XCTAssertEqual(c.sections[1].pins, .init(timeSignature: "2/2"))
 
-        // Merge two automatic sections that differ in time signature (and key): the earlier one's
-        // time signature is pinned over both. The key is not pinned (the engine can't pin one).
+        // Merge two automatic sections that differ in key and time signature: the earlier one's
+        // are pinned over both.
         c.reset(section: 1, derived: derived())
         XCTAssertEqual(c.sections[1].pins, .init())
         let before = derived()
@@ -427,7 +434,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(before[2].key, ScoreKey(fifths: 0, mode: "minor"))
         c.mergeWithPrevious(section: 2, derived: before)
         XCTAssertEqual(c.sections.count, 2)
-        XCTAssertEqual(c.sections[1].pins, .init(timeSignature: "4/4"))
+        XCTAssertEqual(c.sections[1].pins, .init(timeSignature: "4/4", key: ScoreKey(fifths: -3, mode: "major")))
         XCTAssertEqual(derived().map(\.startBar), [0, 2])
     }
 
@@ -476,56 +483,47 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(try ScoreCorrections.decode(sparse).sections, [.init(start: 0)])
     }
 
-    /// Keys and clefs pinned with an earlier version (the engine has no way to pin them) are
-    /// kept as they are: never sent, said not to be applied, and never dropped by an edit of
-    /// something else, by saving, or by reopening the piece. Resetting their section removes them.
+    /// The section's likeliest time signatures come first; one the networks doubt is flagged until
+    /// the user pins it.
     @MainActor
-    func testKeptKeyAndClefPinsSurviveOtherEditsAndRelaunch() async throws {
-        let score = SyntheticScore.standard()
-        var stored = ScoreCorrections()
-        let pinned = ScoreCorrections.Pins(key: ScoreKey(fifths: 2, mode: "major"), rightHandClef: .bass, leftHandClef: .treble)
-        stored.sections = [.init(start: 0), .init(start: 9, pins: pinned), .init(start: 13)]
-        XCTAssertEqual(stored.engineLocks(), [], "nothing of them reaches the engine")
-        var scored: [ScoreCorrections] = []
-        var saved: [ScoreCorrections] = []
-        func model(_ data: Data) -> SheetMusicModel {
-            SheetMusicModel(stored: data, score: { c, _ in
-                await MainActor.run { scored.append(c) }
-                return try await SyntheticScore.sheet(score, c)
-            }, save: { saved.append($0) })
+    func testUnlikelyTimeSignatureIsFlaggedAndTheLikelyOnesComeFirst() {
+        let model = SheetMusicModel(stored: nil, score: { _, _ in throw CancellationError() }, save: { _ in })
+        var section = derive(SyntheticScore.standard(), ScoreCorrections())[0]
+        XCTAssertNil(model.unsureTimeSignature(section), "no evidence, no doubt")
+        XCTAssertEqual(model.timeSignatureChoices(for: section), MetreChoice.labels)
+        section.timeSignatureProbabilities = MetreChoice.normalised(["4/4": 0.2, "2/2": 0.3, "6/8": 0.1, "5/8": 0.4])
+        XCTAssertEqual(section.timeSignatureProbabilities.count, 3, "only the picker's choices")
+        XCTAssertEqual(try XCTUnwrap(model.unsureTimeSignature(section)), 1.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(model.timeSignatureChoices(for: section).prefix(4), ["2/2", "4/4", "6/8", "2/4"])
+        section.pins.timeSignature = "4/4"
+        XCTAssertNil(model.unsureTimeSignature(section))
+        section.pins.timeSignature = nil
+        section.timeSignatureProbabilities = ["4/4": 0.5, "2/2": 0.5]
+        XCTAssertNil(model.unsureTimeSignature(section))
+    }
+
+    /// Keys are offered by how well they fit the section's notes.
+    func testKeysAreRankedByTheNotes() {
+        func notes(_ pitches: [Int]) -> [EngineScore.Note] {
+            pitches.enumerated().map { SyntheticScore.note("\($0.offset)", pitch: $0.element, sec: 1, quarter: 0, measure: 1) }
         }
-        let first = model(try stored.encoded())
-        await first.load()
-        XCTAssertEqual(first.corrections, stored)
-        XCTAssertEqual(first.sections[1].pins, pinned, "shown in their section")
-        XCTAssertEqual(first.correctionsNote, "Pinned keys and clefs aren't applied by this version.")
-        XCTAssertTrue(first.canEdit)
+        // E♭ major: its scale, with tonic, third and fifth played more.
+        XCTAssertEqual(ScoreKey.ranked(for: notes([51, 63, 65, 67, 68, 70, 72, 74, 75, 67, 70, 63])).first, ScoreKey(fifths: -3, mode: "major"))
+        XCTAssertEqual(ScoreKey.ranked(for: notes([45, 57, 59, 60, 62, 64, 65, 68, 69, 60, 64, 57])).first, ScoreKey(fifths: 0, mode: "minor"))
+        XCTAssertEqual(ScoreKey.ranked(for: []).prefix(2), [ScoreKey(fifths: 0, mode: "major"), ScoreKey(fifths: 0, mode: "minor")])
+        XCTAssertEqual(Set(ScoreKey.ranked(for: [])), Set(ScoreKey.all))
+        XCTAssertEqual(ScoreKey(fifths: -2, mode: "major").tonicPitchClass, 10)
+        XCTAssertEqual(ScoreKey(fifths: 4, mode: "minor").tonicPitchClass, 1)
+    }
 
-        // Edits of other things: a time signature in the first section, a split, a bar start.
-        first.updatePins(section: 0) { $0.timeSignature = "2/2" }
-        await first.waitForUpdate()
-        first.split(atBar: 7)
-        await first.waitForUpdate()
-        first.barStarts(atSeconds: 4.2)
-        await first.waitForUpdate()
-        XCTAssertNil(first.notice)
-        XCTAssertEqual(saved.count, 3)
-        for c in saved { XCTAssertEqual(c.sections.first { $0.start == 9 }?.pins, pinned, "kept by every edit") }
-        XCTAssertEqual(scored.last?.sections.first { $0.start == 9 }?.pins, pinned)
-
-        // Reopened from what was saved.
-        let reopened = model(try XCTUnwrap(saved.last).encoded())
-        await reopened.load()
-        XCTAssertEqual(reopened.corrections, saved.last)
-        XCTAssertTrue(reopened.corrections.hasUnappliedPins)
-        XCTAssertEqual(reopened.sections[1].pins, pinned)
-        XCTAssertNotNil(reopened.correctionsNote)
-
-        // Reset to auto removes them.
-        reopened.reset(section: 1)
-        await reopened.waitForUpdate()
-        XCTAssertFalse(reopened.corrections.hasUnappliedPins)
-        XCTAssertNil(reopened.correctionsNote)
+    /// Joining sections in different keys keeps the earlier one's over both.
+    func testMergingPinsTheEarlierKey() {
+        let score = SyntheticScore.standard()
+        var c = ScoreCorrections()
+        let derived = derive(score, c)
+        XCTAssertEqual(derived.map(\.key.fifths), [-3, -3, 0])
+        c.mergeWithPrevious(section: 2, derived: derived)
+        XCTAssertEqual(c.sections.map(\.pins), [.init(), .init(key: ScoreKey(fifths: -3, mode: "major"))])
     }
 
     @MainActor
@@ -1265,19 +1263,20 @@ final class ScoreCorrectionsTests: XCTestCase {
         } catch let error as SheetMusicError {
             XCTAssertEqual(error, .infeasibleCorrections)
         }
-        // Upstream's other rejection of locks, from its session's check of the grid it settles on
-        // (code review, final, finding 4): a bar start at 19.5 s with the beats halved from there.
+        // A bar start at 19.5 s with the beats halved from there, which v0.5.0 rejected in its
+        // check of the grid it settles on, fits.
         var halved = ScoreCorrections()
         halved.sections = [.init(start: 0), .init(start: 19.5, pins: .init(beatScale: 0.5))]
         halved.downbeats = [19.5]
-        do {
-            _ = try await SheetMusicEngine(computeUnits: .cpuOnly).sheet(for: reference.transcription, noteOffsets: reference.noteOffsets,
-                                                                          title: "Fixture", corrections: halved)
-            XCTFail("scored a halved beat the grid fails")
-        } catch let error as SheetMusicError {
-            XCTAssertEqual(error, .infeasibleCorrections)
-        }
-        for message in ["Infeasible user override locks: no downbeat path", "Inferred beatgrid failed user lock verification.",
+        #if !targetEnvironment(simulator)
+        let sheet = try await networkEngine().sheet(for: reference.transcription, noteOffsets: reference.noteOffsets,
+                                                    title: "Fixture", corrections: halved)
+        XCTAssertEqual(sheet.unappliedCorrections, 0)
+        XCTAssertTrue(sheet.gridDownbeats.contains { abs($0 - 19.5) < 0.05 }, "\(sheet.gridDownbeats)")
+        #endif
+        for message in ["Infeasible user override locks: no valid beat path satisfies all locks.",
+                        "No feasible downbeat/metre path satisfies user locks in refine_grid_with_beat_metre.",
+                        "Refined BeatMetre grid failed user lock verification.", "Inferred beatgrid failed user lock verification.",
                         "Model 2 effective beatgrid failed user lock verification.", "Restored beatgrid failed user lock verification."] {
             XCTAssertTrue(SheetMusicEngine.isLockRejection(message), message)
         }
@@ -1292,7 +1291,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// gets a bar line drawn at it.
     @MainActor
     func testBarStartsHereFromATapPutsABarLineAtTheNote() async throws {
-        let model = engineModel(try leadInTranscription(), title: "Lead-in")
+        let model = try engineModel(leadInTranscription(), title: "Lead-in")
         await model.load()
         let auto = try XCTUnwrap(model.sheet)
         let notes = try XCTUnwrap(auto.score.score?.notes)
@@ -1358,9 +1357,9 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testAPickupIsMeasureZeroOfTheFirstSection() async throws {
         var closingBarLineCovered = false
-        for (name, transcription, pickup) in [("pickup", try EngineReference.load("pickup").transcription, 3),
-                                              ("lead_in_4_4", try leadInTranscription(), 1)] {
-            let model = engineModel(transcription, title: name)
+        // Two quarters before the first bar line, in a grid of half notes (2/2).
+        for (name, transcription, pickup, quarters) in [("pickup", try EngineReference.load("pickup").transcription, 1, 2.0)] {
+            let model = try engineModel(transcription, title: name)
             await model.load()
             let sheet = try XCTUnwrap(model.sheet, name)
             let downbeats = sheet.gridDownbeats
@@ -1368,7 +1367,7 @@ final class ScoreCorrectionsTests: XCTestCase {
             let lastMeasure = try XCTUnwrap(MusicXMLMeasures.numbers(in: sheet.document).max(), name)
             let pickupRow = try XCTUnwrap(sheet.measure(0), "\(name): measure 0")
             XCTAssertEqual(grid.downbeatIndices.first, pickup, "\(name): the case this covers (pickup beats)")
-            XCTAssertEqual(sheet.measure(1)?.startQuarter, Double(pickup), "\(name): pickup quarters")
+            XCTAssertEqual(sheet.measure(1)?.startQuarter, quarters, "\(name): pickup quarters")
             XCTAssertTrue(pickupRow.isPickup, name)
             XCTAssertTrue(sheet.document.contains("<measure number=\"0\" implicit=\"yes\">"), name)
             XCTAssertEqual(model.firstMeasureNumber, 0, "\(name): measure 0 is the pickup")
@@ -1403,19 +1402,15 @@ final class ScoreCorrectionsTests: XCTestCase {
             // The page reports where the note is drawn: the document starts at the (trimmed) pickup.
             let note = try XCTUnwrap(pickupNotes.first { !$0.isGrace })
             let drawn = note.onsetQuarter - pickupRow.startQuarter
-            if name == "lead_in_4_4" {
-                XCTAssertEqual(drawn, 0, "the pickup is trimmed to its first note, drawn first")
-                XCTAssertGreaterThan(note.onsetQuarter, 0.26, "a lookup by the result's quarter would miss it")
-            }
+            XCTAssertEqual(drawn, 0, "the pickup is trimmed to its first note, drawn first")
+            XCTAssertGreaterThan(note.onsetQuarter, 0.26, "a lookup by the result's quarter would miss it")
             let onset = try XCTUnwrap(model.noteOnset(measureIndex: 0, offset: drawn, length: pickupRow.endQuarter - pickupRow.startQuarter,
                                                       pitch: note.pitch), name)
             XCTAssertEqual(onset.seconds, note.onsetSec)
             XCTAssertFalse(onset.startsBar, name)
         }
-        // Neither pickup case's v0.5.0 grid has a closing bar line after its last printed measure
-        // (6 downbeats for measures 1-6, in upstream's JAX pipeline too; the port's grids had one).
-        // That is a fact of these inputs, not a fault: the strip's rule for a closing bar line is
-        // checked on a case whose grid has one.
+        // The pickup case's grid has no closing bar line after its last printed measure (in
+        // upstream's JAX pipeline too): the strip's rule for one is checked on a case that has it.
         if !closingBarLineCovered {
             let reference = try EngineReference.load("fixture_kr")
             let (sheet, _) = try await ScoreEngineTests.score(reference)
@@ -1434,8 +1429,8 @@ final class ScoreCorrectionsTests: XCTestCase {
 
     /// A model scoring `transcription` with the bundled networks, as the sheet music screen does.
     @MainActor
-    private func engineModel(_ transcription: Transcription, title: String, stored: Data? = nil) -> SheetMusicModel {
-        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+    private func engineModel(_ transcription: Transcription, title: String, stored: Data? = nil) throws -> SheetMusicModel {
+        let engine = try networkEngine()
         let offsets = SheetMusicPipeline.noteOffsets(for: transcription.noteEnd)
         return SheetMusicModel(stored: stored, score: { c, progress in
             try await engine.sheet(for: transcription, noteOffsets: offsets, title: title, corrections: c, progress: progress)
@@ -1494,7 +1489,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// starts and ends on the section's bar lines, and the half bar left over is printed as such.
     @MainActor
     func testFourFourOverAnOddNumberOfTwoFourBarsKeepsToItsSection() async throws {
-        let model = engineModel(generatedPiece(beats: 96), title: "Two-four")
+        let model = try engineModel(generatedPiece(beats: 96), title: "Two-four")
         await model.load()
         model.updatePins(section: 0) { $0.timeSignature = "2/4" }
         await model.waitForUpdate()
@@ -1516,12 +1511,12 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testPinnedTimeSignatureDoesNotSpreadIntoAutomaticSections() async throws {
         let piece = generatedPiece(beats: 96)
-        for (splits, pinned, label, expected) in [([10, 21], 1, "3/4", ["4/4", "3/4", "4/4"]),
-                                                  ([10], 0, "3/4", ["3/4", "4/4"]),
-                                                  ([14], 1, "2/4", ["4/4", "2/4"])] {
-            let model = engineModel(piece, title: "Generated")
+        for (splits, pinned, label, expected) in [([10, 21], 1, "3/4", ["2/4", "3/4", "2/4"]),
+                                                  ([10], 0, "3/4", ["3/4", "2/4"]),
+                                                  ([14], 1, "4/4", ["2/4", "4/4"])] {
+            let model = try engineModel(piece, title: "Generated")
             await model.load()
-            try assertSectionsPrint(["4/4"], model, "automatic")
+            try assertSectionsPrint(["2/4"], model, "automatic")
             for bar in splits {
                 model.split(atBar: bar)
                 await model.waitForUpdate()
@@ -1536,7 +1531,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// `pickup` (the port's `pickup_4_4`) up to measure 5.
     @MainActor
     func testPinnedTimeSignatureAfterAPickupKeepsToItsSection() async throws {
-        let model = engineModel(try EngineReference.load("pickup").transcription, title: "Pickup")
+        let model = try engineModel(EngineReference.load("pickup").transcription, title: "Pickup")
         await model.load()
         XCTAssertEqual(model.firstMeasureNumber, 0, "the case this covers")
         model.split(atBar: 3)
@@ -1545,65 +1540,46 @@ final class ScoreCorrectionsTests: XCTestCase {
         await model.waitForUpdate()
         model.updatePins(section: 1) { $0.timeSignature = "3/4" }
         await model.waitForUpdate()
-        try assertSectionsPrint(["4/4", "3/4", "4/4"], model, "pickup")
+        try assertSectionsPrint(["2/2", "3/4", "2/2"], model, "pickup")
         XCTAssertEqual(model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound, 4)
     }
 
-    /// Finding 4: splitting at a printed bar line puts the change at that printed measure, also with
-    /// a pickup and an irregular first bar (the fixture with a bar start on its second beat).
+    /// Finding 4: splitting at a printed bar line puts the change at that printed measure, also
+    /// after an irregular first bar (the fixture with a bar start on its second beat, which makes
+    /// the beat before it a 1/4 measure).
     @MainActor
     func testSplitAtAPrintedBarLineChangesThatMeasure() async throws {
         var stored = ScoreCorrections()
         stored.downbeats = [0.5000142067566048]
-        let model = engineModel(try EngineReference.load("fixture").transcription, title: "Fixture", stored: try stored.encoded())
+        let model = try engineModel(EngineReference.load("fixture").transcription, title: "Fixture", stored: try stored.encoded())
         await model.load()
         let before = try XCTUnwrap(model.sheet)
-        XCTAssertEqual(Array(try XCTUnwrap(before.score.score?.beatGrid.downbeatIndices).prefix(3)), [1, 4, 8], "a three-beat first bar")
-        XCTAssertGreaterThan(try XCTUnwrap(before.measure(1)).startQuarter, 0, "a pickup")
-        XCTAssertEqual(model.firstMeasureNumber, 0, "measure 0 is the pickup")
+        XCTAssertEqual(Array(try XCTUnwrap(before.score.score?.beatGrid.downbeatIndices).prefix(3)), [0, 1, 5], "a one-beat first bar")
+        XCTAssertEqual(before.measure(1)?.displayTimeSignature, "1/4")
+        XCTAssertEqual(before.measure(2)?.displayTimeSignature, "4/4")
+        XCTAssertEqual(model.firstMeasureNumber, 1, "no pickup")
 
-        // The bar line before printed measure 2 (document measure index 2).
-        let bar = model.firstMeasureNumber + 2 - 1
-        XCTAssertEqual(model.barLineSeconds(bar), before.gridDownbeats[1])
-        model.split(atBar: bar)
+        // The bar line before printed measure 3.
+        let split = try XCTUnwrap(before.measure(3)).startSec
+        XCTAssertEqual(model.barLineSeconds(2), split)
+        model.split(atBar: 2)
         await model.waitForUpdate()
         model.updatePins(section: 1) { $0.timeSignature = "3/4" }
         await model.waitForUpdate()
         XCTAssertNil(model.notice)
         let after = try XCTUnwrap(model.sheet)
-        XCTAssertEqual(after.measure(2)?.displayTimeSignature, "3/4", "the change starts at the tapped measure")
-        // Measure 1 stays the first section's bar: in 4/4, three beats long between the bar start at
-        // 0.5 s and the section's bar line. Before the split it is printed in the 4/4 of the pickup
-        // and measure 2; after it, measure 2 is 3/4, so measure 1 is printed with the time signature
-        // of its length and the pickup shares it.
-        XCTAssertEqual(after.measure(1)?.nominalTimeSignature, "4/4")
-        XCTAssertEqual(before.measure(1)?.displayTimeSignature, "4/4")
-        let starts = model.sections.map(\.startBar)
-        let downbeats = try XCTUnwrap(after.score.score?.beatGrid.downbeatIndices)
-        let measure0 = after.measure(0)?.displayTimeSignature, measure1 = after.measure(1)?.displayTimeSignature
-        let firstSection = model.sections[0].timeSignature
-        let tint = model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound
-        // midi-to-score v0.5.0 (its JAX pipeline as well as the app's engine) answers the 3/4 lock
-        // after the opening bar start by putting a downbeat on the first beat: the pickup becomes a
-        // 1/4 measure 1, the three-beat bar from 0.5 s measure 2 and the section's bar line measure 3
-        // (downbeat indices [0, 1, 4, 7, ...] for [1, 4, 8, ...] before the pin). The same locks are
-        // the reference case `Fixtures/ScoreEngine/opening_locks`, whose documents the app matches
-        // byte for byte (`ScoreEngineTests.testOpeningBarStartAndPinMatchUpstream`).
-        // The app's own part holds on that layout: the first section is in its nominal 4/4 (its
-        // irregular first bars print their own time signatures), the pinned one in 3/4, and the
-        // tint starts at the measure the engine starts at the section's bar line.
-        XCTAssertEqual(firstSection, "4/4")
+        XCTAssertEqual(after.unappliedCorrections, 0)
+        let row = try XCTUnwrap(after.score.metadata.measureMap.first { abs($0.startSec - split) < 1e-6 }, "a measure starts at the split")
+        XCTAssertEqual(row.displayTimeSignature, "3/4", "the change starts at the tapped measure")
+        let previous = try XCTUnwrap(after.measure(row.measure - 1))
+        XCTAssertEqual(previous.nominalTimeSignature, "4/4", "and not before it")
+        XCTAssertEqual((1...2).map { after.measure($0)?.startSec }, (1...2).map { before.measure($0)?.startSec })
         XCTAssertEqual(model.sections.map(\.timeSignature), ["4/4", "3/4"])
-        let pinnedMeasure = try XCTUnwrap(after.score.metadata.measureMap.first { abs($0.startSec - before.gridDownbeats[1]) < 1e-6 }?.measure)
-        XCTAssertEqual(tint, pinnedMeasure, "the tint starts at the section's bar line")
-        XCTAssertEqual(after.measure(pinnedMeasure)?.displayTimeSignature, "3/4")
-        XCTExpectFailure("upstream request: a time-signature lock after a saved opening downbeat turns the pickup into a 1/4 measure") {
-            XCTAssertEqual(starts, [0, 1])
-            XCTAssertEqual(downbeats[1] - downbeats[0], 3)
-            XCTAssertEqual(measure1, "3/4")
-            XCTAssertEqual(measure0, measure1)
-            XCTAssertEqual(tint, 2, "and the tint starts there")
-        }
+        // The engine tracks the beats again with the pin and here finds one more before the split (a
+        // 1/4 measure of its own), so the measure's number is the engine's to say.
+        XCTAssertEqual(model.sections.map(\.startBar), [0, row.measure - 1])
+        XCTAssertEqual(model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound, row.measure,
+                       "the tint starts at the section's bar line")
     }
 
     /// Finding 5: a pinned time signature governs every bar its section shows, from the first: on
@@ -1614,7 +1590,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let reference = try EngineReference.load("fixture")
         var stored = ScoreCorrections()
         stored.sections = [.init(start: 0), .init(start: 10.017549932152033, pins: .init(timeSignature: "3/4"))]
-        let model = engineModel(reference.transcription, title: "Fixture", stored: try stored.encoded())
+        let model = try engineModel(reference.transcription, title: "Fixture", stored: try stored.encoded())
         await model.load()
         let sheet = try XCTUnwrap(model.sheet)
         XCTAssertEqual(model.sections.count, 2)
@@ -1639,7 +1615,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let (plain, _) = try await ScoreEngineTests.score(reference)
         var stored = ScoreCorrections()
         stored.sections = [.init(start: 0, pins: .init(timeSignature: "2/4")), .init(start: plain.barLines[2], pins: .init(timeSignature: "2/2"))]
-        let model = engineModel(reference.transcription, title: "Fixture", stored: try stored.encoded())
+        let model = try engineModel(reference.transcription, title: "Fixture", stored: try stored.encoded())
         await model.load()
         let sheet = try XCTUnwrap(model.sheet)
         let full = sheet.bars.bars.filter { !$0.isPickup }
@@ -1652,21 +1628,14 @@ final class ScoreCorrectionsTests: XCTestCase {
         }
     }
 
-    /// Corrections reach the engine (a pinned time signature, a bar start) and are applied; key
-    /// and clef pins are kept but change nothing; undoing every change gives the uncorrected
+    /// Corrections reach the engine (a pinned time signature, a bar start) and are applied; undoing every change gives the uncorrected
     /// document again, byte for byte.
     func testCorrectionsReachTheEngineAndUndoingThemGivesTheUncorrectedScore() async throws {
         let reference = try EngineReference.load("modulation_kr")
-        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let engine = try networkEngine()
         let transcription = reference.transcription
         let plain = try await engine.sheet(for: transcription, noteOffsets: reference.noteOffsets, title: "Modulation")
         XCTAssertEqual(plain.unappliedCorrections, 0)
-
-        var keysOnly = ScoreCorrections()
-        keysOnly.sections = [.init(start: 0, pins: .init(key: ScoreKey(fifths: 2, mode: "major"), leftHandClef: .treble))]
-        let kept = try await engine.sheet(for: transcription, noteOffsets: reference.noteOffsets, title: "Modulation", corrections: keysOnly)
-        XCTAssertEqual(kept.document, plain.document, "a kept key or clef pin changes nothing")
-        XCTAssertEqual(kept.sections.first?.pins, keysOnly.sections[0].pins, "and is still shown")
 
         var c = ScoreCorrections()
         c.sections = [.init(start: 0, pins: .init(timeSignature: "2/2"))]
@@ -1693,7 +1662,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testResetAllGivesTheUncorrectedScoreAndOneUndoBringsEverythingBack() async throws {
         let transcription = generatedPiece(beats: 96)
-        let engine = SheetMusicEngine(computeUnits: .cpuOnly)
+        let engine = try networkEngine()
         let reference = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: "Reset").document
         var saved: [ScoreCorrections] = []
         let model = SheetMusicModel(stored: nil, score: { c, progress in

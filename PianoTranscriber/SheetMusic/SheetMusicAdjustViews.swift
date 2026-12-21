@@ -30,7 +30,7 @@ struct SectionStrip: View {
                     ForEach(sections) { section in
                         let share = CGFloat(section.endBar - section.startBar) / CGFloat(totalBars)
                         SectionSegment(section: section, isSelected: section.index == model.selected?.index,
-                                       count: sections.count) {
+                                       isUnsure: model.unsureTimeSignature(section) != nil, count: sections.count) {
                             select(section.index)
                         }
                         .frame(width: minimumSegmentWidth + spare * share)
@@ -53,6 +53,7 @@ struct SectionStrip: View {
 private struct SectionSegment: View {
     let section: ScoreSection
     let isSelected: Bool
+    let isUnsure: Bool
     let count: Int
     let action: () -> Void
 
@@ -71,6 +72,10 @@ private struct SectionSegment: View {
                 if section.hasCorrections {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
+                }
+                if isUnsure {
+                    Image(systemName: "questionmark.circle")
+                        .font(.caption)
                 }
             }
             .foregroundStyle(isSelected ? Color.white : Color.primary)
@@ -93,6 +98,7 @@ private struct SectionSegment: View {
                          : "bars \(section.firstMeasure) to \(section.lastMeasure)",
                      section.timeSignature, section.key.name]
         if section.hasCorrections { parts.append("has your changes") }
+        if isUnsure { parts.append("time signature unsure") }
         return parts.joined(separator: ", ")
     }
 }
@@ -114,8 +120,10 @@ struct SectionInspector: View {
             Form {
                 Section {
                     timeSignatureRow(section)
-                    LabeledContent("Key", value: section.key.name)
+                    keyRow(section)
                     beatRow(section)
+                    clefRow(section, staff: 1)
+                    clefRow(section, staff: 2)
                 } header: {
                     header(section)
                 }
@@ -174,13 +182,11 @@ struct SectionInspector: View {
                     .font(.footnote)
                     .textCase(nil)
             }
-            if section.pins.hasUnapplied {
-                // Pinned with an earlier version; midi-to-score's engine can't pin keys or clefs.
-                Label("A key or clef pinned here earlier isn't applied. \"Reset to auto\" removes it.",
-                      systemImage: "exclamationmark.triangle")
+            if let p = model.unsureTimeSignature(section) {
+                Label("The beat tracker gives \(section.timeSignature) only \(Int((p * 100).rounded()))% here.",
+                      systemImage: "questionmark.circle")
                     .font(.footnote)
                     .textCase(nil)
-                    .accessibilityIdentifier("sheet-music-unapplied-pins")
             }
         }
         .padding(.bottom, 4)
@@ -224,7 +230,7 @@ struct SectionInspector: View {
         let pinned = section.pins.timeSignature
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.timeSignature = value } })) {
             Text(pinned == nil ? "Auto (\(section.timeSignature))" : "Auto").tag(String?.none)
-            ForEach(model.timeSignatureChoices(pinned: pinned), id: \.self) { label in
+            ForEach(model.timeSignatureChoices(for: section), id: \.self) { label in
                 Text(label).tag(Optional(label))
             }
         } label: {
@@ -232,6 +238,20 @@ struct SectionInspector: View {
         }
         .pickerStyle(.menu)
         .accessibilityValue(valueDescription(pinned ?? section.timeSignature, pinned: pinned != nil))
+    }
+
+    private func keyRow(_ section: ScoreSection) -> some View {
+        let pinned = section.pins.key
+        return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.key = value } })) {
+            Text(pinned == nil ? "Auto (\(section.key.name))" : "Auto").tag(ScoreKey?.none)
+            ForEach(model.keyChoices(for: section), id: \.self) { key in
+                Text(key.name).tag(Optional(key))
+            }
+        } label: {
+            RowLabel(title: "Key", isPinned: pinned != nil)
+        }
+        .pickerStyle(.menu)
+        .accessibilityValue(valueDescription((pinned ?? section.key).name, pinned: pinned != nil))
     }
 
     private func beatRow(_ section: ScoreSection) -> some View {
@@ -247,6 +267,21 @@ struct SectionInspector: View {
             .labelsHidden()
             .accessibilityLabel("Beat")
         }
+    }
+
+    private func clefRow(_ section: ScoreSection, staff: Int) -> some View {
+        let pinned = section.pins.clef(staff: staff)
+        let title = staff == 1 ? "Right-hand clef" : "Left-hand clef"
+        return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.setClef(value, staff: staff) } })) {
+            Text(pinned == nil ? "Auto (\(section.clef(staff: staff).name))" : "Auto").tag(ScoreCorrections.Clef?.none)
+            ForEach(ScoreCorrections.Clef.allCases, id: \.self) { clef in
+                Text(clef.name).tag(Optional(clef))
+            }
+        } label: {
+            RowLabel(title: title, isPinned: pinned != nil)
+        }
+        .pickerStyle(.menu)
+        .accessibilityValue(valueDescription((pinned ?? section.clef(staff: staff)).name, pinned: pinned != nil))
     }
 
     private func valueDescription(_ value: String, pinned: Bool) -> String {

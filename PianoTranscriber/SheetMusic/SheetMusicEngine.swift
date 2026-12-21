@@ -4,13 +4,14 @@
 //
 //  Scores a transcription with midi-to-score's engine (`ScoreEngine.swift`): the app's notes and
 //  corrections in, a `ScoredSheet` out. The engine does the scoring; this file prepares its input
-//  the way upstream's MIDI reader does, keeps the engine and the networks loaded, falls back to the
-//  CPU when another compute unit fails, and reads what the app shows from the engine's result.
+//  the way upstream's MIDI reader does, keeps the engine and the networks loaded, waits for the
+//  foreground when iOS refuses them the GPU, and reads what the app shows from the engine's result.
 //
 
 import CoreML
 import Foundation
 import os
+import UIKit
 
 enum SheetMusicError: LocalizedError, Equatable {
     case noNotes
@@ -37,7 +38,7 @@ enum SheetMusicError: LocalizedError, Equatable {
         }
     }
 
-    /// Failures a different compute unit might avoid.
+    /// A network that could not be loaded or run (or gave nonsense): trying again might work.
     var isModelFailure: Bool {
         switch self {
         case .incompatibleModel, .predictionFailed: true
@@ -64,7 +65,7 @@ enum SheetMusicProgress: Equatable, Sendable {
 
     init(_ model: ScoreModelKind) {
         switch model {
-        case .beatTracker: self = .findingBeats
+        case .beatTracker, .beatTrackerLong: self = .findingBeats
         case .beatMetre: self = .placingBars
         case .noteRefinerPass1, .noteRefinerPass2: self = .placingNotes
         }
@@ -167,9 +168,12 @@ struct ScoredSheet: Sendable {
 
 // MARK: - Engine
 
-/// Runs the engine off the main thread; loads it and the networks once and falls back to the CPU
-/// if another compute unit fails or returns non-finite values. Remembers network outputs by input,
-/// so re-scoring after a correction only re-runs what the correction changes.
+/// Runs the engine off the main thread; loads it and the networks once. Remembers network outputs
+/// by input, so re-scoring after a correction only re-runs what the correction changes.
+///
+/// There is no CPU fallback: Core ML's CPU kernels compute the fp16 networks wrongly (as they do the
+/// transcription model). iOS refuses the GPU to an app in the background, so a network that fails
+/// there runs again once the app is back; one that fails otherwise is tried once more.
 actor SheetMusicEngine {
     static let shared = SheetMusicEngine()
 
@@ -178,11 +182,12 @@ actor SheetMusicEngine {
 
     /// Whether an engine error message is upstream's rejection of the locks it was given.
     static func isLockRejection(_ message: String) -> Bool {
-        message.localizedCaseInsensitiveContains("infeasible") || message.localizedCaseInsensitiveContains("failed user lock verification")
+        ["infeasible", "no feasible", "failed user lock verification"].contains { message.localizedCaseInsensitiveContains($0) }
     }
 
-    /// Sheet music models are small; the GPU keeps closest to the reference on the Mac.
-    /// The simulator runs them on the CPU (as it does the transcription model).
+    /// The GPU: the networks' fp16 arithmetic is wrong on Core ML's CPU kernels, and BeatMetre
+    /// must stay off the Neural Engine. The simulator has no working GPU for Core ML and runs them
+    /// on the CPU: it writes scores, but they can be wrong.
     /// In DEBUG builds `-PTScoreComputeUnits cpuAndGPU|cpuAndNeuralEngine|all|cpuOnly` overrides it.
     static var defaultComputeUnits: MLComputeUnits {
         #if DEBUG
@@ -205,21 +210,35 @@ actor SheetMusicEngine {
     struct Timings: Sendable, Equatable {
         var computeUnits: MLComputeUnits
         var seconds: Double
-        var usedCPUFallback: Bool
     }
 
     private let computeUnits: MLComputeUnits
     private let makeRunner: @Sendable (MLComputeUnits) throws -> ScoreModelRunner
     private var core: ScoreEngineCore?
     private var models: MemoizingScoreModelRunner?
-    private var modelUnits: MLComputeUnits?
     private(set) var lastTimings: Timings?
 
+    private let waitForForeground: @Sendable () async throws -> Bool
+
     /// `makeRunner` makes the networks for a compute unit (tests replay recorded outputs).
+    /// `waitForForeground` returns once the app is in the foreground, and whether it had to wait.
     init(computeUnits: MLComputeUnits = SheetMusicEngine.defaultComputeUnits,
-         makeRunner: (@Sendable (MLComputeUnits) throws -> ScoreModelRunner)? = nil) {
+         makeRunner: (@Sendable (MLComputeUnits) throws -> ScoreModelRunner)? = nil,
+         waitForForeground: @escaping @Sendable () async throws -> Bool = SheetMusicEngine.waitUntilForeground) {
         self.computeUnits = computeUnits
         self.makeRunner = makeRunner ?? { try CoreMLScoreModels(computeUnits: $0) }
+        self.waitForForeground = waitForForeground
+    }
+
+    @MainActor
+    static func waitUntilForeground() async throws -> Bool {
+        // Listening starts before the state is read, so coming back in between is not missed.
+        var returns = NotificationCenter.default.notifications(named: UIApplication.willEnterForegroundNotification)
+            .map { _ in }.makeAsyncIterator()
+        guard UIApplication.shared.applicationState == .background else { return false }
+        await returns.next()
+        try Task.checkCancellation()
+        return true
     }
 
     private func engineCore() throws -> ScoreEngineCore {
@@ -248,9 +267,6 @@ actor SheetMusicEngine {
         let started = ContinuousClock.now
         let locks = corrections.engineLocks()
         let options = EngineOptions(offsetSemantics: noteOffsets.semantics, title: title)
-        var units = modelUnits ?? computeUnits
-        var usedFallback = false
-
         func run(_ runner: ScoreModelRunner) throws -> EngineResult {
             do {
                 return try core.score(notes: input.notes, pedals: input.pedals, locks: locks, options: options, runner: runner) {
@@ -268,22 +284,22 @@ actor SheetMusicEngine {
             }
         }
 
-        var result: EngineResult
-        do {
-            let models = try models ?? MemoizingScoreModelRunner(makeRunner(units))
-            self.models = models
-            modelUnits = units
-            result = try run(models)
-        } catch let error as SheetMusicError where units != .cpuOnly && error.isModelFailure {
-            Self.logger.warning("Sheet music failed on \(TranscriptionEngine.describe(units), privacy: .public) (\(error.localizedDescription, privacy: .public)); retrying on cpuOnly")
-            try Task.checkCancellation()
-            units = .cpuOnly
-            usedFallback = true
-            let models = MemoizingScoreModelRunner(try makeRunner(.cpuOnly))
-            self.models = models
-            modelUnits = .cpuOnly
-            result = try run(models)
+        var retried = false
+        var result: EngineResult?
+        while result == nil {
+            do {
+                let models = try models ?? MemoizingScoreModelRunner(makeRunner(computeUnits))
+                self.models = models
+                result = try run(models)
+            } catch let error as SheetMusicError where error.isModelFailure {
+                Self.logger.warning("Sheet music failed on \(TranscriptionEngine.describe(self.computeUnits), privacy: .public) (\(error.localizedDescription, privacy: .public))")
+                try Task.checkCancellation()
+                if try await waitForForeground() { continue }
+                guard !retried else { throw error }
+                retried = true
+            }
         }
+        guard let result else { throw CancellationError() }
         try Task.checkCancellation()
         progress(.writingScore)
         let score: EngineScore
@@ -293,22 +309,27 @@ actor SheetMusicEngine {
             throw SheetMusicError.engine("unreadable score: \(error.localizedDescription)")
         }
         guard score.hasScore, score.score != nil else { throw SheetMusicError.noNotes }
-        let document: String
+        let document: String, bars: ScoreBars, sections: [ScoreSection]
         do {
-            document = try result.reEngrave(ScoredSheet.adjustEngraving(title: title))
+            let layout: EngineLayout
+            (document, layout) = try result.engrave(ScoredSheet.adjustEngraving(title: title))
+            bars = ScoreBars(score: score, document: document)
+            sections = ScoreSection.derive(score: score, bars: bars, corrections: corrections, layout: layout) {
+                // Only orders choices and flags doubt: a score is shown without it.
+                (try? result.writtenTimeSignatures(from: $0, to: $1)) ?? [:]
+            }
         } catch let error as ScoreEngineError {
             throw SheetMusicError.engine(error.description)
         }
-        let bars = ScoreBars(score: score, document: document)
-        let sections = ScoreSection.derive(score: score, bars: bars, corrections: corrections)
-        let applied = score.score?.beatGrid.locks?.count ?? 0
+        // The engine lists the locks it took: keys and clefs apart from the others.
+        let applied = (score.score?.beatGrid.locks?.count ?? 0) + (score.metadata.notationLocks?.count ?? 0)
         // Locks the engine dropped, and pins that could not be sent as locks.
         let unapplied = max(0, locks.count - applied) + corrections.unsentPinCount
 
         let elapsed = ContinuousClock.now - started
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-        lastTimings = Timings(computeUnits: units, seconds: seconds, usedCPUFallback: usedFallback)
-        Self.logger.notice("Scored: notes=\(input.notes.count) computeUnits=\(TranscriptionEngine.describe(units), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) cpuFallback=\(usedFallback) locks=\(locks.count) unapplied=\(unapplied) memoHits=\(self.models?.hits ?? 0) memoMisses=\(self.models?.misses ?? 0)")
+        lastTimings = Timings(computeUnits: computeUnits, seconds: seconds)
+        Self.logger.notice("Scored: notes=\(input.notes.count) computeUnits=\(TranscriptionEngine.describe(self.computeUnits), privacy: .public) seconds=\(seconds, format: .fixed(precision: 3)) locks=\(locks.count) unapplied=\(unapplied) memoHits=\(self.models?.hits ?? 0) memoMisses=\(self.models?.misses ?? 0)")
         return ScoredSheet(result: result, score: score, title: title, document: document, bars: bars, corrections: corrections,
                            sections: sections, unappliedCorrections: unapplied, seconds: seconds)
     }

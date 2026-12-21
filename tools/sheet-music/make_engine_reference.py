@@ -2,8 +2,8 @@
 """Reference outputs of midi-to-score's own pipeline for the app's engine tests.
 
 For every case directory under the fixtures folder that has an `input.json`, runs upstream's
-`score_piece_m2` the way `score_midi.py` does (the v0.5.0 Rust `score-engine` session driven by
-the JAX FP32 networks from the release checkpoints, BeatMetre on, `topk_rerank=1`, silence
+`score_piece_m2` the way `score_midi.py` does (the v1.0.0 Rust `score-engine` session driven by
+the JAX FP32 networks from the release checkpoints, the long beat tracker and BeatMetre on, `topk_rerank=1`, silence
 trimming on) with the case's notes, pedals, offset semantics, title, composer and user locks, and
 writes upstream's MusicXML with `scorer.musicxml.export_musicxml`:
 
@@ -17,7 +17,7 @@ writes upstream's MusicXML with `scorer.musicxml.export_musicxml`:
                                  segments and quantised notes
   models.json + models.f32z      every network row the session asked for: the SHA-256 of each
                                  input tensor row (little-endian float32, C order, batch row
-                                 removed) and the JAX outputs for that row (raw-DEFLATE
+                                 removed), the request's contract key, and the JAX outputs for that row (raw-DEFLATE
                                  little-endian float32, offsets in models.json)
 
 The app's test answers the engine's model requests only with these outputs, and only when its
@@ -29,7 +29,7 @@ engine exactly as upstream's own pipeline passes them.
 "locks": [{"kind", "time_sec", "end_time_sec", "value"}]} (pedals and locks optional; lock kinds
 as upstream's `UserOverrideLock`: downbeat, beat, grouping, tempo_scale, written_ts).
 
-Usage (from a v0.5.0 checkout with `scorer._native` built, JAX on the CPU):
+Usage (from a v1.0.0 checkout with `scorer._native` built, JAX on the CPU):
   JAX_PLATFORMS=cpu python make_engine_reference.py <midi-to-score dir> <checkpoints dir> <fixtures dir>
 """
 import hashlib
@@ -46,6 +46,7 @@ from scorer.m2 import eval_m2  # noqa: E402
 from scorer.m2.beat_metre_nnx import load_beat_metre_checkpoint  # noqa: E402
 from scorer.m2.beatgrid_v2 import UserOverrideLock  # noqa: E402
 from scorer.m2.vocab import PULSE_GROUPING_NAMES, WRITTEN_TS_NAMES, compatible_written_ts_ids  # noqa: E402
+from scorer.m2.model1_long_nnx import load_model1_long_checkpoint  # noqa: E402
 from scorer.m2.train_model1 import load_model1_checkpoint  # noqa: E402
 from scorer.m2.train_model2 import load_model2_checkpoint  # noqa: E402
 from scorer.musicxml import export_musicxml  # noqa: E402
@@ -58,9 +59,11 @@ FIXTURES = Path(sys.argv[3])
 APP_CONFIG = Path(__file__).resolve().parents[2] / "PianoTranscriber/Resources/MidiToScoreRuntimeConfig.json"
 
 # The engine's input tensor names, as the bundled runtime_config.json gives them (Python's request
-# dict always says x / valid_mask / x_global / global_mask).
+# dict always says x for the beat positions BeatMetre calls x_beats).
+EVENT_INPUTS = {"ev_feats": "ev_feats", "ev_times": "ev_times", "ev_mask": "ev_mask"}
 INPUT_NAMES = {
-    "model1": {"x": "x", "valid_mask": "valid_mask", "x_global": "x_global", "global_mask": "global_mask"},
+    "model1": {"x": "x", "valid_mask": "valid_mask", "x_global": "x_global", "global_mask": "global_mask", **EVENT_INPUTS},
+    "model1_long": {"x": "x", "valid_mask": "valid_mask", **EVENT_INPUTS},
     "beat_metre": {"x": "x_beats", "valid_mask": "valid_mask"},
     "model2_pass1": {"x": "x", "valid_mask": "valid_mask"},
     "model2_pass2": {"x": "x", "valid_mask": "valid_mask"},
@@ -92,7 +95,7 @@ class Recorder:
         for b in range(batch):
             inputs = {names[k]: row_digest(np.asarray(req[k])[b]) for k in names if req.get(k) is not None}
             outputs = {k: np.ascontiguousarray(np.asarray(v, dtype=np.float32)[b]) for k, v in payload.items()}
-            self.rows.append((kind, inputs, outputs))
+            self.rows.append((kind, str(req.get("contract_key") or ""), inputs, outputs))
         return self.sess.submit(req_id, payload)
 
     def take_result(self):
@@ -121,6 +124,7 @@ def provenance():
 
 def main():
     m1, m1x = load_model1_checkpoint(CKPT / "model1_beat_tracker.pkl")
+    m1l, m1lx = load_model1_long_checkpoint(CKPT / "model1_long_beat_tracker.pkl")
     m2, m2x = load_model2_checkpoint(CKPT / "model2_note_refiner.pkl")
     bm, bmx = load_beat_metre_checkpoint(CKPT / "beat_metre_transformer.pkl")
     original = eval_m2._run_native_session_with_jax
@@ -161,7 +165,7 @@ def main():
         eval_m2._run_native_session_with_jax = lambda sess, **kw: original(Recorder(sess, rows), **kw)
         try:
             result, _ = eval_m2.score_piece_m2(
-                notes, pedals, model1=m1, model1_extra=m1x, model2=m2, model2_extra=m2x,
+                notes, pedals, model1=m1, model1_extra=m1x, model1_long=m1l, model1_long_extra=m1lx, model2=m2, model2_extra=m2x,
                 beat_metre_model=bm, beat_metre_extra=bmx, topk_rerank=1,
                 offset_semantics=1.0 if sustain else 0.0, locks=locks,
                 title=spec["title"], composer=spec.get("composer", ""), use_rust=True)
@@ -196,8 +200,8 @@ def main():
 
         blob = bytearray()
         index = []
-        for kind, inputs, outputs in rows:
-            entry = {"model": kind, "inputs": inputs, "outputs": {}}
+        for kind, contract_key, inputs, outputs in rows:
+            entry = {"model": kind, "contract_key": contract_key, "inputs": inputs, "outputs": {}}
             for name, arr in sorted(outputs.items()):
                 entry["outputs"][name] = {"shape": list(arr.shape), "offset": len(blob) // 4, "count": int(arr.size)}
                 blob += arr.astype("<f4").tobytes()

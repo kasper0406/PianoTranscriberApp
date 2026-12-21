@@ -182,7 +182,7 @@ final class SheetMusicModel {
     /// After scoring with the stored corrections failed: shows the score without them, leaving
     /// them stored (Adjust is unavailable meanwhile, so nothing overwrites them).
     func showWithoutCorrections() async {
-        guard corrections.changesScore || corrections.hasUnappliedPins else { return }
+        guard corrections.changesScore else { return }
         abandonPending()
         bypassingCorrections = true
         generation += 1
@@ -213,10 +213,8 @@ final class SheetMusicModel {
         if bypassingCorrections { return "Shown without your corrections." }
         if ignoredNewerCorrections { return "Shown without corrections made by a newer version." }
         if ignoredUnreadableCorrections { return "Saved corrections couldn't be read and aren't applied." }
-        var parts: [String] = []
-        if corrections.hasUnappliedPins { parts.append("Pinned keys and clefs aren't applied by this version.") }
-        if let sheet, sheet.unappliedCorrections > 0 { parts.append("Some corrections couldn't be applied.") }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
+        if let sheet, sheet.unappliedCorrections > 0 { return "Some corrections couldn't be applied." }
+        return nil
     }
 
     /// Stops any scoring (the screen went away): a change still being scored is abandoned and
@@ -562,11 +560,33 @@ final class SheetMusicModel {
         return lo...hi
     }
 
-    /// The time signatures a section can be pinned to.
-    /// The picker's time signatures, with the section's pin among them when it is another (one
-    /// kept by merging, such as 5/8).
-    func timeSignatureChoices(pinned: String?) -> [String] {
-        guard let pinned, !MetreChoice.labels.contains(pinned) else { return MetreChoice.labels }
-        return MetreChoice.labels + [pinned]
+    // MARK: Choices
+
+    /// The time signatures `section` can be pinned to, the likeliest there first, with its pin
+    /// among them when it is another (one kept by merging, such as 5/8).
+    func timeSignatureChoices(for section: ScoreSection) -> [String] {
+        let probabilities = section.timeSignatureProbabilities
+        let labels = MetreChoice.labels.enumerated().sorted { a, b in
+            let pa = probabilities[a.element] ?? 0, pb = probabilities[b.element] ?? 0
+            return pa != pb ? pa > pb : a.offset < b.offset
+        }.map(\.element)
+        guard let pinned = section.pins.timeSignature, !labels.contains(pinned) else { return labels }
+        return labels + [pinned]
+    }
+
+    /// Below this probability for the time signature shown, a section is flagged as unsure.
+    static let unsureTimeSignatureBelow = 0.5
+
+    /// The networks' probability of the time signature the section shows, when it is low and the
+    /// user has not pinned one.
+    func unsureTimeSignature(_ section: ScoreSection) -> Double? {
+        guard section.pins.timeSignature == nil, let p = section.timeSignatureProbabilities[section.timeSignature],
+              p < Self.unsureTimeSignatureBelow else { return nil }
+        return p
+    }
+
+    /// Every key, best match for the section's notes first.
+    func keyChoices(for section: ScoreSection) -> [ScoreKey] {
+        ScoreKey.ranked(for: (sheet?.score.score?.notes ?? []).filter { section.covers(seconds: $0.onsetSec) })
     }
 }

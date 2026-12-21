@@ -6,15 +6,14 @@
 //  `model_utils/ScoreFFI.xcframework` with its header `model_utils/Headers/midi_to_score.h`),
 //  driven from Swift. The engine does all of the scoring (features, beat tracking, bars, metre,
 //  notes, voices, keys, spelling, clefs, dynamics, octave lines, rolled chords, repeats,
-//  simplification, MusicXML); it asks the host to run its four networks and hands back MusicXML
+//  simplification, MusicXML); it asks the host to run its five networks and hands back MusicXML
 //  and a score JSON. This file only moves data across the C ABI: the session loop
 //  (`next → run the network → submit`), the networks on Core ML, ownership of the engine's
 //  handles, and Decodable views of the JSON fields the app reads.
 //
 //  Upstream's own Swift package (`ios/MidiToScore`) drives the same ABI the same way; the app does
-//  it itself because the package's result can't be re-engraved with `repeat_config` (needed to
-//  keep repeats written out, the app's default), and its model runner can't be replaced (the
-//  reference tests replay upstream's own network outputs) or remembered between re-scorings.
+//  it itself because the package's model runner can't be replaced (the reference tests replay
+//  upstream's own network outputs) or remembered between re-scorings.
 //
 
 import CoreML
@@ -41,17 +40,22 @@ struct ScoreEngineError: Error, Equatable, CustomStringConvertible {
 
 // MARK: - Inputs
 
-/// The engine's four networks (`MTS_ModelKind`).
+/// The engine's five networks (`MTS_ModelKind`).
 enum ScoreModelKind: UInt32, Sendable, CaseIterable {
+    /// Follows the beat in windows of about 30 s.
     case beatTracker = 1
     case beatMetre = 2
     case noteRefinerPass1 = 3
     case noteRefinerPass2 = 4
+    /// Follows the beat over up to about 7 minutes at once; blended with `beatTracker`. One Core ML
+    /// package with a function for each input length (`ScoreModelRequest.function`).
+    case beatTrackerLong = 5
 
     /// The bundled Core ML model (`convert_coreml.py`'s names, as `runtime_config.json` gives them).
     var coreMLName: String {
         switch self {
         case .beatTracker: "MidiToScore_BeatTracker"
+        case .beatTrackerLong: "MidiToScore_BeatTrackerLong"
         case .beatMetre: "MidiToScore_BeatMetre"
         case .noteRefinerPass1: "MidiToScore_NoteRefinerPass1"
         case .noteRefinerPass2: "MidiToScore_NoteRefinerPass2"
@@ -66,10 +70,23 @@ struct ScoreTensor: Sendable, Equatable {
     var values: [Float]
 }
 
-/// Runs one of the engine's networks on its named inputs (batch dimension included) and returns
-/// its named outputs.
+/// A network the engine asks for, with its named inputs (batch dimension included).
+struct ScoreModelRequest: Sendable {
+    var model: ScoreModelKind
+    /// The function of the model's Core ML package to run, for a package with several (the long
+    /// beat tracker's input lengths, "XS" to "L"): the part of the engine's contract key
+    /// (`model1_long_beat_tracker:XS`) after the colon. Nil for a package with one.
+    var function: String?
+    var inputs: [ScoreTensor]
+
+    static func function(contractKey: String) -> String? {
+        contractKey.firstIndex(of: ":").map { String(contractKey[contractKey.index(after: $0)...]) }
+    }
+}
+
+/// Runs one of the engine's networks and returns its named outputs.
 protocol ScoreModelRunner: AnyObject, Sendable {
-    func run(_ model: ScoreModelKind, inputs: [ScoreTensor]) throws -> [ScoreTensor]
+    func run(_ request: ScoreModelRequest) throws -> [ScoreTensor]
 }
 
 /// A note as the engine takes it: recording seconds, MIDI pitch and velocity.
@@ -100,6 +117,13 @@ struct EngineLock: Sendable, Equatable, Codable {
         case tempoScale = 4
         /// Value: written time signature id.
         case writtenTS = 5
+        /// Value: fifths, -7 (flats) to 7. The kinds from here on only change how the bars are
+        /// written, never the beats, the bars or what the networks are asked.
+        case keyMajor = 6
+        case keyMinor = 7
+        /// Value: staff, 1 (upper) or 2 (lower).
+        case clefTreble = 8
+        case clefBass = 9
     }
 
     enum Value: Sendable, Equatable, Codable {
@@ -165,7 +189,7 @@ final class ScoreEngineCore: @unchecked Sendable {
             var action = MTS_NextAction()
             try ScoreEngineError.check(mts_session_next(session, &action), mts_session_last_error(session))
             let kind = action.kind
-            var request: (id: UInt64, model: ScoreModelKind, inputs: [ScoreTensor])?
+            var request: (id: UInt64, model: ScoreModelRequest)?
             do {
                 defer { mts_next_action_release(&action) }
                 if kind == UInt32(MTS_ACTION_RUN_MODEL.rawValue) {
@@ -182,8 +206,8 @@ final class ScoreEngineCore: @unchecked Sendable {
                 throw CancellationError()
             case UInt32(MTS_ACTION_RUN_MODEL.rawValue):
                 guard let request else { continue }
-                onRequest(request.model)
-                let outputs = try runner.run(request.model, inputs: request.inputs)
+                onRequest(request.model.model)
+                let outputs = try runner.run(request.model)
                 // A prediction can take a while: don't let the engine go on with work nobody wants.
                 try stopIfCancelled()
                 try Self.submit(outputs, requestID: request.id, session: session)
@@ -263,7 +287,7 @@ final class ScoreEngineCore: @unchecked Sendable {
     }
 
     /// The request's inputs, copied out of the engine's buffers (row-major).
-    private static func copyRequest(_ request: MTS_ModelRequest) throws -> (UInt64, ScoreModelKind, [ScoreTensor]) {
+    private static func copyRequest(_ request: MTS_ModelRequest) throws -> (UInt64, ScoreModelRequest) {
         guard let model = ScoreModelKind(rawValue: request.model) else {
             throw ScoreEngineError(status: Int32(MTS_STATUS_STATE_ERROR.rawValue), message: "unknown model \(request.model)")
         }
@@ -302,7 +326,8 @@ final class ScoreEngineCore: @unchecked Sendable {
             }
             tensors.append(ScoreTensor(name: String(cString: cName), shape: shape, values: values))
         }
-        return (request.request_id, model, tensors)
+        let function = request.contract_key.flatMap { ScoreModelRequest.function(contractKey: String(cString: $0)) }
+        return (request.request_id, ScoreModelRequest(model: model, function: function, inputs: tensors))
     }
 
     static func rowMajorStrides(_ shape: [Int]) -> [Int] {
@@ -387,28 +412,24 @@ final class EngineResult: @unchecked Sendable {
         if let handle { mts_result_destroy(handle) }
     }
 
-    /// Options for re-engraving (`mts_result_re_engrave_musicxml`'s JSON).
+    /// Options for engraving (`mts_result_engrave`'s JSON).
     struct Engraving: Sendable, Hashable, Encodable {
         /// "clean" or "easy", nil for every note.
         var simplify: String?
         var title: String
         var composer: String
         /// Whether a passage played twice is written once between repeat signs (upstream's
-        /// default detection). Upstream has no switch for it: off configures its repeat
-        /// detector so that no passage qualifies (`min_bars` beyond any piece).
+        /// default detection).
         var foldRepeats: Bool
 
-        static let noRepeatMinBars = 1_000_000
-
-        private enum CodingKeys: String, CodingKey { case simplify, title, composer, repeatConfig = "repeat_config" }
-        private struct RepeatConfig: Encodable { var min_bars: Int }
+        private enum CodingKeys: String, CodingKey { case simplify, title, composer, detectRepeats = "detect_repeats" }
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(simplify ?? "none", forKey: .simplify)
             try c.encode(title, forKey: .title)
             try c.encode(composer, forKey: .composer)
-            if !foldRepeats { try c.encode(RepeatConfig(min_bars: Self.noRepeatMinBars), forKey: .repeatConfig) }
+            if !foldRepeats { try c.encode(false, forKey: .detectRepeats) }
         }
 
         func json() throws -> String {
@@ -418,24 +439,69 @@ final class EngineResult: @unchecked Sendable {
         }
     }
 
-    /// The score written again with `engraving`.
-    func reEngrave(_ engraving: Engraving) throws -> String {
+    /// The score written again with `engraving`, and how that document is laid out.
+    func engrave(_ engraving: Engraving) throws -> (document: String, layout: EngineLayout) {
         let options = try engraving.json()
-        return try lock.withLock {
+        let (document, layout) = try lock.withLock { () throws -> (String, Data) in
             guard let handle else { throw ScoreEngineError(status: Int32(MTS_STATUS_STATE_ERROR.rawValue), message: "result released") }
-            var out: UnsafeMutablePointer<CChar>?
-            var length: UInt64 = 0
-            try ScoreEngineError.check(options.withCString { mts_result_re_engrave_musicxml(handle, $0, &out, &length) },
+            var xml: UnsafeMutablePointer<CChar>?, json: UnsafeMutablePointer<CChar>?
+            var xmlLength: UInt64 = 0, jsonLength: UInt64 = 0
+            try ScoreEngineError.check(options.withCString { mts_result_engrave(handle, $0, &xml, &xmlLength, &json, &jsonLength) },
                                        mts_result_last_error(handle))
-            guard let out else { throw ScoreEngineError(status: Int32(MTS_STATUS_NULL_POINTER.rawValue), message: "no document") }
-            defer { mts_string_free(out) }
-            return String(decoding: UnsafeRawBufferPointer(start: out, count: Int(length)), as: UTF8.self)
+            defer {
+                mts_string_free(xml)
+                mts_string_free(json)
+            }
+            guard let xml, let json else { throw ScoreEngineError(status: Int32(MTS_STATUS_NULL_POINTER.rawValue), message: "no document") }
+            return (String(decoding: UnsafeRawBufferPointer(start: xml, count: Int(xmlLength)), as: UTF8.self),
+                    Data(bytes: json, count: Int(jsonLength)))
         }
+        return (document, try JSONDecoder().decode(EngineLayout.self, from: layout))
+    }
+
+    /// What the networks make of the metre of `[start, end)` recording seconds: the probability of
+    /// each written time signature ("3/4"). Empty where there are no beats.
+    func writtenTimeSignatures(from start: Double, to end: Double) throws -> [String: Double] {
+        struct Evidence: Decodable {
+            struct Choice: Decodable { var label: String; var probability: Double }
+            var written_ts: [Choice]
+        }
+        let data = try lock.withLock { () throws -> Data in
+            guard let handle else { throw ScoreEngineError(status: Int32(MTS_STATUS_STATE_ERROR.rawValue), message: "result released") }
+            var json: UnsafeMutablePointer<CChar>?
+            var length: UInt64 = 0
+            try ScoreEngineError.check(mts_result_metre_evidence_json(handle, start, end, &json, &length), mts_result_last_error(handle))
+            guard let json else { throw ScoreEngineError(status: Int32(MTS_STATUS_NULL_POINTER.rawValue), message: "no evidence") }
+            defer { mts_string_free(json) }
+            return Data(bytes: json, count: Int(length))
+        }
+        let choices = try JSONDecoder().decode(Evidence.self, from: data).written_ts
+        return Dictionary(choices.map { ($0.label, $0.probability) }, uniquingKeysWith: { a, _ in a })
     }
 
     func decodeScore() throws -> EngineScore {
         try EngineScore.decode(scoreJSON)
     }
+}
+
+// MARK: - Layout JSON
+
+/// The fields of an engraving's layout JSON (`mts_result_engrave`) the app reads.
+struct EngineLayout: Decodable, Sendable, Equatable {
+    struct Measure: Decodable, Sendable, Equatable {
+        /// The measure (in recording order) whose notes are printed here.
+        var sourceMeasure: Int
+        /// "treble" or "bass" where the measure starts, for the upper and the lower staff.
+        var clefs: [String]
+
+        private enum CodingKeys: String, CodingKey { case sourceMeasure = "source_measure", clefs }
+    }
+
+    var printedMeasures: [Measure]
+    /// How this document folds repeats (a simplified one can fold others than the score's own).
+    var repeatMap: EngineScore.RepeatMap?
+
+    private enum CodingKeys: String, CodingKey { case printedMeasures = "printed_measures", repeatMap = "repeat_map" }
 }
 
 // MARK: - Score JSON
@@ -549,14 +615,24 @@ struct EngineScore: Decodable, Sendable, Equatable {
         private enum CodingKeys: String, CodingKey { case folded, repeats, unfoldedToVisual = "unfolded_to_visual" }
     }
 
+    /// A key or clef lock the engine took (`beatGrid.locks` lists the others).
+    struct NotationLock: Decodable, Sendable, Equatable {
+        var kind: String
+        var timeSec: Double
+
+        private enum CodingKeys: String, CodingKey { case kind, timeSec = "time_sec" }
+    }
+
     struct Metadata: Decodable, Sendable, Equatable {
         var keySegments: [KeySegment]
         var measureMap: [Measure]
         var repeatMap: RepeatMap?
         var trimOffsetSec: Double
+        var notationLocks: [NotationLock]?
 
         private enum CodingKeys: String, CodingKey {
             case keySegments = "key_segments", measureMap = "measure_map", repeatMap = "repeat_map", trimOffsetSec = "trim_offset_sec"
+            case notationLocks = "notation_locks"
         }
     }
 
@@ -574,36 +650,67 @@ struct EngineScore: Decodable, Sendable, Equatable {
 // MARK: - Core ML
 
 /// The bundled Core ML models, run on `computeUnits`. Outputs are float32 whatever the model
-/// computes in; a non-finite value fails the prediction (the caller can retry on the CPU).
+/// computes in; a non-finite value fails the prediction.
+///
+/// The models but BeatMetre compute in fp16, which Core ML's CPU kernels get wrong (Apple
+/// FB26047485, FB26047507): they are for the GPU (`SheetMusicEngine.defaultComputeUnits`).
 final class CoreMLScoreModels: ScoreModelRunner, @unchecked Sendable {
-    private let models: [ScoreModelKind: MLModel]
     let computeUnits: MLComputeUnits
+    private let bundle: Bundle
+    private let models: [ScoreModelKind: MLModel]
+    /// The long beat tracker for the input length used last. Only one is kept: each length is a
+    /// model of its own to Core ML, and a piece uses one (two when the engine listens again at
+    /// half speed).
+    private var long: (function: String, model: MLModel)?
+    private let lock = NSLock()
 
     static func bundledURL(_ model: ScoreModelKind, bundle: Bundle = .main) -> URL? {
         bundle.url(forResource: model.coreMLName, withExtension: "mlmodelc")
     }
 
     init(computeUnits: MLComputeUnits, bundle: Bundle = .main) throws {
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = computeUnits
         var models: [ScoreModelKind: MLModel] = [:]
-        for kind in ScoreModelKind.allCases {
-            guard let url = Self.bundledURL(kind, bundle: bundle) else { throw SheetMusicError.modelNotFound }
-            do {
-                models[kind] = try MLModel(contentsOf: url, configuration: configuration)
-            } catch {
-                throw SheetMusicError.incompatibleModel(error.localizedDescription)
-            }
+        for kind in ScoreModelKind.allCases where kind != .beatTrackerLong {
+            models[kind] = try Self.load(kind, function: nil, computeUnits: computeUnits, bundle: bundle)
         }
         self.models = models
         self.computeUnits = computeUnits
+        self.bundle = bundle
     }
 
-    func run(_ model: ScoreModelKind, inputs: [ScoreTensor]) throws -> [ScoreTensor] {
-        guard let mlModel = models[model] else { throw SheetMusicError.modelNotFound }
+    private static func load(_ kind: ScoreModelKind, function: String?, computeUnits: MLComputeUnits, bundle: Bundle) throws -> MLModel {
+        guard let url = bundledURL(kind, bundle: bundle) else { throw SheetMusicError.modelNotFound }
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = computeUnits
+        configuration.functionName = function
+        do {
+            return try MLModel(contentsOf: url, configuration: configuration)
+        } catch {
+            throw SheetMusicError.incompatibleModel(error.localizedDescription)
+        }
+    }
+
+    private func model(for request: ScoreModelRequest) throws -> MLModel {
+        guard request.model == .beatTrackerLong else {
+            guard let model = models[request.model] else { throw SheetMusicError.modelNotFound }
+            return model
+        }
+        guard let function = request.function else { throw SheetMusicError.incompatibleModel("no input length given") }
+        return try lock.withLock {
+            if let long, long.function == function { return long.model }
+            // Released before the next is loaded, so two are never held.
+            long = nil
+            let model = try Self.load(.beatTrackerLong, function: function, computeUnits: computeUnits, bundle: bundle)
+            long = (function, model)
+            return model
+        }
+    }
+
+    func run(_ request: ScoreModelRequest) throws -> [ScoreTensor] {
+        let mlModel = try model(for: request)
         return try autoreleasepool {
             var features: [String: MLFeatureValue] = [:]
-            for tensor in inputs {
+            for tensor in request.inputs {
                 let array = try MLMultiArray(shape: tensor.shape.map { NSNumber(value: $0) }, dataType: .float32)
                 // The strides and buffer to write are the ones this access gives (it may move the storage).
                 let copied = array.withUnsafeMutableBytes { raw, strides -> Bool in
@@ -681,10 +788,10 @@ final class MemoizingScoreModelRunner: ScoreModelRunner, @unchecked Sendable {
         self.byteBudget = byteBudget
     }
 
-    static func digest(_ model: ScoreModelKind, _ inputs: [ScoreTensor]) -> SHA256Digest {
+    static func digest(_ request: ScoreModelRequest) -> SHA256Digest {
         var hasher = SHA256()
-        withUnsafeBytes(of: model.rawValue) { hasher.update(bufferPointer: $0) }
-        for tensor in inputs.sorted(by: { $0.name < $1.name }) {
+        withUnsafeBytes(of: request.model.rawValue) { hasher.update(bufferPointer: $0) }
+        for tensor in request.inputs.sorted(by: { $0.name < $1.name }) {
             hasher.update(data: Data(tensor.name.utf8))
             for d in tensor.shape { withUnsafeBytes(of: Int64(d)) { hasher.update(bufferPointer: $0) } }
             tensor.values.withUnsafeBytes { hasher.update(bufferPointer: $0) }
@@ -692,14 +799,14 @@ final class MemoizingScoreModelRunner: ScoreModelRunner, @unchecked Sendable {
         return hasher.finalize()
     }
 
-    func run(_ model: ScoreModelKind, inputs: [ScoreTensor]) throws -> [ScoreTensor] {
-        let key = Self.digest(model, inputs)
+    func run(_ request: ScoreModelRequest) throws -> [ScoreTensor] {
+        let key = Self.digest(request)
         if let hit = outputs[key] {
             hits += 1
             return hit
         }
         misses += 1
-        let result = try base.run(model, inputs: inputs)
+        let result = try base.run(request)
         let size = result.reduce(0) { $0 + $1.values.count * 4 }
         outputs[key] = result
         order.append((key, size))
