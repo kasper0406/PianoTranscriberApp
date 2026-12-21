@@ -892,8 +892,6 @@ final class EditorDesign: RollDesign {
 
     // MARK: Selection
 
-    var selectedNoteIndex: Int? { selection?.index }
-
     func selectNote(at index: Int) {
         select(index)
     }

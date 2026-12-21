@@ -18,7 +18,6 @@ final class ProcessingStageTests: XCTestCase {
         XCTAssertEqual(ProcessingStage(.loadingAudio), .listening)
         XCTAssertEqual(ProcessingStage(.inferring(0)), .thinking)
         XCTAssertEqual(ProcessingStage(.inferring(0.7)), .thinking)
-        XCTAssertEqual(ProcessingStage(.stiching), .writing)
         XCTAssertEqual(ProcessingStage(.eventizing), .writing)
         XCTAssertEqual(InferenceProgress.inferring(0.25).inferenceFraction, 0.25)
         XCTAssertNil(InferenceProgress.eventizing.inferenceFraction)
@@ -125,7 +124,7 @@ final class ProcessingPresenterTests: XCTestCase {
         var shown: [Double] = []
         let reports: [InferenceProgress] = [
             .loadingAudio, .inferring(0.2), .inferring(-3), .inferring(.nan), .inferring(0.6),
-            .loadingAudio, .inferring(0.1), .stiching, .inferring(0.4), .eventizing, .notRunning,
+            .loadingAudio, .inferring(0.1), .eventizing, .inferring(0.4), .eventizing, .notRunning,
         ]
         for report in reports {
             clock += 0.6

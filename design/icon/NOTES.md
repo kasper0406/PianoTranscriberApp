@@ -4,7 +4,7 @@ Everything is in this folder. `contact-sheet.png` puts the current icon next to 
 
 ## 1. Critique of the current icon
 
-Sources: `reference/original-AppIcon.png` (the current App Store icon), `SmileWithEars.png`, `SmileNoEars.png` and `CatInfer_7_13.png`, copied read-only from the asset catalog.
+Sources: `reference/original-AppIcon.png` (the current App Store icon), `SmileWithEars.png`, `SmileNoEars.png` and `CatInfer_7_13.png`, copied read-only from the asset catalog (the last three have since been removed from the app; they are in the git history).
 
 **What reads as home-made**
 

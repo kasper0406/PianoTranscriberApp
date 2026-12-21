@@ -161,7 +161,7 @@ struct PlayerView: View {
     }
 
     private var barsTaskID: BarsTaskID {
-        let shown = showsBarLines && RollDesignID.resolved(storedDesign).showsBarLines && !(transcription?.notes.isEmpty ?? true)
+        let shown = showsBarLines && storedDesign.showsBarLines && !(transcription?.notes.isEmpty ?? true)
         return BarsTaskID(transcription: transcription?.id, corrections: isRecordAvailable ? record.scoreCorrections : nil,
                           options: isRecordAvailable ? record.scoreOptions : nil, isShown: shown)
     }

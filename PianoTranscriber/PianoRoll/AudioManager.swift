@@ -18,16 +18,12 @@ enum AudioManagerError: LocalizedError {
     case pianoUnavailable
     case originalAudioUnreadable(Error)
     case midiLoadFailed(Error)
-    case nothingStaged
-    case midiExportFailed(Error)
 
     var errorDescription: String? {
         switch self {
         case .pianoUnavailable: "The piano could not be built."
         case .originalAudioUnreadable(let error): "The original audio could not be opened: \(error.localizedDescription)"
         case .midiLoadFailed(let error): "The transcribed notes could not be prepared for playback: \(error.localizedDescription)"
-        case .nothingStaged: "There is no transcription to export."
-        case .midiExportFailed(let error): "The MIDI file could not be written: \(error.localizedDescription)"
         }
     }
 }
@@ -113,8 +109,6 @@ final class AudioManager: PlaybackEngine {
 
     private(set) var audioSelector = AudioSelector.midi
 
-    /// The Standard MIDI File currently loaded into the sequencer (also what gets exported).
-    private(set) var midiData: Data?
     private var pedals: [SustainPedalEvent] = []
 
     /// Whether `play()` started playback that has not been paused since.
@@ -383,7 +377,6 @@ final class AudioManager: PlaybackEngine {
         originalAudioDuration = Double(audioFile.length) / audioFile.fileFormat.sampleRate
         scheduleOriginalAudio(from: 0)
 
-        midiData = data
         pedals = StandardMidiFile.mergedPedals(transcription.pedals)
         sequencer.currentPositionInSeconds = 0.0
         startedAt = 0
@@ -404,7 +397,6 @@ final class AudioManager: PlaybackEngine {
         originalAudioFile = nil
         originalAudioDuration = 0
         replaceSequencer()
-        midiData = nil
         pedals = []
         startedAt = 0
     }
@@ -707,17 +699,5 @@ final class AudioManager: PlaybackEngine {
             \(bus.maximumReductionDB, format: .fixed(precision: 2)) dB, on \
             \(bus.limitedShare * 100, format: .fixed(precision: 1)) % of \(bus.frames) frames
             """)
-    }
-
-    /// Writes the staged MIDI (notes with velocities, sustain pedal as CC64) to a temporary `.mid` file.
-    func exportMidiFile(_ fileName: String) throws -> URL {
-        guard let midiData else { throw AudioManagerError.nothingStaged }
-        let midiFileURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(fileName).mid")
-        do {
-            try midiData.write(to: midiFileURL, options: .atomic)
-        } catch {
-            throw AudioManagerError.midiExportFailed(error)
-        }
-        return midiFileURL
     }
 }

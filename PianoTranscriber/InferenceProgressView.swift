@@ -11,7 +11,6 @@ enum InferenceProgress {
     case notRunning
     case loadingAudio
     case inferring(Double)
-    case stiching
     case eventizing
 }
 

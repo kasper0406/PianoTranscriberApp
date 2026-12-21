@@ -555,22 +555,15 @@ final class PianoTranscriberTests: XCTestCase {
         let url = try makeSineWav(filename: "stage_ok.wav", sampleRate: 44100, channels: 2, duration: 1.0)
         let audioManager = AudioManager()
         try audioManager.stage(Transcription(audioFileUrl: url, notes: [TranscribedNote(onset: 0.1, offset: 0.3, key: 60, velocity: 100)]))
-        XCTAssertNotNil(audioManager.midiData)
+        XCTAssertNotNil(audioManager.originalAudioFile)
 
         let missing = tempDir.appendingPathComponent("no_longer_there.wav")
         XCTAssertThrowsError(try audioManager.stage(Transcription(audioFileUrl: missing, notes: [TranscribedNote(onset: 0.2, offset: 0.4, key: 70, velocity: 100)])))
 
-        // Nothing of the previous song may be exported or played under the new transcription.
-        XCTAssertNil(audioManager.midiData)
+        // Nothing of the previous song may be played under the new transcription.
         XCTAssertNil(audioManager.originalAudioFile)
         XCTAssertEqual(audioManager.originalAudioDuration, 0)
         XCTAssertEqual(contents(of: audioManager.sequencer).tracks, 0)
-        XCTAssertThrowsError(try audioManager.exportMidiFile("no_longer_there")) { error in
-            guard case AudioManagerError.nothingStaged = error else {
-                XCTFail("Expected AudioManagerError.nothingStaged, got \(error)")
-                return
-            }
-        }
     }
 
     func testRollPlaybackFailedLoadClearsNotesAndScrubbingStaysSafe() throws {
@@ -588,7 +581,7 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertEqual(playback.duration, 0)
         XCTAssertTrue(playback.model.notes.isEmpty, "Notes of a transcription that could not be staged must not be shown")
         XCTAssertFalse(playback.isPlaying)
-        XCTAssertNil(audioManager.midiData)
+        XCTAssertNil(audioManager.originalAudioFile)
 
         playback.beginScrub()
         playback.scrub(to: 0.3)
@@ -751,7 +744,6 @@ final class PianoTranscriberTests: XCTestCase {
         XCTAssertFalse(audioManager.engine.isRunning)
         XCTAssertFalse(audioManager.isPlaying)
         XCTAssertNil(audioManager.originalAudioFile)
-        XCTAssertNil(audioManager.midiData)
 
         try audioManager.setupIfNeeded()
         XCTAssertTrue(audioManager.engine.isRunning)

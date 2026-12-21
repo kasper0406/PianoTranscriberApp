@@ -237,10 +237,6 @@ struct RollModel: Sendable {
     let noteEnd: NoteEnd
     /// Length of the piece in seconds (the audio's length).
     let duration: Double
-    /// The longest key-down duration; bounds how far back a visible-window query must look.
-    let maxNoteDuration: Double
-    /// The longest onset-to-release span.
-    let maxRingDuration: Double
     /// Lowest and highest key played, nil when there are no notes.
     let keyRange: ClosedRange<Int>?
     let density: RollDensity
@@ -269,8 +265,6 @@ struct RollModel: Sendable {
 
         var notes: [RollNote] = []
         notes.reserveCapacity(sorted.count)
-        var maxNote = 0.0
-        var maxRing = 0.0
         var low = Int.max
         var high = Int.min
         for (index, note) in sorted.enumerated() {
@@ -284,8 +278,6 @@ struct RollModel: Sendable {
             }
             notes.append(RollNote(onset: note.onset, offset: offset, key: note.key,
                                   velocity: min(max(note.velocity, 1), 127), hand: hands[index], release: release))
-            maxNote = max(maxNote, offset - note.onset)
-            maxRing = max(maxRing, release - note.onset)
             low = min(low, note.key)
             high = max(high, note.key)
         }
@@ -295,8 +287,6 @@ struct RollModel: Sendable {
         self.pedals = pedals
         self.noteEnd = noteEnd
         self.duration = max(0, duration)
-        self.maxNoteDuration = maxNote
-        self.maxRingDuration = maxRing
         self.keyRange = notes.isEmpty ? nil : low...high
         self.density = Self.makeDensity(notes: notes, duration: max(0, duration))
         self.loudness = Self.makeLoudness(notes: notes, duration: max(0, duration, onsets.last ?? 0))
