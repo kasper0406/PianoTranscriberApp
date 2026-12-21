@@ -445,13 +445,14 @@ final class TranscriptionLibrary {
     /// Deletes the record and its audio file (and with the record what was saved of its score).
     func delete(_ record: TranscriptionRecord) throws {
         let audioURL = audioURL(for: record)
-        let recordingName = Self.recordingFilename(for: record.id)
+        // A recording that was not renamed yet (see `saveRecording`) would be recovered at the next
+        // launch if it still had its recording name after its record is gone.
+        let recordingURL = audioDirectory.appending(path: Self.recordingFilename(for: record.id), directoryHint: .notDirectory)
+        try? FileManager.default.moveItem(at: recordingURL, to: audioURL)
         modelContext.delete(record)
         try save()
         // If this fails the file is an orphan, which `removeOrphanedAudioFiles` cleans up later.
         try? FileManager.default.removeItem(at: audioURL)
-        // A recording that could not be renamed yet, or the next launch would bring it back.
-        try? FileManager.default.removeItem(at: audioDirectory.appending(path: recordingName, directoryHint: .notDirectory))
     }
 
     /// Cleans up the audio directory at launch. A file that a record refers to, or that belongs

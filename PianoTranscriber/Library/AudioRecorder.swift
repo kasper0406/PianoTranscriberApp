@@ -411,7 +411,8 @@ extension SystemAudioRecorder: AVAudioRecorderDelegate {
     }
 
     /// Handled at once when called on the main thread, so a Stop cannot come in between and hide
-    /// why the recorder ended.
+    /// why the recorder ended. (Called on another thread, it still could: the recording is then
+    /// saved and transcribed as if stopped by the user.)
     private nonisolated func recorderEnded(_ recorderID: ObjectIdentifier, with event: RecorderEvent) {
         let end: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, let current = self.recorder, ObjectIdentifier(current) == recorderID else { return }
