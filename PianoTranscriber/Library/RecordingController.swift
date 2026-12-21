@@ -102,9 +102,10 @@ final class RecordingController {
         self.fileDuration = fileDuration
         self.now = now
         recorder.onEvent = { [weak self] event in
-            // The recorder has stopped by itself; keep what it wrote.
-            guard let self else { return }
-            Task { await self.finish(after: event) }
+            // The recorder has stopped by itself; keep what it wrote. Claimed right away, so a
+            // Stop arriving now cannot finish the recording first and lose the reason.
+            guard let self, let url = self.claimRecording() else { return }
+            Task { await self.finish(url, after: event) }
         }
     }
 
@@ -150,7 +151,8 @@ final class RecordingController {
     func stop() async {
         guard state == .recording else { return }
         recorder.stop()
-        await finish(after: nil)
+        guard let url = claimRecording() else { return }
+        await finish(url, after: nil)
     }
 
     /// Stops and deletes the recording.
@@ -174,23 +176,25 @@ final class RecordingController {
         switch state {
         case .permissionDenied, .tooShort, .stoppedEarly, .failed:
             state = .idle
+            runPendingActions()
         case .idle, .requestingPermission, .recording, .finishing:
             break
         }
     }
 
     /// Runs `action` once no recording is in progress: right away, or (stopping a recording in
-    /// progress first, which keeps it) after the recording has been saved and handed off. Used
-    /// for a file arriving from another app, so it is queued behind the recording rather than
-    /// ahead of it. Actions run in the order they were added.
+    /// progress first, which keeps it) after the recording has been saved and handed off. If it
+    /// ended (or was refused) with a message, after that is dismissed: the action may lead to an
+    /// alert of its own on the same screen. Used for a file arriving from another app, so it is
+    /// queued behind the recording rather than ahead of it. Actions run in the order they were added.
     func afterRecording(_ action: @escaping @MainActor () -> Void) {
         switch state {
         case .recording:
             pendingActions.append(action)
             Task { await stop() }
-        case .finishing:
+        case .requestingPermission, .permissionDenied, .finishing, .tooShort, .stoppedEarly, .failed:
             pendingActions.append(action)
-        case .idle, .requestingPermission, .permissionDenied, .tooShort, .stoppedEarly, .failed:
+        case .idle:
             action()
         }
     }
@@ -207,23 +211,27 @@ final class RecordingController {
         return Double(min(max((decibels - floor) / -floor, 0), 1))
     }
 
+    /// Moves on from recording to finishing, and returns the file to finish. Stop and a recorder
+    /// event can both arrive; the first one gets the file, the other nil.
+    private func claimRecording() -> URL? {
+        guard state == .recording, let url = fileURL else { return nil }
+        state = .finishing
+        endRecording()
+        fileURL = nil
+        return url
+    }
+
     /// The recorder has stopped (by request, or by itself with `event`): check the file, save it
     /// in the library and hand the record off for transcription.
     ///
     /// A recording is discarded only when it is known to be too short. One whose length cannot
     /// be read is kept (the transcription will tell). One the recorder stopped with an error is
     /// saved but not transcribed, and the user is told it stopped early.
-    private func finish(after event: RecorderEvent?) async {
-        // Stop and a recorder event can both arrive; the first one finishes.
-        guard state == .recording, let url = fileURL else { return }
-        state = .finishing
-        endRecording()
-        fileURL = nil
+    private func finish(_ url: URL, after event: RecorderEvent?) async {
         let duration = try? await fileDuration(url)
         if let duration, duration < Self.minimumDuration {
             library.discardRecording(at: url)
             state = .tooShort
-            runPendingActions()
             return
         }
 
@@ -232,18 +240,17 @@ final class RecordingController {
             record = try library.saveRecording(at: url, title: Self.defaultTitle(for: startDate), duration: duration, createdAt: startDate)
         } catch {
             state = .failed(String(localized: "\(error.localizedDescription) The recording is kept, and the app will try to add it again the next time it starts."))
-            runPendingActions()
             return
         }
 
         if event == .failed {
             state = .stoppedEarly
-        } else {
-            // Same turn as the hand-off, so the transcribing screen follows without a gap.
-            stoppedAtLimit = event == .reachedLimit
-            state = .idle
-            handOff(record)
+            return
         }
+        // Same turn as the hand-off, so the transcribing screen follows without a gap.
+        stoppedAtLimit = event == .reachedLimit
+        state = .idle
+        handOff(record)
         runPendingActions()
     }
 
