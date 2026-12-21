@@ -101,9 +101,10 @@ enum SheetMusicPipeline {
         }
     }
 
-    /// Longest piece the app scores, as before the engine: well above the app's 20-minute recording
-    /// and import limit, and transcriptions made when the limit was an hour.
-    static let maxSeconds = 2.0 * 3600
+    /// Longest piece the app scores: well above the app's 20-minute recording and import limit, and
+    /// as long as that limit once was. Scoring takes more memory the longer the piece is: on an
+    /// iPhone 18 Pro an hour peaks at 2.9 GB, and iOS killed the app on two hours.
+    static let maxSeconds = 3600.0
 
     /// The engine's input for a transcription, as upstream reads a performance MIDI file
     /// (`parse_performance_midi`): a note whose end is not after its start sounds for 20 ms, and
@@ -113,7 +114,7 @@ enum SheetMusicPipeline {
         guard !transcription.notes.isEmpty else { throw SheetMusicError.noNotes }
         func validTime(_ t: Double) -> Bool { t.isFinite && t >= 0 && t <= maxSeconds }
         func timeError(_ a: Double, _ b: Double) -> SheetMusicError {
-            .invalidInput(a.isFinite && b.isFinite && max(a, b) > maxSeconds ? "it is longer than two hours" : "an event has an invalid time")
+            .invalidInput(a.isFinite && b.isFinite && max(a, b) > maxSeconds ? "it is longer than an hour" : "an event has an invalid time")
         }
         var notes: [EngineNote] = []
         notes.reserveCapacity(transcription.notes.count)

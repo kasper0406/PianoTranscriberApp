@@ -55,11 +55,11 @@ final class RollBarsMeasurementTests: XCTestCase {
 
     /// Peak memory and time of scoring long pieces with the bundled networks, and of
     /// writing their renditions: what the length limit (`SheetMusicPipeline.maxSeconds`) rests on.
-    /// Minutes from `TEST_RUNNER_PT_MEASURE_MINUTES` (default "30,60,119"); lines are also appended to
+    /// Minutes from `TEST_RUNNER_PT_MEASURE_MINUTES` (default "4,30,59"); lines are also appended to
     /// `TEST_RUNNER_PT_MEASURE_OUT` when set.
     func testMeasureLongPieces() async throws {
         try XCTSkipUnless(enabled, "set TEST_RUNNER_PT_MEASURE_BARS=1")
-        let list = (ProcessInfo.processInfo.environment["PT_MEASURE_MINUTES"] ?? "30,60,119")
+        let list = (ProcessInfo.processInfo.environment["PT_MEASURE_MINUTES"] ?? "4,30,59")
             .split(separator: ",").compactMap { Double($0) }
         for minutes in list {
             let piece = Self.longPiece(minutes: minutes)

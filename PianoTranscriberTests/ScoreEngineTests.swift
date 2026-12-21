@@ -506,17 +506,29 @@ final class ScoreEngineTests: XCTestCase {
 
     // MARK: Long pieces
 
-    /// The longest piece the app scores (2 hours, many windows of the long beat tracker) is
+    /// The longest piece the app scores (an hour, many windows of the long beat tracker) is
     /// scored to its end.
-    func testTwoHourPieceIsScored() async throws {
+    func testHourLongPieceIsScored() async throws {
         let engine = try networkEngine()
         let seconds = SheetMusicPipeline.maxSeconds
         let transcription = generatedPiece(beats: Int(seconds * 2) - 10)
         let start = Date()
         let sheet = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: "Long")
-        print("[SheetMusic] 2 h, \(transcription.notes.count) notes: \(Date().timeIntervalSince(start)) s")
+        print("[SheetMusic] 1 h, \(transcription.notes.count) notes: \(Date().timeIntervalSince(start)) s")
         XCTAssertGreaterThan(try XCTUnwrap(sheet.bars.bars.last).end, seconds - 10)
         XCTAssertEqual(sheet.score.score?.notes.count, transcription.notes.count)
+    }
+
+    /// A longer piece is refused before any network runs, and the message names the limit.
+    func testPieceOverTheLimitIsRefused() async throws {
+        let engine = SheetMusicEngine(computeUnits: .cpuAndGPU)
+        let transcription = generatedPiece(beats: Int(SheetMusicPipeline.maxSeconds * 2) + 10)
+        do {
+            _ = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: "Too long")
+            XCTFail("a piece over the limit was scored")
+        } catch {
+            XCTAssertEqual(error as? SheetMusicError, .invalidInput("it is longer than an hour"))
+        }
     }
 
     // MARK: Networks that fail
