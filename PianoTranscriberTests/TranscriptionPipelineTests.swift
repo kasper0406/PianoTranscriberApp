@@ -973,12 +973,13 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertNil(valid, "the same outputs with ordinary values are accepted")
     }
 
-    /// The model's outputs for `inputs`, every element of every head being `value`.
+    /// The model's outputs for `inputs`, in its data type, every element of every
+    /// head being `value`.
     private nonisolated static func outputs(for inputs: [MLFeatureProvider], value: Float) throws -> MLBatchProvider {
         MLArrayBatchProvider(array: try inputs.map { _ in
             var heads: [String: MLFeatureValue] = [:]
             for head in ModelOutputHeads.Head.allCases {
-                let array = MLShapedArray<Float>(repeating: value, shape: [1, 250, ModelOutputHeads.channels(of: head)])
+                let array = MLShapedArray<Float16>(repeating: Float16(value), shape: [1, 250, ModelOutputHeads.channels(of: head)])
                 heads[head.featureName] = MLFeatureValue(multiArray: MLMultiArray(array))
             }
             return try MLDictionaryFeatureProvider(dictionary: heads)

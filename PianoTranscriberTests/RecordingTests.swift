@@ -1026,7 +1026,7 @@ final class RecordingLibraryTests: XCTestCase {
     }
 
     /// Cancelled while it is being transcribed, a recording stays in the library, and the queue
-    /// goes on with what is asked for next.
+    /// goes on with what is asked for next. Those that were waiting are dropped from it.
     func testCancellingTheQueueKeepsTheRecording() async throws {
         let started = expectation(description: "transcribing")
         let cancelled = expectation(description: "cancelled")
@@ -1046,8 +1046,10 @@ final class RecordingLibraryTests: XCTestCase {
             return Transcription(audioFileUrl: url, notes: notes)
         }
         let record = try saveRecording()
+        let waiting = try saveRecording()
 
         importer.transcribe(record)
+        importer.transcribe(waiting)
         await fulfillment(of: [started], timeout: 10)
         importer.cancel()
         XCTAssertFalse(importer.isImporting, "The progress screen goes away at once")
@@ -1055,8 +1057,8 @@ final class RecordingLibraryTests: XCTestCase {
 
         XCTAssertNil(importer.importedRecord)
         XCTAssertNil(importer.failureMessage)
-        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false])
-        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
+        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false, false])
+        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename, waiting.audioFilename].sorted())
         XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
 
         importer.transcribe(record)
@@ -1065,7 +1067,7 @@ final class RecordingLibraryTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(importer.importedRecord === record)
-        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [true])
+        XCTAssertEqual(try savedRecords().filter(\.isTranscribed).map(\.id), [record.id], "The one still waiting was dropped from the queue")
     }
 
     func testFailedTranscriptionThroughTheQueueKeepsTheRecordingAndSaysSo() async throws {

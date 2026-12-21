@@ -41,11 +41,12 @@ final class PianoTranscriberUITests: XCTestCase {
         for (title, id) in [("Editor", "editor"), ("Ribbon", "ribbon"), ("Waterfall", "waterfall")] {
             app.buttons["More Options"].firstMatch.tap()
             let item = app.buttons[title].firstMatch
-            let bars = app.buttons["bar-lines-toggle"].firstMatch
-            XCTAssertTrue(bars.waitForExistence(timeout: 5) || item.exists, "the menu opens")
+            // By what it shows first: the audio source in landscape, the designs in portrait.
+            let menu = app.collectionViews.containing(NSPredicate(format: "label IN {'Midi', 'Waterfall'}")).firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 5), "the menu opens")
             // In landscape the menu is taller than the screen and its last items are not there
             // until it is scrolled.
-            if !item.exists { app.collectionViews.containing(.button, identifier: "bar-lines-toggle").firstMatch.swipeUp() }
+            if !item.exists { menu.swipeUp() }
             XCTAssertTrue(item.waitForExistence(timeout: 5), "\(title) in the menu")
             item.tap()
             XCTAssertTrue(app.otherElements["piano-roll-\(id)"].waitForExistence(timeout: 5), "Selecting \(title) while playing switches the design")

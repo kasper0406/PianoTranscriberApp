@@ -385,6 +385,19 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertEqual(peak, 0, "nothing sounds after all-off, and no key is stuck")
     }
 
+    /// Pause and Play again before the piano has rendered: the pedal Play restores does not
+    /// replace the silencing pause asked for.
+    func testAPedalRequestKeepsAPendingAllOff() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let ringing = driver.render(frames: frames(0.5), events: [UnitDriver.noteOn(0.05, 48), UnitDriver.noteOn(0.05, 64)])
+        XCTAssertGreaterThan(rms(ringing.left[frames(0.4)...]), 0.002)
+        driver.unit.allOff()
+        driver.unit.setSustain(1)
+        let after = driver.render(frames: frames(0.3))
+        XCTAssertLessThan(rms(after.left[frames(0.05)...]), 1e-5, "the old notes stop, although the pedal is down")
+    }
+
     /// CC 120 (all sound off) silences at its frame and leaves the pedal where it was.
     func testAllSoundOffSilencesAndKeepsThePedal() throws {
         let driver = try UnitDriver()
