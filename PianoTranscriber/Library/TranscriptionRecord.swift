@@ -45,9 +45,9 @@ final class TranscriptionRecord {
     /// events and the corrections (otherwise recomputed and replaced). Optional so stores written
     /// before it existed open unchanged.
     var scoreBars: Data?
-    /// The scorer's beat tracker output (`StoredScorerBeats`, a few MB), saved so scoring again
-    /// (opening the sheet in a later session, a correction) skips the slowest network; nil until
-    /// first computed, and used only while its key matches. Optional, as `scoreBars`.
+    /// The beat tracker output earlier versions saved (a few MB). No longer read: midi-to-score's
+    /// engine can't start from it. Kept in the schema so stores open unchanged; cleared when the
+    /// record's bars are next saved.
     @Attribute(.externalStorage) var scorerBeats: Data?
     /// The sheet music options chosen for this piece (`ScoreOptions.encoded()`), nil for the
     /// default (every note). Optional, as `scoreBars`.

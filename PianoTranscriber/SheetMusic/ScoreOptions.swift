@@ -4,7 +4,7 @@
 //
 //  How a transcription's sheet music is written for reading, chosen per piece: which notes it
 //  prints (every note, or upstream's "clean" / "easy" learner simplification) and whether passages
-//  played twice are printed once between repeat signs (upstream's `detect_repeats`). Saved with
+//  played twice are printed once between repeat signs (upstream's repeat detection). Saved with
 //  the transcription (`TranscriptionRecord.scoreOptions`).
 //
 //  An option never changes what is scored (beats, bars, keys, the corrections): it only changes
@@ -24,12 +24,12 @@ struct ScoreOptions: Codable, Equatable, Hashable, Sendable {
         case clean
         case easy
 
-        /// The writer's learner preset; nil prints every note.
-        var simplify: ScoreSimplify.Mode? {
+        /// The engine's learner preset (`simplify`); nil prints every note.
+        var simplify: String? {
             switch self {
             case .all: nil
-            case .clean: .clean
-            case .easy: .easy
+            case .clean: "clean"
+            case .easy: "easy"
             }
         }
 
@@ -117,6 +117,10 @@ struct SheetRendition: Sendable {
             self.title = title
             self.composer = composer
         }
+
+        var engraving: EngineResult.Engraving {
+            EngineResult.Engraving(simplify: notes.simplify, title: title, composer: composer, foldRepeats: foldRepeats)
+        }
     }
 
     /// The `ScoredSheet.id` it was written from.
@@ -124,71 +128,24 @@ struct SheetRendition: Sendable {
     var key: Key
     /// The MusicXML document.
     var document: String
-    /// The result as `document` draws it: simplified (if it is) and with rolled chords snapped.
-    /// Never folded: its measures are the unfolded ones, in recording order.
-    var drawn: ScoreResult
-    /// The repeats folded (`.none` unless `key.foldRepeats` found some): which printed measure
-    /// each unfolded measure is, and the passes.
-    var repeats: ScoreRepeats.Map = .none
+    /// Its measures on the recording's time axis, in recording order (with repeats folded, each
+    /// with the number printed and its pass).
+    var bars: ScoreBars
 
     func matches(sheet: ScoredSheet, key: Key) -> Bool { sheetID == sheet.id && self.key == key }
 }
 
 extension ScoredSheet {
-    /// The sheet written with `key`'s notes, title and composer. With every note, its own title and
-    /// no composer it is the sheet's own document. Corrections (pinned clefs) apply as they do to
-    /// the sheet. Pure: safe off the main actor, and every call prepares its own records.
+    /// The sheet written with `key`'s notes, repeats, title and composer: the engine engraves the
+    /// scored result again (no networks run). Every note with repeats written out, the scored
+    /// title and no composer is the sheet's own document. Safe off the main actor.
     func rendition(_ key: SheetRendition.Key) throws -> SheetRendition {
-        if key.notes == .all, !key.foldRepeats, key.title == result.title, key.composer == result.composer {
-            return SheetRendition(sheetID: id, key: key, document: document, drawn: drawn)
+        if key.engraving == Self.adjustEngraving(title: title) {
+            return SheetRendition(sheetID: id, key: key, document: document, bars: bars)
         }
-        var named = result
-        named.title = key.title
-        named.composer = key.composer
-        // Pinned clefs are in the sheet's (unfolded) bars. A repeat whose two passes would be
-        // printed with different pinned clefs is not folded: the fold would hide the pin.
-        let pinned = corrections.clefSegments(sections: sections, autoClefs: autoClefs)
-        var keep: (@Sendable (ScoreRepeats.Section) -> Bool)?
-        if let pinned {
-            keep = { section in ScoredSheet.samePinnedClefs(pinned, section) }
-        }
-        let printed = MusicXMLWriter.printedRecords(named, simplify: key.notes.simplify.map(ScoreSimplify.Config.preset),
-                                                    detectRepeats: key.foldRepeats, keepRepeat: keep)
-        let clefs = pinned.map { Self.fitted($0, numBars: printed.layout.lastMeasure) }
-        let document = try MusicXMLWriter.document(printed: printed, clefSegments: clefs)
-        var drawn = printed.result
-        drawn.title = result.title
-        drawn.composer = result.composer
-        return SheetRendition(sheetID: id, key: key, document: document, drawn: drawn, repeats: printed.repeats)
-    }
-
-    /// Whether every bar of a repeat's first pass has the pinned clefs of the matching bar of its
-    /// second pass (bars are 0-based: measure m is bar m - 1, and a pickup shares bar 0).
-    static func samePinnedClefs(_ segments: [Int: [MusicXMLWriter.ClefSegment]], _ section: ScoreRepeats.Section) -> Bool {
-        for (staff, segs) in segments {
-            let fallback = MusicXMLWriter.Clef.defaultClef(staff: staff)
-            for k in 0..<section.pass1.count {
-                let first = MusicXMLWriter.Clef.forBar(max(0, section.pass1.lowerBound + k - 1), default: fallback, segments: segs)
-                let second = MusicXMLWriter.Clef.forBar(max(0, section.pass2.lowerBound + k - 1), default: fallback, segments: segs)
-                if first != second { return false }
-            }
-        }
-        return true
-    }
-
-    /// Clef segments made for the sheet's measures, fitted to `numBars` measures: simplification
-    /// can leave a different last measure (trailing notes dropped).
-    static func fitted(_ segments: [Int: [MusicXMLWriter.ClefSegment]], numBars: Int) -> [Int: [MusicXMLWriter.ClefSegment]] {
-        let bars = max(1, numBars)
-        var out: [Int: [MusicXMLWriter.ClefSegment]] = [:]
-        for (staff, segs) in segments {
-            var fitted = segs.filter { $0.startBar < bars }.map {
-                MusicXMLWriter.ClefSegment(startBar: $0.startBar, endBar: min($0.endBar, bars), clef: $0.clef)
-            }
-            guard !fitted.isEmpty else { continue }
-            fitted[fitted.count - 1].endBar = bars
-            out[staff] = fitted
-        }
-        return out
+        let (document, layout) = try result.engrave(key.engraving)
+        let bars = key.foldRepeats ? ScoreBars(score: score, foldedDocument: document, map: layout.repeatMap)
+            : ScoreBars(score: score, document: document)
+        return SheetRendition(sheetID: id, key: key, document: document, bars: bars)
     }
 }
