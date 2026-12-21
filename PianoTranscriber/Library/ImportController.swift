@@ -35,8 +35,7 @@ final class ImportController {
     /// The failures to show the user, once nothing is importing any more: the queue goes on after
     /// a failure, so there can be several. Nil when there are none.
     var failureMessage: String? {
-        guard !isImporting, let first = failures.first else { return nil }
-        guard failures.count > 1 else { return first.message }
+        guard !isImporting, !failures.isEmpty else { return nil }
         return failures.map { "\($0.name): \($0.message)" }.joined(separator: "\n\n")
     }
 
@@ -70,15 +69,22 @@ final class ImportController {
         enqueue(.record(record))
     }
 
-    /// The user has seen `failureMessage`. Ignored while importing: the alert then went away
-    /// because another request arrived, and comes back when that is done.
+    /// The user has seen `failureMessage`. Starts what was requested meanwhile.
     func acknowledgeFailures() {
         guard !isImporting else { return }
         failures.removeAll()
+        processIfPossible()
     }
 
     private func enqueue(_ request: Request) {
         queue.append(request)
+        processIfPossible()
+    }
+
+    /// Requests made while failures are being shown wait until those are acknowledged, so the
+    /// message on screen always covers everything that `acknowledgeFailures()` clears.
+    private func processIfPossible() {
+        guard !queue.isEmpty, isImporting || failures.isEmpty else { return }
         isImporting = true
         if task == nil {
             startProcessing()
@@ -86,7 +92,8 @@ final class ImportController {
     }
 
     /// Cancels the running import and drops the queued ones. The progress screen goes away
-    /// immediately; the abandoned run cleans up after itself in the background.
+    /// immediately, unless earlier failures are still to be shown; the abandoned run cleans up
+    /// after itself in the background.
     func cancel() {
         let dropped = queue
         queue.removeAll()
@@ -176,7 +183,7 @@ final class ImportController {
             isImporting = false
         } else {
             // Requests that arrived while a cancelled run was winding down.
-            startProcessing()
+            processIfPossible()
         }
     }
 

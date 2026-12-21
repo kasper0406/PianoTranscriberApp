@@ -176,13 +176,16 @@ final class RecordingController {
         switch state {
         case .permissionDenied, .tooShort, .stoppedEarly, .failed:
             state = .idle
+            runPendingActions()
         case .idle, .requestingPermission, .recording, .finishing:
             break
         }
     }
 
     /// Runs `action` once no recording is in progress: right away, or (stopping a recording in
-    /// progress first, which keeps it) after the recording has been saved and handed off. Used
+    /// progress first, which keeps it) after the recording has been saved and handed off. If it
+    /// ended with a message, after that is dismissed: the action may lead to an alert of its own
+    /// on the same screen. Used
     /// for a file arriving from another app, so it is queued behind the recording rather than
     /// ahead of it. Actions run in the order they were added.
     func afterRecording(_ action: @escaping @MainActor () -> Void) {
@@ -190,9 +193,9 @@ final class RecordingController {
         case .recording:
             pendingActions.append(action)
             Task { await stop() }
-        case .finishing:
+        case .finishing, .tooShort, .stoppedEarly, .failed:
             pendingActions.append(action)
-        case .idle, .requestingPermission, .permissionDenied, .tooShort, .stoppedEarly, .failed:
+        case .idle, .requestingPermission, .permissionDenied:
             action()
         }
     }
@@ -230,7 +233,6 @@ final class RecordingController {
         if let duration, duration < Self.minimumDuration {
             library.discardRecording(at: url)
             state = .tooShort
-            runPendingActions()
             return
         }
 
@@ -239,18 +241,17 @@ final class RecordingController {
             record = try library.saveRecording(at: url, title: Self.defaultTitle(for: startDate), duration: duration, createdAt: startDate)
         } catch {
             state = .failed(String(localized: "\(error.localizedDescription) The recording is kept, and the app will try to add it again the next time it starts."))
-            runPendingActions()
             return
         }
 
         if event == .failed {
             state = .stoppedEarly
-        } else {
-            // Same turn as the hand-off, so the transcribing screen follows without a gap.
-            stoppedAtLimit = event == .reachedLimit
-            state = .idle
-            handOff(record)
+            return
         }
+        // Same turn as the hand-off, so the transcribing screen follows without a gap.
+        stoppedAtLimit = event == .reachedLimit
+        state = .idle
+        handOff(record)
         runPendingActions()
     }
 

@@ -448,6 +448,19 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertEqual(events.last, "import C", "Runs right away when nothing is recording")
     }
 
+    /// Its import could fail with an alert of its own, on the same screen.
+    func testAFileArrivingWhileARecordingFailsWaitsUntilTheMessageIsDismissed() async throws {
+        await controller.start()
+        recorder.end(with: .failed)
+        controller.afterRecording { [unowned self] in events.append("import A") }
+        await waitUntil { controller.state == .stoppedEarly }
+        controller.afterRecording { [unowned self] in events.append("import B") }
+        XCTAssertEqual(events.last, "start")
+
+        controller.dismissMessage()
+        XCTAssertEqual(Array(events.suffix(2)), ["import A", "import B"])
+    }
+
     func testAFileArrivingBeforeACancelIsNotLost() async throws {
         await controller.start()
         controller.afterRecording { [unowned self] in events.append("import A") }
@@ -894,6 +907,7 @@ final class RecordingLibraryTests: XCTestCase {
         let tooShort = try makeRecording(seconds: 0.5, at: audioDir.appendingPathComponent(".\(UUID().uuidString).recording.m4a"))
         let unreadable = audioDir.appendingPathComponent(".\(UUID().uuidString).recording.m4a")
         try Data([1, 2, 3]).write(to: unreadable)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-8 * 24 * 60 * 60)], ofItemAtPath: unreadable.path)
         // ...and by an import interrupted mid-transcription (the user still has the source).
         let importLeftover = audioDir.appendingPathComponent("\(UUID().uuidString).wav")
         try Data([4, 5, 6]).write(to: importLeftover)
@@ -920,6 +934,21 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertEqual(try relaunched.removeOrphanedAudioFiles(), [])
         XCTAssertEqual(try savedRecords().count, 3)
         XCTAssertFalse(FileManager.default.fileExists(atPath: inProgress.path))
+    }
+
+    /// Not being readable now does not prove a recording worthless.
+    func testAnUnreadableRecordingIsKeptAndRecoveredOnceItCanBeRead() throws {
+        let recording = audioDir.appendingPathComponent(".\(UUID().uuidString).recording.m4a")
+        try Data([1, 2, 3]).write(to: recording)
+        XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+        XCTAssertEqual(try audioDirectoryContents(), [recording.lastPathComponent])
+        XCTAssertEqual(try savedRecords().count, 0)
+
+        try FileManager.default.removeItem(at: recording)
+        _ = try makeRecording(seconds: 2, at: recording)
+        XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+        XCTAssertEqual(try audioDirectoryContents(), try savedRecords().map(\.audioFilename))
+        XCTAssertEqual(try savedRecords().count, 1)
     }
 
     func testDiscardedRecordingIsRemoved() throws {
@@ -994,12 +1023,26 @@ final class RecordingLibraryTests: XCTestCase {
 
         let message = try XCTUnwrap(importer.failureMessage)
         XCTAssertEqual(message.components(separatedBy: "kept in your library").count - 1, 2, message)
-        XCTAssertTrue(message.contains("Broken: "), message)
-        XCTAssertTrue(message.contains("Also Broken: "), message)
+        let parts = message.components(separatedBy: "\n\n")
+        XCTAssertEqual(parts.count, 2, message)
+        XCTAssertTrue(parts.first?.hasPrefix("Broken: ") ?? false, message)
+        XCTAssertTrue(parts.last?.hasPrefix("Also Broken: ") ?? false, message)
         XCTAssertTrue(importer.isShowingProgress, "Until acknowledged")
         XCTAssertNil(importer.importedRecord)
         XCTAssertEqual(importer.run, 2, "Each queued request is its own run")
         XCTAssertEqual(importer.importedRun, 0, "No run produced a result")
+
+        // Another request while the failures are shown waits, so they cannot be missed.
+        importer.transcribe(record)
+        XCTAssertFalse(importer.isImporting)
+        XCTAssertEqual(importer.failureMessage, message)
+        importer.acknowledgeFailures()
+        XCTAssertTrue(importer.isImporting, "Now it starts")
+        while importer.isImporting, Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(importer.run, 3)
+        XCTAssertTrue(try XCTUnwrap(importer.failureMessage).hasPrefix("Broken: "))
         importer.acknowledgeFailures()
         XCTAssertNil(importer.failureMessage)
         XCTAssertFalse(importer.isShowingProgress)

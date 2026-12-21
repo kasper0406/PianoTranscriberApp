@@ -81,6 +81,9 @@ final class TranscriptionLibrary {
     /// Recordings shorter than this are not worth keeping (nothing useful to transcribe).
     static let minimumRecordingDuration: TimeInterval = 1
 
+    /// How long an abandoned recording that cannot be read is kept.
+    private static let unreadableRecordingLifetime: TimeInterval = 7 * 24 * 60 * 60
+
     private static let recordingSuffix = ".recording.\(recordingExtension)"
 
     /// The id in a name made by `makeRecordingURL()`; it becomes the record's id, so the sweep can
@@ -451,8 +454,10 @@ final class TranscriptionLibrary {
     /// - any other recording left under its in-progress name (the app was killed while recording,
     ///   or saving it failed) is recovered as a record that is not transcribed, if it is a readable
     ///   recording of at least `minimumRecordingDuration`;
+    /// - a recording that cannot be read is tried again at later launches, and removed once it is
+    ///   older than `unreadableRecordingLifetime`;
     /// - everything else is removed: leftovers of interrupted imports (the user still has the
-    ///   source) and recordings that cannot be read or are too short.
+    ///   source) and recordings that are too short.
     ///
     /// Returns the removed file names.
     @discardableResult
@@ -485,16 +490,21 @@ final class TranscriptionLibrary {
 
     private enum Recovery {
         case recovered
-        /// Usable but could not be saved now; left for the next launch.
+        /// Could not be read or saved now; left for the next launch.
         case kept
         case unusable
     }
 
     private func recoverRecording(at url: URL) -> Recovery {
-        guard let duration = try? Self.probeDuration(of: url), duration >= Self.minimumRecordingDuration else {
-            return .unusable
+        let dates = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        guard let duration = try? Self.probeDuration(of: url) else {
+            // Usually the app was killed while recording, which leaves a file that can never be
+            // read. But that is not certain, and it may be the only copy.
+            let age = Date.now.timeIntervalSince(dates?.contentModificationDate ?? .now)
+            return age > Self.unreadableRecordingLifetime ? .unusable : .kept
         }
-        let createdAt = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .now
+        guard duration >= Self.minimumRecordingDuration else { return .unusable }
+        let createdAt = dates?.creationDate ?? .now
         do {
             _ = try saveRecording(at: url, title: Self.recordingTitle(for: createdAt), duration: duration, createdAt: createdAt)
             return .recovered

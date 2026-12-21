@@ -403,18 +403,24 @@ extension SystemAudioRecorder: AVAudioRecorderDelegate {
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
         // Only reached when the recorder stopped by itself: at the duration limit, or (flag false)
         // because encoding failed.
-        let recorderID = ObjectIdentifier(recorder)
-        Task { @MainActor [weak self] in
-            guard let self, let current = self.recorder, ObjectIdentifier(current) == recorderID else { return }
-            self.end(with: flag ? .reachedLimit : .failed)
-        }
+        recorderEnded(ObjectIdentifier(recorder), with: flag ? .reachedLimit : .failed)
     }
 
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
-        let recorderID = ObjectIdentifier(recorder)
-        Task { @MainActor [weak self] in
+        recorderEnded(ObjectIdentifier(recorder), with: .failed)
+    }
+
+    /// Handled at once when called on the main thread, so a Stop cannot come in between and hide
+    /// why the recorder ended.
+    private nonisolated func recorderEnded(_ recorderID: ObjectIdentifier, with event: RecorderEvent) {
+        let end: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self, let current = self.recorder, ObjectIdentifier(current) == recorderID else { return }
-            self.end(with: .failed)
+            self.end(with: event)
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(end)
+        } else {
+            Task { @MainActor in end() }
         }
     }
 }
