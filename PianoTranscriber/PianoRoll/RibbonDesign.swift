@@ -234,7 +234,7 @@ final class RibbonDesign: RollDesign {
     @ObservationIgnored private let gate = RollAnimationGate()
 
     @ObservationIgnored private let playback: RollPlayback
-    @ObservationIgnored private var pixelsPerSecond: CGFloat = 70
+    @ObservationIgnored private(set) var pixelsPerSecond: CGFloat = 70
     @ObservationIgnored private(set) var layout: RibbonLayout?
     @ObservationIgnored private var loadedGeneration = -1
     @ObservationIgnored private var pinchStart: CGFloat?
@@ -673,82 +673,20 @@ final class RibbonDesign: RollDesign {
             return stripDrag(from: point, layout: layout)
         }
         guard point.y >= layout.roll.minY, point.y <= layout.roll.maxY else { return nil }
-        final class DragState {
-            var started = false
-            var last: CGPoint
-            init(_ start: CGPoint) { last = start }
-        }
-        let state = DragState(point)
         isInteracting = true
-        return RollDragHandler(
-            changed: { [weak self] location in
-                guard let self else { return }
-                if !state.started, hypot(location.x - point.x, location.y - point.y) > 6 {
-                    state.started = true
-                    self.playback.beginScrub()
-                }
-                if state.started {
-                    self.playback.scrub(by: -Double((location.x - state.last.x) / self.pixelsPerSecond))
-                }
-                state.last = location
-            },
-            ended: { [weak self] location, velocity in
-                guard let self else { return }
-                self.isInteracting = false
-                if state.started {
-                    self.playback.endScrub(velocity: -Double(velocity.dx / self.pixelsPerSecond))
-                } else {
-                    self.tapStroke(at: location)
-                }
-            },
-            cancelled: { [weak self] in
-                guard let self else { return }
-                self.isInteracting = false
-                if state.started { self.playback.endScrub() }
-            }
-        )
+        return .scrub(from: point, on: playback, pixelsPerSecond: { self.pixelsPerSecond }, onTap: { self.tapStroke(at: $0) },
+                      onEnd: { self.isInteracting = false })
     }
 
-    /// The top strip: touch to jump, drag to scrub through the whole piece. The jump waits until
-    /// the touch is a tap or has moved, so the first finger of a pinch that starts here does not
-    /// seek; a cancelled drag puts the position back. The mapping follows the current layout.
+    /// The top strip shows the whole piece.
     private func stripDrag(from point: CGPoint, layout: RibbonLayout) -> RollDragHandler {
         let duration = playback.duration
         let startRect = layout.strip
-        let origin = playback.position
-        final class DragState { var started = false }
-        let state = DragState()
         isInteracting = true
-        let target: @MainActor (CGFloat) -> Double = { [weak self] x in
-            RibbonStrip(rect: self?.layout?.strip ?? startRect, duration: duration).time(atX: x)
-        }
-        return RollDragHandler(
-            changed: { [weak self] location in
-                guard let self else { return }
-                if !state.started, hypot(location.x - point.x, location.y - point.y) > 4 {
-                    state.started = true
-                    self.playback.beginScrub()
-                }
-                if state.started { self.playback.scrub(to: target(location.x)) }
-            },
-            ended: { [weak self] location, _ in
-                guard let self else { return }
-                self.isInteracting = false
-                if state.started {
-                    self.playback.scrub(to: target(location.x))
-                    self.playback.endScrub()
-                } else {
-                    self.playback.seek(to: target(location.x))
-                }
-            },
-            cancelled: { [weak self] in
-                guard let self else { return }
-                self.isInteracting = false
-                if state.started {
-                    self.playback.scrub(to: origin)
-                    self.playback.endScrub()
-                }
-            }
+        return .timeline(
+            from: point, on: playback,
+            time: { x in RibbonStrip(rect: self.layout?.strip ?? startRect, duration: duration).time(atX: x) },
+            onEnd: { self.isInteracting = false }
         )
     }
 

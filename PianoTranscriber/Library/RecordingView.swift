@@ -73,12 +73,7 @@ struct RecordingBehaviour: ViewModifier {
                 actions: { Button("OK") {} },
                 message: { Text("Something went wrong while recording, so it stopped. What was recorded is saved in your library; tap it there to transcribe it.") }
             )
-            .alert(
-                "Can't Record",
-                isPresented: Binding(get: { failureMessage != nil }, set: { if !$0 { controller.dismissMessage() } }),
-                actions: { Button("OK") {} },
-                message: { Text(failureMessage ?? "") }
-            )
+            .messageAlert("Can't Record", message: failureMessage) { controller.dismissMessage() }
             .onChange(of: scenePhase) { _, phase in
                 // Without background audio the recording cannot go on; keep what was recorded.
                 if phase == .background {

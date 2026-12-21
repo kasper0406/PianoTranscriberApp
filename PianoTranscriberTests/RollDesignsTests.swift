@@ -454,6 +454,62 @@ final class OverviewDragTests: XCTestCase {
         XCTAssertEqual(playback.position, 5, accuracy: 1e-9)
     }
 
+    /// The Editor's ruler and the Ribbon's roll: dragging left moves forward at the design's scale
+    /// once the finger has moved, a flick coasts on, and a cancelled drag stays where it is.
+    func testScrubbingFollowsTheFingerAndCoastsInTheEditorAndTheRibbon() throws {
+        func check(_ design: any RollDesign, _ playback: RollPlayback, at point: CGPoint, pixelsPerSecond: Double,
+                   line: UInt = #line) throws {
+            var handler = try XCTUnwrap(design.beginDrag(at: point), line: line)
+            XCTAssertTrue(design.needsAnimationFrames, line: line)
+            handler.changed(CGPoint(x: point.x - 5, y: point.y))
+            XCTAssertFalse(playback.isScrubbing, "may still be a tap", line: line)
+            handler.changed(CGPoint(x: point.x - 10, y: point.y))
+            XCTAssertTrue(playback.isScrubbing, line: line)
+            handler.changed(CGPoint(x: point.x - 60, y: point.y))
+            XCTAssertEqual(playback.position, 5 + 55 / pixelsPerSecond, accuracy: 1e-6, line: line)
+            handler.ended(CGPoint(x: point.x - 60, y: point.y), CGVector(dx: -800, dy: 0))
+            XCTAssertTrue(playback.isCoasting, "a flick", line: line)
+            XCTAssertGreaterThan(try XCTUnwrap(playback.inertia).position(at: .greatestFiniteMagnitude), playback.position, "forward", line: line)
+
+            playback.seek(to: 5)
+            handler = try XCTUnwrap(design.beginDrag(at: point), line: line)
+            handler.changed(CGPoint(x: point.x + 50, y: point.y))
+            handler.cancelled()
+            XCTAssertFalse(playback.isScrubbing, line: line)
+            XCTAssertFalse(playback.isCoasting, line: line)
+            XCTAssertEqual(playback.position, 5 - 50 / pixelsPerSecond, accuracy: 1e-6, line: line)
+        }
+        let editorPlayback = try makePlayback()
+        let editor = EditorDesign(playback: editorPlayback)
+        render(editor)
+        let ruler = try XCTUnwrap(editor.layout).ruler
+        try check(editor, editorPlayback, at: CGPoint(x: ruler.midX, y: ruler.midY), pixelsPerSecond: Double(editor.pixelsPerSecond))
+
+        let ribbonPlayback = try makePlayback()
+        let ribbon = RibbonDesign(playback: ribbonPlayback)
+        render(ribbon)
+        let roll = try XCTUnwrap(ribbon.layout).roll
+        try check(ribbon, ribbonPlayback, at: CGPoint(x: roll.midX, y: roll.midY), pixelsPerSecond: Double(ribbon.pixelsPerSecond))
+    }
+
+    /// The Waterfall asks for frames while its key range changes, and stops when it has settled.
+    func testTheWaterfallRunsTheTimelineOnlyWhileItAnimates() async throws {
+        let playback = try makePlayback()
+        let design = WaterfallDesign(playback: playback)
+        func settle() async throws {
+            for _ in 0..<400 where design.needsAnimationFrames {
+                render(design)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        try await settle()
+        XCTAssertFalse(design.needsAnimationFrames, "settled")
+        design.setRangeMode(.all)
+        XCTAssertTrue(design.needsAnimationFrames, "the range changes")
+        try await settle()
+        XCTAssertFalse(design.needsAnimationFrames, "settled again")
+    }
+
     func testOverviewDragFollowsTheCurrentLayoutWhenTheCanvasResizesMidDrag() throws {
         let playback = try makePlayback()
         let design = EditorDesign(playback: playback)

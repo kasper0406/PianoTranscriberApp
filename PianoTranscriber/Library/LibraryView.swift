@@ -125,12 +125,7 @@ struct LibraryView: View {
             }
         }
         .renameAlert(for: $renaming, library: library)
-        .alert(
-            "Something Went Wrong",
-            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
-            actions: { Button("OK") {} },
-            message: { Text(errorMessage ?? "") }
-        )
+        .messageAlert("Something Went Wrong", message: $errorMessage)
         .alert(
             "Microphone Access Needed",
             isPresented: Binding(get: { recorder.state == .permissionDenied }, set: { if !$0 { recorder.dismissMessage() } })

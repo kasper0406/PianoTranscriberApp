@@ -173,13 +173,13 @@ final class TranscriptionLibrary {
         let transcription = try await transcribe(audioURL)
         // Cancelled after the engine finished, or the record was deleted meanwhile.
         try Task.checkCancellation()
-        guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
+        guard record.isAvailable else { throw CancellationError() }
 
         let eventsData = try TranscriptionEvents(notes: transcription.notes, pedals: transcription.pedals,
                                                  noteEnd: transcription.noteEnd).encoded()
         let duration = try? await Self.duration(of: audioURL)
         try Task.checkCancellation()
-        guard !record.isDeleted, record.modelContext != nil else { throw CancellationError() }
+        guard record.isAvailable else { throw CancellationError() }
         record.eventsData = eventsData
         record.noteCount = transcription.notes.count
         record.modelIdentifier = modelIdentifier
@@ -388,7 +388,7 @@ final class TranscriptionLibrary {
 
     /// Stores the piece's sheet music options (nil for the default). Writes only when they change.
     func saveScoreOptions(_ options: ScoreOptions, for record: TranscriptionRecord) throws {
-        guard !record.isDeleted, record.modelContext != nil else { return }
+        guard record.isAvailable else { return }
         let data = options.isDefault ? nil : try options.encoded()
         guard data != record.scoreOptions else { return }
         record.scoreOptions = data
@@ -398,7 +398,7 @@ final class TranscriptionLibrary {
     /// Stores the sheet music corrections with the record (none when they are empty). Corrections a
     /// newer version of the app stored are never replaced.
     func saveScoreCorrections(_ corrections: ScoreCorrections, for record: TranscriptionRecord) throws {
-        guard !record.isDeleted, record.modelContext != nil else { return }
+        guard record.isAvailable else { return }
         if let stored = record.scoreCorrections, ScoreCorrections.isFromNewerVersion(stored) { return }
         let data = corrections == ScoreCorrections() ? nil : try corrections.encoded()
         guard data != record.scoreCorrections else { return }
@@ -410,7 +410,7 @@ final class TranscriptionLibrary {
     /// deleted record. Writes only when the bytes change. Clears the beat tracker output earlier
     /// versions saved (`scorerBeats`, megabytes the engine can't use).
     func saveScoreBars(_ data: Data, for record: TranscriptionRecord) throws {
-        guard !record.isDeleted, record.modelContext != nil, record.scoreBars != data else { return }
+        guard record.isAvailable, record.scoreBars != data else { return }
         record.scoreBars = data
         record.scorerBeats = nil
         try save()

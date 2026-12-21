@@ -90,6 +90,82 @@ struct RollDragHandler {
     var cancelled: @MainActor () -> Void = {}
 }
 
+extension RollDragHandler {
+    /// Scrubs with the finger along a horizontal time axis (dragging left moves forward), with a
+    /// coast after a flick.
+    /// - Parameters:
+    ///   - pixelsPerSecond: the design's current scale (a pinch may change it).
+    ///   - onTap: a touch that did not move.
+    ///   - onEnd: the finger is gone, before anything else happens because of it.
+    static func scrub(from point: CGPoint, on playback: RollPlayback, pixelsPerSecond: @escaping @MainActor () -> CGFloat,
+                      onTap: (@MainActor (CGPoint) -> Void)?, onEnd: @escaping @MainActor () -> Void) -> RollDragHandler {
+        var hasStarted = false
+        var last = point
+        return RollDragHandler(
+            changed: { location in
+                if !hasStarted, hypot(location.x - point.x, location.y - point.y) > 6 {
+                    hasStarted = true
+                    playback.beginScrub()
+                }
+                if hasStarted {
+                    playback.scrub(by: -Double((location.x - last.x) / pixelsPerSecond()))
+                }
+                last = location
+            },
+            ended: { location, velocity in
+                onEnd()
+                if hasStarted {
+                    playback.endScrub(velocity: -Double(velocity.dx / pixelsPerSecond()))
+                } else {
+                    onTap?(location)
+                }
+            },
+            cancelled: {
+                onEnd()
+                if hasStarted { playback.endScrub() }
+            }
+        )
+    }
+
+    /// Moves through the whole piece on a strip that shows all of it: touch to jump, drag to
+    /// scrub. The jump waits until the touch is a tap or has moved, so the first finger of a pinch
+    /// that starts here does not seek; a cancelled drag puts the position back.
+    /// - Parameters:
+    ///   - time: the time for a finger at `x` in the current layout, so a resize or rotation
+    ///     mid-drag keeps the finger and the music together.
+    ///   - onEnd: the finger is gone, before anything else happens because of it.
+    static func timeline(from point: CGPoint, on playback: RollPlayback, time: @escaping @MainActor (_ x: CGFloat) -> Double,
+                         onEnd: @escaping @MainActor () -> Void) -> RollDragHandler {
+        let origin = playback.position
+        var hasStarted = false
+        return RollDragHandler(
+            changed: { location in
+                if !hasStarted, hypot(location.x - point.x, location.y - point.y) > 4 {
+                    hasStarted = true
+                    playback.beginScrub()
+                }
+                if hasStarted { playback.scrub(to: time(location.x)) }
+            },
+            ended: { location, _ in
+                onEnd()
+                if hasStarted {
+                    playback.scrub(to: time(location.x))
+                    playback.endScrub()
+                } else {
+                    playback.seek(to: time(location.x))
+                }
+            },
+            cancelled: {
+                onEnd()
+                if hasStarted {
+                    playback.scrub(to: origin)
+                    playback.endScrub()
+                }
+            }
+        )
+    }
+}
+
 /// A group of mutually exclusive options a design adds to the transport's ••• menu.
 ///
 /// Equatable on what the menu shows (not on `select`), so the menu can tell whether it needs to

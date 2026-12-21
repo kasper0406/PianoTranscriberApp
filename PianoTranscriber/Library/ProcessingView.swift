@@ -66,15 +66,7 @@ struct ProcessingView: View {
             }
             Button("Keep Recording", role: .cancel) {}
         }
-        .alert(
-            "Transcription Failed",
-            isPresented: Binding(
-                get: { importer.failureMessage != nil },
-                set: { if !$0 { importer.acknowledgeFailures() } }
-            ),
-            actions: { Button("OK") {} },
-            message: { Text(importer.failureMessage ?? "") }
-        )
+        .messageAlert("Transcription Failed", message: importer.failureMessage) { importer.acknowledgeFailures() }
     }
 
     static let mascotSize: CGFloat = 200

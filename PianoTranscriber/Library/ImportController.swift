@@ -151,7 +151,7 @@ final class ImportController {
                 name = url.lastPathComponent
             case .record(let record):
                 // Deleted while it waited in the queue.
-                guard !record.isDeleted, record.modelContext != nil else { continue }
+                guard record.isAvailable else { continue }
                 name = record.title
             }
             do {

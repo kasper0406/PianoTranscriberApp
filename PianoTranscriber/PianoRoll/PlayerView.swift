@@ -34,14 +34,9 @@ struct PlayerView: View {
     @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
     @Environment(\.dismiss) private var dismiss
 
-    /// False once the record has been deleted (e.g. a swipe-delete racing the push to this
-    /// screen); a deleted SwiftData model must not be read.
-    private var isRecordAvailable: Bool {
-        !record.isDeleted && record.modelContext != nil
-    }
-
     var body: some View {
-        if isRecordAvailable {
+        // Deleted, e.g. by a swipe-delete racing the push to this screen.
+        if record.isAvailable {
             content
         } else {
             // Shown only for the moment it takes to pop.
@@ -97,12 +92,7 @@ struct PlayerView: View {
                                saveOptions: { options in try library.saveScoreOptions(options, for: record) })
             }
         }
-        .alert(
-            "Playback Unavailable",
-            isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } }),
-            actions: { Button("OK") {} },
-            message: { Text(playbackError ?? "") }
-        )
+        .messageAlert("Playback Unavailable", message: $playbackError)
         .task {
             await load()
         }
@@ -112,7 +102,7 @@ struct PlayerView: View {
             await updateBars()
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
-            if !isRecordAvailable {
+            if !record.isAvailable {
                 playback.pause()
                 audioManager.releaseResources()
                 dismiss()
@@ -149,7 +139,7 @@ struct PlayerView: View {
     /// Opens the sheet. Its scoring joins the roll's if that is under way (same corrections), or
     /// takes the sheet the roll already scored.
     private func openSheetMusic() {
-        guard isRecordAvailable else { return }
+        guard record.isAvailable else { return }
         showsSheetMusic = true
     }
 
@@ -162,12 +152,12 @@ struct PlayerView: View {
 
     private var barsTaskID: BarsTaskID {
         let shown = showsBarLines && storedDesign.showsBarLines && !(transcription?.notes.isEmpty ?? true)
-        return BarsTaskID(transcription: transcription?.id, corrections: isRecordAvailable ? record.scoreCorrections : nil,
-                          options: isRecordAvailable ? record.scoreOptions : nil, isShown: shown)
+        return BarsTaskID(transcription: transcription?.id, corrections: record.isAvailable ? record.scoreCorrections : nil,
+                          options: record.isAvailable ? record.scoreOptions : nil, isShown: shown)
     }
 
     private func updateBars() async {
-        guard barsTaskID.isShown, transcription != nil, let loadedEvents, isRecordAvailable else { return }
+        guard barsTaskID.isShown, transcription != nil, let loadedEvents, record.isAvailable else { return }
         let request = RollBarsSource.Request(title: record.title, options: ScoreOptions.decode(record.scoreOptions),
                                              composer: record.composer ?? "", eventsData: loadedEvents,
                                              corrections: record.scoreCorrections, storedBars: record.scoreBars)
