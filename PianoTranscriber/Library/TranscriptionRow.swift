@@ -196,7 +196,7 @@ struct NotesThumbnail: View {
         var size: Int
     }
 
-    /// Notes normalised to the unit square, at most `maximumNotes` of them.
+    /// Notes normalised to the unit square, at most `maximumNotes` of them, spread evenly.
     struct Thumbnail: Sendable {
         struct Note: Sendable {
             var start: Float
@@ -229,8 +229,8 @@ struct NotesThumbnail: View {
                 high += extra - extra / 2
             }
             let span = high - low
-            let stride = max(1, notes.count / maximumNotes)
-            let sampled = Swift.stride(from: 0, to: notes.count, by: stride).map { notes[$0] }
+            let count = min(notes.count, maximumNotes)
+            let sampled = (0..<count).map { notes[$0 * notes.count / count] }
             return Thumbnail(
                 notes: sampled.map { note in
                     Note(
