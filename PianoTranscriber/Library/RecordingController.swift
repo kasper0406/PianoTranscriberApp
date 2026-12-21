@@ -184,18 +184,17 @@ final class RecordingController {
 
     /// Runs `action` once no recording is in progress: right away, or (stopping a recording in
     /// progress first, which keeps it) after the recording has been saved and handed off. If it
-    /// ended with a message, after that is dismissed: the action may lead to an alert of its own
-    /// on the same screen. Used
-    /// for a file arriving from another app, so it is queued behind the recording rather than
-    /// ahead of it. Actions run in the order they were added.
+    /// ended (or was refused) with a message, after that is dismissed: the action may lead to an
+    /// alert of its own on the same screen. Used for a file arriving from another app, so it is
+    /// queued behind the recording rather than ahead of it. Actions run in the order they were added.
     func afterRecording(_ action: @escaping @MainActor () -> Void) {
         switch state {
         case .recording:
             pendingActions.append(action)
             Task { await stop() }
-        case .finishing, .tooShort, .stoppedEarly, .failed:
+        case .requestingPermission, .permissionDenied, .finishing, .tooShort, .stoppedEarly, .failed:
             pendingActions.append(action)
-        case .idle, .requestingPermission, .permissionDenied:
+        case .idle:
             action()
         }
     }

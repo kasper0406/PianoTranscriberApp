@@ -461,6 +461,26 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertEqual(Array(events.suffix(2)), ["import A", "import B"])
     }
 
+    func testAFileArrivingWhilePermissionIsAskedWaitsForTheAnswer() async throws {
+        recorder.permission = .undetermined
+        recorder.onRequest = { [unowned self] in
+            controller.afterRecording { [unowned self] in events.append("import A") }
+        }
+        recorder.grantsPermission = false
+        await controller.start()
+        XCTAssertEqual(controller.state, .permissionDenied)
+        XCTAssertEqual(events, [])
+        controller.dismissMessage()
+        XCTAssertEqual(events, ["import A"])
+
+        recorder.grantsPermission = true
+        await controller.start()
+        XCTAssertEqual(controller.state, .recording)
+        XCTAssertEqual(events.last, "start")
+        await controller.stop()
+        XCTAssertEqual(Array(events.suffix(2)), ["handOff", "import A"])
+    }
+
     func testAFileArrivingBeforeACancelIsNotLost() async throws {
         await controller.start()
         controller.afterRecording { [unowned self] in events.append("import A") }
@@ -874,6 +894,16 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertEqual(try savedRecords().map(\.id), [record.id], "Not recovered as a second record")
         XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
         XCTAssertEqual(try AVAudioFile(forReading: audioURL).length, 96_000)
+    }
+
+    /// Deleted before the rename could be finished: it stays deleted.
+    func testDeletingARecordingThatWasNotRenamedYetRemovesItsFile() throws {
+        let record = try saveRecording()
+        try FileManager.default.moveItem(at: library.audioURL(for: record), to: audioDir.appendingPathComponent(".\(record.id.uuidString).recording.m4a"))
+        try library.delete(record)
+        XCTAssertEqual(try audioDirectoryContents(), [])
+        XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+        XCTAssertEqual(try savedRecords().count, 0)
     }
 
     /// The file cannot be renamed: no record is left without audio, and the next launch recovers

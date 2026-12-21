@@ -86,6 +86,10 @@ final class TranscriptionLibrary {
 
     private static let recordingSuffix = ".recording.\(recordingExtension)"
 
+    private static func recordingFilename(for id: UUID) -> String {
+        ".\(id.uuidString)\(recordingSuffix)"
+    }
+
     /// The id in a name made by `makeRecordingURL()`; it becomes the record's id, so the sweep can
     /// tell which record a recording that was not renamed yet belongs to.
     private static func recordingID(inName name: String) -> UUID? {
@@ -103,7 +107,7 @@ final class TranscriptionLibrary {
     /// One left behind by a killed app is recovered or swept at the next launch (see
     /// `removeOrphanedAudioFiles`).
     func makeRecordingURL() -> URL {
-        let name = ".\(UUID().uuidString)\(Self.recordingSuffix)"
+        let name = Self.recordingFilename(for: UUID())
         filesInUse.insert(name)
         return audioDirectory.appending(path: name, directoryHint: .notDirectory)
     }
@@ -441,10 +445,13 @@ final class TranscriptionLibrary {
     /// Deletes the record and its audio file (and with the record what was saved of its score).
     func delete(_ record: TranscriptionRecord) throws {
         let audioURL = audioURL(for: record)
+        let recordingName = Self.recordingFilename(for: record.id)
         modelContext.delete(record)
         try save()
         // If this fails the file is an orphan, which `removeOrphanedAudioFiles` cleans up later.
         try? FileManager.default.removeItem(at: audioURL)
+        // A recording that could not be renamed yet, or the next launch would bring it back.
+        try? FileManager.default.removeItem(at: audioDirectory.appending(path: recordingName, directoryHint: .notDirectory))
     }
 
     /// Cleans up the audio directory at launch. A file that a record refers to, or that belongs
