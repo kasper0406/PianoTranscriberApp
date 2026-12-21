@@ -166,12 +166,13 @@ struct SheetMusicView: View {
         }
     }
 
-    /// Says what adjusting shows that reading does not.
-    private var adjustNote: String {
-        switch (model.options.notes != .all, model.options.foldRepeats) {
+    /// Says what adjusting shows that reading does not; nil when it is the same score.
+    private var adjustNote: String? {
+        switch (model.options.notes != .all, model.foldsPassages) {
         case (true, true): "While adjusting, the score shows every note, with repeats written out."
         case (false, true): "While adjusting, repeats are written out."
-        default: "While adjusting, the score shows every note."
+        case (true, false): "While adjusting, the score shows every note."
+        case (false, false): nil
         }
     }
 
@@ -243,7 +244,7 @@ struct SheetMusicView: View {
                         model.selectedSection = index
                         revealRequest += 1
                     }
-                    if !model.options.isDefault {
+                    if let adjustNote {
                         Text(adjustNote)
                             .font(.footnote)
                             .foregroundStyle(.secondary)

@@ -638,10 +638,10 @@ final class ScoreOptionsTests: XCTestCase {
             let options = ScoreOptions(notes: notes)
             XCTAssertEqual(ScoreOptions.decode(try options.encoded()), options)
         }
-        XCTAssertEqual(String(decoding: try ScoreOptions(notes: .easy).encoded(), as: UTF8.self), #"{"formatVersion":1,"notes":"easy"}"#)
+        XCTAssertEqual(String(decoding: try ScoreOptions(notes: .easy).encoded(), as: UTF8.self), #"{"foldRepeats":true,"formatVersion":1,"notes":"easy"}"#)
         XCTAssertTrue(ScoreOptions().isDefault)
         XCTAssertFalse(ScoreOptions(notes: .clean).isDefault)
-        // Nothing saved, a value from another version, missing fields and damaged bytes read as every note.
+        // Nothing saved, a value from another version, missing fields and damaged bytes read as the default.
         XCTAssertEqual(ScoreOptions.decode(nil), ScoreOptions())
         XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":7,"notes":"expert"}"#.utf8)), ScoreOptions())
         XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":2,"notes":"clean","other":true}"#.utf8)), ScoreOptions(notes: .clean))
@@ -659,14 +659,14 @@ final class ScoreOptionsTests: XCTestCase {
     func testRenditionsAreWrittenFromTheScoredSheet() async throws {
         let (sheet, reference) = try await scoredReference("fixture")
         let title = reference.input.title
-        let plain = try sheet.rendition(.init(notes: .all, title: title, composer: ""))
+        let plain = try sheet.rendition(.init(notes: .all, foldRepeats: false, title: title, composer: ""))
         XCTAssertEqual(plain.document, sheet.document, "every note, as scored: the sheet's own document")
         XCTAssertEqual(plain.bars, sheet.bars)
         for notes in ScoreOptions.Notes.allCases {
-            let key = SheetRendition.Key(notes: notes, title: title, composer: "")
+            let key = SheetRendition.Key(notes: notes, foldRepeats: false, title: title, composer: "")
             let rendition = try sheet.rendition(key)
             XCTAssertTrue(rendition.matches(sheet: sheet, key: key))
-            XCTAssertFalse(rendition.matches(sheet: sheet, key: .init(notes: notes, title: "Other", composer: "")))
+            XCTAssertFalse(rendition.matches(sheet: sheet, key: .init(notes: notes, foldRepeats: false, title: "Other", composer: "")))
             XCTAssertTrue(rendition.bars.isWellFormed, notes.rawValue)
             XCTAssertEqual(rendition.bars.bars.map(\.number), MusicXMLMeasures.numbers(in: rendition.document),
                            "\(notes.rawValue): bars are the printed measures")
@@ -679,7 +679,7 @@ final class ScoreOptionsTests: XCTestCase {
     func testTitleAndComposerChangeOnlyTheHeader() async throws {
         let (sheet, reference) = try await scoredReference("fixture")
         let expected = try reference.document("expected_unfolded.musicxml")
-        let named = try sheet.rendition(.init(notes: .all, title: "Étude in C", composer: "Carl Czerny"))
+        let named = try sheet.rendition(.init(notes: .all, foldRepeats: false, title: "Étude in C", composer: "Carl Czerny"))
         XCTAssertTrue(named.document.contains("<work-title>Étude in C</work-title>"))
         XCTAssertTrue(named.document.contains("<creator type=\"composer\">Carl Czerny</creator>"))
         let plain = expected.split(separator: "\n"), withNames = named.document.split(separator: "\n")
@@ -688,7 +688,7 @@ final class ScoreOptionsTests: XCTestCase {
         XCTAssertEqual(differing.map { $0.trimmingCharacters(in: .whitespaces) },
                        ["<work-title>Étude in C</work-title>", "<creator type=\"composer\">Carl Czerny</creator>"])
         // Simplified with a composer: the simplified music under the same header.
-        let easy = try sheet.rendition(.init(notes: .easy, title: "Étude in C", composer: "Carl Czerny"))
+        let easy = try sheet.rendition(.init(notes: .easy, foldRepeats: false, title: "Étude in C", composer: "Carl Czerny"))
         let expectedEasy = try reference.document("expected_easy_unfolded.musicxml")
         XCTAssertEqual(easy.document.split(separator: "\n").filter { !$0.contains("creator") && !$0.contains("work-title") },
                        expectedEasy.split(separator: "\n").filter { !$0.contains("creator") && !$0.contains("work-title") })
@@ -703,7 +703,7 @@ final class ScoreOptionsTests: XCTestCase {
         let easyXML = try reference.document("expected_easy_unfolded.musicxml")
         let cleanXML = try reference.document("expected_clean_unfolded.musicxml")
         let saved = Saved()
-        let model = SheetMusicModel(stored: nil, options: ScoreOptions(notes: .easy), title: title,
+        let model = SheetMusicModel(stored: nil, options: ScoreOptions(notes: .easy, foldRepeats: false), title: title,
                                     score: { _, _ in sheet }, save: { _ in },
                                     saveOptions: { options in
                                         if saved.fails { throw CocoaError(.fileWriteNoPermission) }
@@ -723,8 +723,8 @@ final class ScoreOptionsTests: XCTestCase {
         model.isAdjusting = false
         XCTAssertEqual(model.document, easyXML)
 
-        model.setOptions(ScoreOptions(notes: .clean))
-        XCTAssertEqual(saved.options, [ScoreOptions(notes: .clean)], "saved before it is written")
+        model.setOptions(ScoreOptions(notes: .clean, foldRepeats: false))
+        XCTAssertEqual(saved.options, [ScoreOptions(notes: .clean, foldRepeats: false)], "saved before it is written")
         XCTAssertFalse(model.isUpToDate, "nothing is shared until the new choice is written")
         XCTAssertTrue(model.isWriting)
         await model.waitForRendition()
@@ -748,7 +748,7 @@ final class ScoreOptionsTests: XCTestCase {
         saved.fails = true
         let before = model.document
         model.setOptions(ScoreOptions(notes: .all))
-        XCTAssertEqual(model.options, ScoreOptions(notes: .clean))
+        XCTAssertEqual(model.options, ScoreOptions(notes: .clean, foldRepeats: false))
         XCTAssertNotNil(model.notice)
         XCTAssertTrue(model.isUpToDate)
         XCTAssertEqual(model.document, before)
@@ -758,12 +758,12 @@ final class ScoreOptionsTests: XCTestCase {
     func testOnlyTheNewestRenditionIsShown() async throws {
         let (sheet, reference) = try await scoredReference("fixture")
         let expected = try reference.document("expected_unfolded.musicxml")
-        let model = SheetMusicModel(stored: nil, title: reference.input.title, score: { _, _ in sheet }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, title: reference.input.title, score: { _, _ in sheet }, save: { _ in })
         await model.load()
         XCTAssertEqual(model.document, expected)
         model.setOptions(ScoreOptions(notes: .easy))
         model.setOptions(ScoreOptions(notes: .clean))
-        model.setOptions(ScoreOptions(notes: .all))
+        model.setOptions(ScoreOptions(notes: .all, foldRepeats: false))
         await model.waitForRendition()
         XCTAssertTrue(model.isUpToDate)
         XCTAssertEqual(model.document, expected)
@@ -774,13 +774,13 @@ final class ScoreOptionsTests: XCTestCase {
     func testSessionKeepsRenditionsBySheetAndKey() async throws {
         let session = SheetScoreSession()
         let (sheet, _) = try await scoredReference("fixture")
-        let key = SheetRendition.Key(notes: .easy, title: "Fixture", composer: "")
+        let key = SheetRendition.Key(notes: .easy, foldRepeats: false, title: "Fixture", composer: "")
         XCTAssertNil(session.finishedRendition(of: sheet, key))
         let first = try await session.rendition(of: sheet, key)
         XCTAssertEqual(session.finishedRendition(of: sheet, key)?.document, first.document)
         let again = try await session.rendition(of: sheet, key)
         XCTAssertEqual(again.document, first.document)
-        XCTAssertNil(session.finishedRendition(of: sheet, .init(notes: .clean, title: "Fixture", composer: "")))
+        XCTAssertNil(session.finishedRendition(of: sheet, .init(notes: .clean, foldRepeats: false, title: "Fixture", composer: "")))
         let (rescored, _) = try await scoredReference("fixture")
         XCTAssertNil(session.finishedRendition(of: rescored, key), "a rendition belongs to the sheet it was written from")
     }
@@ -836,30 +836,39 @@ final class ScoreRepeatsTests: XCTestCase {
         XCTAssertEqual(clean.document, try reference.document("expected_clean.musicxml"))
     }
 
-    func testFoldingIsAnOptionOffByDefault() async throws {
-        XCTAssertFalse(ScoreOptions().foldRepeats)
-        XCTAssertEqual(String(decoding: try ScoreOptions(notes: .all, foldRepeats: true).encoded(), as: UTF8.self),
-                       #"{"foldRepeats":true,"formatVersion":1,"notes":"all"}"#)
+    func testRepeatsAreFoldedByDefaultAndSwitchingThatOffIsKept() async throws {
+        XCTAssertTrue(ScoreOptions().foldRepeats)
+        // Off is a choice: it is saved, and read back.
+        let off = ScoreOptions(foldRepeats: false)
+        XCTAssertFalse(off.isDefault)
+        XCTAssertEqual(String(decoding: try off.encoded(), as: UTF8.self), #"{"foldRepeats":false,"formatVersion":1,"notes":"all"}"#)
+        XCTAssertEqual(ScoreOptions.decode(try off.encoded()), off)
+        // Saved while folding was off by default: on was saved, anything else follows the default.
         XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":1,"notes":"clean","foldRepeats":true}"#.utf8)),
+                       ScoreOptions(notes: .clean, foldRepeats: true))
+        XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":1,"notes":"clean"}"#.utf8)),
                        ScoreOptions(notes: .clean, foldRepeats: true))
         XCTAssertEqual(ScoreOptions.decode(Data(#"{"formatVersion":1,"notes":"clean","foldRepeats":"yes"}"#.utf8)),
                        ScoreOptions(notes: .clean))
         let events = Data("events".utf8)
-        XCTAssertNotEqual(ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions(foldRepeats: true)),
+        XCTAssertNotEqual(ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: off),
                           ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections()))
 
         let (sheet, reference) = try await scoredReference("fixture_twice")
         let folded = try reference.document("expected.musicxml")
         let model = SheetMusicModel(stored: nil, title: reference.input.title, score: { _, _ in sheet }, save: { _ in })
         await model.load()
-        XCTAssertEqual(model.document, sheet.document)
-        XCTAssertEqual(model.document, try reference.document("expected_unfolded.musicxml"))
-        model.setOptions(ScoreOptions(foldRepeats: true))
-        await model.waitForRendition()
         XCTAssertEqual(model.document, folded)
         XCTAssertEqual(model.readingDocument, folded)
+        XCTAssertTrue(model.foldsPassages)
         model.isAdjusting = true
         XCTAssertEqual(model.document, sheet.document, "adjusting shows the score as played")
         XCTAssertEqual(model.readingDocument, folded)
+        model.isAdjusting = false
+        model.setOptions(off)
+        await model.waitForRendition()
+        XCTAssertEqual(model.document, sheet.document)
+        XCTAssertEqual(model.document, try reference.document("expected_unfolded.musicxml"))
+        XCTAssertFalse(model.foldsPassages)
     }
 }
