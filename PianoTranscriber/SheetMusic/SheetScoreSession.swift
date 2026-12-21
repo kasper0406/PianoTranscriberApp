@@ -20,17 +20,10 @@ import os
 
 @MainActor
 final class SheetScoreSession {
-    /// What is scored: one decoded transcription, and where its beat tracker output is saved.
+    /// What is scored: one decoded transcription.
     struct Subject {
         var transcription: Transcription
         var noteOffsets: NoteOffsets
-        /// The events bytes `transcription` was decoded from (what saved beats are keyed by).
-        var eventsData: Data
-        /// Reads the saved beat tracker output (`TranscriptionRecord.scorerBeats`), off the main actor.
-        var loadBeats: (@Sendable () async -> Data?)?
-        /// Saves beat tracker output (`StoredScorerBeats`, encoded) with the transcription; false
-        /// if it could not be saved.
-        var saveBeats: (@MainActor (Data) -> Bool)?
     }
 
     enum SessionError: Error {
@@ -187,17 +180,9 @@ final class SheetScoreSession {
         }
     }
 
-    /// What is known of the beat tracker output saved with the transcription.
-    private enum SavedBeats: Equatable, Sendable {
-        case unknown
-        /// Saved under this key, or nothing saved (nil).
-        case known(Data?)
-    }
-
     private var jobs: [Key: Job] = [:]
     /// The sheets scored last, newest last.
     private var finished: [(key: Key, sheet: ScoredSheet)] = []
-    private var savedBeats = SavedBeats.unknown
     private var nextID = 0
     private let running = RunningTasks()
 
@@ -214,17 +199,17 @@ final class SheetScoreSession {
         nextID += 1
         let id = nextID
         scoringsStarted += 1
-        let work = Work(engine: engine, transcription: subject.transcription, noteOffsets: subject.noteOffsets,
-                        title: title, corrections: corrections, eventsData: subject.eventsData,
-                        loadBeats: subject.loadBeats, savedBeats: savedBeats)
+        let engine = engine
+        let transcription = subject.transcription, noteOffsets = subject.noteOffsets
         let task = Task.detached(priority: priority) { [weak self] () async throws -> ScoredSheet in
             do {
-                let outcome = try await work.run { stage in
+                let sheet = try await engine.sheet(for: transcription, noteOffsets: noteOffsets, title: title,
+                                                   corrections: corrections) { stage in
                     Task { @MainActor in self?.publish(stage, key: key, job: id) }
                 }
                 // Recorded before any caller gets the sheet, so the next request finds it.
-                await self?.finish(key, job: id, outcome: outcome)
-                return outcome.sheet
+                await self?.finish(key, job: id, sheet: sheet)
+                return sheet
             } catch {
                 await self?.fail(key, job: id, error: error)
                 throw error
@@ -244,18 +229,14 @@ final class SheetScoreSession {
 
     /// Only the job in the table commits: one superseded (cancelled, or dropped with its subject)
     /// that finished anyway changes nothing.
-    private func finish(_ key: Key, job id: Int, outcome: Work.Outcome) {
+    private func finish(_ key: Key, job id: Int, sheet: ScoredSheet) {
         guard let job = jobs[key], job.id == id else { return }
         jobs[key] = nil
         running.remove(id)
         finished.removeAll { $0.key == key }
-        finished.append((key, outcome.sheet))
+        finished.append((key, sheet))
         if finished.count > Self.finishedCapacity { finished.removeFirst(finished.count - Self.finishedCapacity) }
-        if let found = outcome.savedBeats { savedBeats = found }
-        if let data = outcome.beatsToSave, let save = subject?.saveBeats, save(data) {
-            savedBeats = .known(outcome.beatsKey)
-        }
-        job.resumeAll(with: .success(outcome.sheet))
+        job.resumeAll(with: .success(sheet))
     }
 
     private func fail(_ key: Key, job id: Int, error: any Error) {
@@ -275,58 +256,6 @@ final class SheetScoreSession {
         finished = []
         renditions = []
         writing = [:]
-        savedBeats = .unknown
-    }
-
-    // MARK: Work
-
-    /// One scoring, off the main actor: the saved beat tracker output is read (only when the engine
-    /// lacks it, or what is saved is not known yet) and handed to the engine in the same call that
-    /// scores, and what the engine computed is encoded for saving.
-    private struct Work: Sendable {
-        struct Outcome: Sendable {
-            var sheet: ScoredSheet
-            var beatsKey: Data
-            /// What was found saved, if it was read.
-            var savedBeats: SavedBeats?
-            /// Encoded `StoredScorerBeats` to save, nil if what is saved is current.
-            var beatsToSave: Data?
-        }
-
-        var engine: SheetMusicEngine
-        var transcription: Transcription
-        var noteOffsets: NoteOffsets
-        var title: String
-        var corrections: ScoreCorrections
-        var eventsData: Data
-        var loadBeats: (@Sendable () async -> Data?)?
-        var savedBeats: SavedBeats
-
-        func run(progress: @escaping @Sendable (SheetMusicProgress) -> Void) async throws -> Outcome {
-            let beatsKey = ScoreStoreKey.beats(eventsData: eventsData)
-            var stored: StoredScorerBeats?
-            var storedKey: Data?
-            var found: SavedBeats?
-            if let loadBeats {
-                let hasBeats = await engine.hasBeats(for: transcription, noteOffsets: noteOffsets)
-                if case .known(let key) = savedBeats, hasBeats || key == nil {
-                    storedKey = key
-                } else {
-                    stored = StoredScorerBeats.decode(await loadBeats(), key: beatsKey)
-                    storedKey = stored?.key
-                    found = .known(storedKey)
-                }
-            }
-            try Task.checkCancellation()
-            let outcome = try await engine.scoredSheet(for: transcription, noteOffsets: noteOffsets, title: title,
-                                                       corrections: corrections, storedBeats: stored, storedKey: storedKey,
-                                                       beatsKey: beatsKey, progress: progress)
-            var toSave: Data?
-            if loadBeats != nil, let beats = outcome.beatsToStore {
-                toSave = try? StoredScorerBeats(key: beatsKey, beats: beats).encoded()
-            }
-            return Outcome(sheet: outcome.sheet, beatsKey: beatsKey, savedBeats: found, beatsToSave: toSave)
-        }
     }
 }
 

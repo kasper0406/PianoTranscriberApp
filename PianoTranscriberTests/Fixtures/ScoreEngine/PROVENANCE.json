@@ -1,0 +1,13 @@
+{
+ "app_runtime_config_sha256": "230e14e07efd47008eaec47d56ebcac7c7a3d9782e31ba6d3186277eb40ca569",
+ "batch_sizes": 1,
+ "checkpoints_sha256": {
+  "beat_metre_transformer.pkl": "6eab6412c20edd1b06f1439c5b2e0f2ae315615d52f2b8787bb070e5db147c02",
+  "model1_beat_tracker.pkl": "9b67fe5330ffae6d87beb01ab382e513ba4a637f874810a274583385973747c8",
+  "model1_long_beat_tracker.pkl": "76d57d0c929fe60c9fdd96b357c67940996c628dd316a1866f165fe2ca2114ef",
+  "model2_note_refiner.pkl": "181b2bc2b3656e90841a85ff15f6b16c9af21de75c3f10b8938937642a4d5b77"
+ },
+ "jax_platform": "cpu",
+ "upstream_commit": "4c025f776cd835b1ef928bec7e4f22fda962a5b2",
+ "upstream_tracked_changes": false
+}

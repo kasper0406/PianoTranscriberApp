@@ -267,9 +267,14 @@
               const cx = r.left + r.width / 2 + window.scrollX, cy = r.top + r.height / 2 + window.scrollY;
               const distance = Math.hypot(x - cx, y - cy);
               if (distance <= tapRadius * 1.25 && (!best || distance < best.distance)) {
+                const sourceMeasure = measure.parentSourceMeasure;
                 best = {
                   distance, index: b.index,
                   quarter: source.getAbsoluteTimestamp().RealValue * 4,
+                  // Where the note's measure starts and how long it is, so a tap is placed within its
+                  // measure (a pickup's notes are aligned to its end).
+                  measureStart: sourceMeasure ? sourceMeasure.AbsoluteTimestamp.RealValue * 4 : null,
+                  measureLength: sourceMeasure ? sourceMeasure.Duration.RealValue * 4 : null,
                   pitch: source.Pitch ? source.Pitch.getHalfTone() + 12 : null,
                   grace: source.IsGraceNote === true,
                 };
@@ -292,7 +297,8 @@
     if (line && (!note || line.distance <= note.distance + 4)) {
       message = { kind: "barLine", measureIndex: line.index };
     } else if (note) {
-      message = { kind: "note", measureIndex: note.index, quarter: note.quarter, pitch: note.pitch, grace: note.grace };
+      message = { kind: "note", measureIndex: note.index, quarter: note.quarter, measureStart: note.measureStart,
+                  measureLength: note.measureLength, pitch: note.pitch, grace: note.grace };
     } else {
       const inside = boxes.find((b) => b && x >= b.left && x <= b.right && y >= b.top - 2 * tapRadius && y <= b.bottom + 2 * tapRadius);
       if (inside) message = { kind: "measure", measureIndex: inside.index };
