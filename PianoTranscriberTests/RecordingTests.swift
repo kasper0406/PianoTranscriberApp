@@ -906,6 +906,17 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertEqual(try savedRecords().count, 0)
     }
 
+    /// If that file cannot be renamed, nothing is deleted: without its record it would come back.
+    func testDeletingFailsWhileARecordingCannotBeRenamed() throws {
+        let record = try saveRecording()
+        let recording = audioDir.appendingPathComponent(".\(record.id.uuidString).recording.m4a")
+        try FileManager.default.moveItem(at: library.audioURL(for: record), to: recording)
+        try Data([1]).write(to: library.audioURL(for: record))
+        XCTAssertThrowsError(try library.delete(record))
+        XCTAssertEqual(try savedRecords().map(\.id), [record.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recording.path))
+    }
+
     /// The file cannot be renamed: no record is left without audio, and the next launch recovers
     /// the recording.
     func testARecordingThatCannotBeRenamedIsKeptAndRecoveredLater() throws {
