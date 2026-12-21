@@ -83,6 +83,18 @@ final class TranscriptionLibrary {
 
     private static let recordingSuffix = ".recording.\(recordingExtension)"
 
+    /// The id in a name made by `makeRecordingURL()`; it becomes the record's id, so the sweep can
+    /// tell which record a recording that was not renamed yet belongs to.
+    private static func recordingID(inName name: String) -> UUID? {
+        guard name.hasPrefix("."), name.hasSuffix(recordingSuffix) else { return nil }
+        return UUID(uuidString: String(name.dropFirst().dropLast(recordingSuffix.count)))
+    }
+
+    /// The name a recording is kept under once its record is saved.
+    private static func adoptedFilename(for id: UUID) -> String {
+        "\(id.uuidString).\(recordingExtension)"
+    }
+
     /// A new file for a recording in progress: hidden, in the audio directory (so adopting it is
     /// a rename) and protected from `removeOrphanedAudioFiles` until it is saved or discarded.
     /// One left behind by a killed app is recovered or swept at the next launch (see
@@ -105,19 +117,17 @@ final class TranscriptionLibrary {
     ///
     /// - Parameter duration: The length in seconds, or nil if it could not be read (stored as 0
     ///   until a transcription reads it again).
-    /// - Throws: If the file cannot be renamed or the record cannot be saved. The recording is
+    /// The record is saved before the file is renamed. If the app is killed in between, the file
+    /// still has its recording name, and the next launch's sweep finishes the rename. The other
+    /// way round it would look like a leftover, and the sweep would delete it.
+    ///
+    /// - Throws: If the record cannot be saved or the file cannot be renamed. The recording is
     ///   then left under its own name and still protected from the sweep, which tries to recover
     ///   it at the next launch; it is never deleted here.
     func saveRecording(at recordingURL: URL, title: String, duration: Double?, createdAt: Date = .now) throws -> TranscriptionRecord {
-        let id = UUID()
-        let filename = "\(id.uuidString).\(Self.recordingExtension)"
+        let id = Self.recordingID(inName: recordingURL.lastPathComponent) ?? UUID()
+        let filename = Self.adoptedFilename(for: id)
         let audioURL = audioDirectory.appending(path: filename, directoryHint: .notDirectory)
-        let fileManager = FileManager.default
-        do {
-            try fileManager.moveItem(at: recordingURL, to: audioURL)
-        } catch {
-            throw LibraryError.recordingNotMoved(error)
-        }
         let record = TranscriptionRecord(
             id: id,
             title: title,
@@ -131,12 +141,14 @@ final class TranscriptionLibrary {
             isTranscribed: false
         )
         modelContext.insert(record)
+        try save()
         do {
-            try save()
+            try FileManager.default.moveItem(at: recordingURL, to: audioURL)
         } catch {
-            // Back under the recording's name, where the next launch's sweep recovers it.
-            try? fileManager.moveItem(at: audioURL, to: recordingURL)
-            throw error
+            // If this fails too, the sweep finds the record and tries the rename again.
+            modelContext.delete(record)
+            try? save()
+            throw LibraryError.recordingNotMoved(error)
         }
         filesInUse.remove(recordingURL.lastPathComponent)
         return record
@@ -434,8 +446,10 @@ final class TranscriptionLibrary {
 
     /// Cleans up the audio directory at launch. A file that a record refers to, or that belongs
     /// to a recording or import still in progress, is never touched. Of the rest:
-    /// - a recording left under its in-progress name (the app was killed while recording, or
-    ///   saving it failed) is recovered as a record that is not transcribed, if it is a readable
+    /// - a recording whose record was saved, but which the app was killed before renaming, gets the
+    ///   name its record refers to;
+    /// - any other recording left under its in-progress name (the app was killed while recording,
+    ///   or saving it failed) is recovered as a record that is not transcribed, if it is a readable
     ///   recording of at least `minimumRecordingDuration`;
     /// - everything else is removed: leftovers of interrupted imports (the user still has the
     ///   source) and recordings that cannot be read or are too short.
@@ -451,6 +465,11 @@ final class TranscriptionLibrary {
         for name in try fileManager.contentsOfDirectory(atPath: audioDirectory.path(percentEncoded: false))
         where !referenced.contains(name) && !filesInUse.contains(name) {
             let url = audioDirectory.appending(path: name, directoryHint: .notDirectory)
+            if let id = Self.recordingID(inName: name), referenced.contains(Self.adoptedFilename(for: id)) {
+                // If this fails, it is left for the next launch.
+                try? fileManager.moveItem(at: url, to: audioDirectory.appending(path: Self.adoptedFilename(for: id), directoryHint: .notDirectory))
+                continue
+            }
             if name.hasSuffix(Self.recordingSuffix) {
                 switch recoverRecording(at: url) {
                 case .recovered, .kept: continue

@@ -102,9 +102,10 @@ final class RecordingController {
         self.fileDuration = fileDuration
         self.now = now
         recorder.onEvent = { [weak self] event in
-            // The recorder has stopped by itself; keep what it wrote.
-            guard let self else { return }
-            Task { await self.finish(after: event) }
+            // The recorder has stopped by itself; keep what it wrote. Claimed right away, so a
+            // Stop arriving now cannot finish the recording first and lose the reason.
+            guard let self, let url = self.claimRecording() else { return }
+            Task { await self.finish(url, after: event) }
         }
     }
 
@@ -150,7 +151,8 @@ final class RecordingController {
     func stop() async {
         guard state == .recording else { return }
         recorder.stop()
-        await finish(after: nil)
+        guard let url = claimRecording() else { return }
+        await finish(url, after: nil)
     }
 
     /// Stops and deletes the recording.
@@ -207,18 +209,23 @@ final class RecordingController {
         return Double(min(max((decibels - floor) / -floor, 0), 1))
     }
 
+    /// Moves on from recording to finishing, and returns the file to finish. Stop and a recorder
+    /// event can both arrive; the first one gets the file, the other nil.
+    private func claimRecording() -> URL? {
+        guard state == .recording, let url = fileURL else { return nil }
+        state = .finishing
+        endRecording()
+        fileURL = nil
+        return url
+    }
+
     /// The recorder has stopped (by request, or by itself with `event`): check the file, save it
     /// in the library and hand the record off for transcription.
     ///
     /// A recording is discarded only when it is known to be too short. One whose length cannot
     /// be read is kept (the transcription will tell). One the recorder stopped with an error is
     /// saved but not transcribed, and the user is told it stopped early.
-    private func finish(after event: RecorderEvent?) async {
-        // Stop and a recorder event can both arrive; the first one finishes.
-        guard state == .recording, let url = fileURL else { return }
-        state = .finishing
-        endRecording()
-        fileURL = nil
+    private func finish(_ url: URL, after event: RecorderEvent?) async {
         let duration = try? await fileDuration(url)
         if let duration, duration < Self.minimumDuration {
             library.discardRecording(at: url)

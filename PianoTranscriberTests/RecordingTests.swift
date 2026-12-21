@@ -390,10 +390,30 @@ final class RecordingControllerTests: XCTestCase {
         await controller.start()
         recorder.end(with: .interrupted)
         await controller.stop()
-        for _ in 0..<20 { await Task.yield() }
+        await waitUntil { controller.state == .idle }
         XCTAssertEqual(handOffs.count, 1)
         XCTAssertEqual(try savedRecords().count, 1)
+    }
+
+    /// Stop pressed just after the recorder ended by itself: the recorder's reason counts.
+    func testStopRightAfterAFailureOrTheLimitKeepsTheReason() async throws {
+        await controller.start()
+        recorder.end(with: .failed)
+        await controller.stop()
+        await waitUntil { controller.state != .finishing }
+        XCTAssertEqual(controller.state, .stoppedEarly)
+        XCTAssertTrue(handOffs.isEmpty, "Not transcribed silently")
+        XCTAssertEqual(try savedRecords().count, 1)
+        controller.dismissMessage()
+
+        await controller.start()
+        recorder.end(with: .reachedLimit)
+        await controller.stop()
+        await waitUntil { controller.state != .finishing }
         XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(controller.stoppedAtLimit)
+        XCTAssertEqual(handOffs.count, 1)
+        XCTAssertEqual(try savedRecords().count, 2)
     }
 
     // MARK: - Files arriving from other apps
@@ -811,6 +831,59 @@ final class RecordingLibraryTests: XCTestCase {
         firstRun = nil
     }
 
+    /// The app can be killed at any point while a recording is saved. Until its record is in the
+    /// store, the file must keep the name the sweep recovers recordings by.
+    func testTheRecordingKeepsItsNameUntilItsRecordIsSaved() throws {
+        let recording = try makeRecording(seconds: 2)
+        let existedDuringSave = Box<[Bool]>([])
+        let observer = NotificationCenter.default.addObserver(forName: ModelContext.willSave, object: library.modelContext, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                existedDuringSave.value.append(FileManager.default.fileExists(atPath: recording.path))
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        _ = try library.saveRecording(at: recording, title: "Take", duration: 2)
+
+        XCTAssertEqual(existedDuringSave.value, [true])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.path))
+    }
+
+    /// Killed after the record was saved, before the file was renamed: the next launch finishes it.
+    func testSweepFinishesRenamingARecordingWhoseRecordWasSaved() throws {
+        let record = try saveRecording()
+        let audioURL = library.audioURL(for: record)
+        try FileManager.default.moveItem(at: audioURL, to: audioDir.appendingPathComponent(".\(record.id.uuidString).recording.m4a"))
+
+        let relaunched = try TranscriptionLibrary(modelContext: ModelContext(container), audioDirectory: audioDir)
+        XCTAssertEqual(try relaunched.removeOrphanedAudioFiles(), [])
+
+        XCTAssertEqual(try savedRecords().map(\.id), [record.id], "Not recovered as a second record")
+        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
+        XCTAssertEqual(try AVAudioFile(forReading: audioURL).length, 96_000)
+    }
+
+    /// The file cannot be renamed: no record is left without audio, and the next launch recovers
+    /// the recording.
+    func testARecordingThatCannotBeRenamedIsKeptAndRecoveredLater() throws {
+        let recording = try makeRecording(seconds: 2)
+        let id = recording.lastPathComponent.dropFirst().prefix(36)
+        let blocker = audioDir.appendingPathComponent("\(id).m4a")
+        try Data([1]).write(to: blocker)
+
+        XCTAssertThrowsError(try library.saveRecording(at: recording, title: "Take", duration: 2)) { error in
+            guard case LibraryError.recordingNotMoved = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(try savedRecords().count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recording.path))
+
+        try FileManager.default.removeItem(at: blocker)
+        let relaunched = try TranscriptionLibrary(modelContext: ModelContext(container), audioDirectory: audioDir)
+        XCTAssertEqual(try relaunched.removeOrphanedAudioFiles(), [])
+        let recovered = try XCTUnwrap(try savedRecords().first)
+        XCTAssertEqual(try audioDirectoryContents(), [recovered.audioFilename])
+    }
+
     // MARK: - Orphan sweep
 
     func testSweepKeepsReferencedFilesRecoversAbandonedRecordingsAndRemovesTheRest() async throws {
@@ -920,10 +993,16 @@ final class RecordingLibraryTests: XCTestCase {
         }
 
         let message = try XCTUnwrap(importer.failureMessage)
-        XCTAssertTrue(message.contains("kept in your library"), message)
+        XCTAssertEqual(message.components(separatedBy: "kept in your library").count - 1, 2, message)
+        XCTAssertTrue(message.contains("Broken: "), message)
+        XCTAssertTrue(message.contains("Also Broken: "), message)
+        XCTAssertTrue(importer.isShowingProgress, "Until acknowledged")
         XCTAssertNil(importer.importedRecord)
         XCTAssertEqual(importer.run, 2, "Each queued request is its own run")
         XCTAssertEqual(importer.importedRun, 0, "No run produced a result")
+        importer.acknowledgeFailures()
+        XCTAssertNil(importer.failureMessage)
+        XCTAssertFalse(importer.isShowingProgress)
         XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false, false])
         XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename, second.audioFilename].sorted())
     }

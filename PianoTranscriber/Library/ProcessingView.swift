@@ -70,7 +70,7 @@ struct ProcessingView: View {
             "Transcription Failed",
             isPresented: Binding(
                 get: { importer.failureMessage != nil },
-                set: { if !$0 { importer.failureMessage = nil } }
+                set: { if !$0 { importer.acknowledgeFailures() } }
             ),
             actions: { Button("OK") {} },
             message: { Text(importer.failureMessage ?? "") }

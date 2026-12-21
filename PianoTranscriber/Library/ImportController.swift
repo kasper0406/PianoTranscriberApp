@@ -23,12 +23,26 @@ final class ImportController {
     private(set) var run = 0
     /// The run that produced `importedRecord`.
     private(set) var importedRun = 0
-    /// The first failure of the current run, shown to the user (set to nil to dismiss).
-    var failureMessage: String?
+    /// What failed since the user last acknowledged a failure, in order.
+    private var failures: [Failure] = []
 
-    /// Whether the transcribing screen should be shown: while importing, and until a failure
-    /// has been acknowledged (the failure alert is presented from that screen).
-    var isShowingProgress: Bool { isImporting || failureMessage != nil }
+    private struct Failure {
+        /// The imported file's name or the recording's title.
+        let name: String
+        let message: String
+    }
+
+    /// The failures to show the user, once nothing is importing any more: the queue goes on after
+    /// a failure, so there can be several. Nil when there are none.
+    var failureMessage: String? {
+        guard !isImporting, let first = failures.first else { return nil }
+        guard failures.count > 1 else { return first.message }
+        return failures.map { "\($0.name): \($0.message)" }.joined(separator: "\n\n")
+    }
+
+    /// Whether the transcribing screen should be shown: while importing, and until the failures
+    /// have been acknowledged (the failure alert is presented from that screen).
+    var isShowingProgress: Bool { isImporting || !failures.isEmpty }
 
     @ObservationIgnored private let library: TranscriptionLibrary
     @ObservationIgnored private var queue: [Request] = []
@@ -54,6 +68,13 @@ final class ImportController {
     /// place. If that fails or is cancelled, the record and its audio stay in the library.
     func transcribe(_ record: TranscriptionRecord) {
         enqueue(.record(record))
+    }
+
+    /// The user has seen `failureMessage`. Ignored while importing: the alert then went away
+    /// because another request arrived, and comes back when that is done.
+    func acknowledgeFailures() {
+        guard !isImporting else { return }
+        failures.removeAll()
     }
 
     private func enqueue(_ request: Request) {
@@ -113,6 +134,16 @@ final class ImportController {
             let request = queue.removeFirst()
             defer { cleanUp(request) }
             run += 1
+            // Read before the work: a record may be deleted while it is transcribed.
+            let name: String
+            switch request {
+            case .file(let url, _):
+                name = url.lastPathComponent
+            case .record(let record):
+                // Deleted while it waited in the queue.
+                guard !record.isDeleted, record.modelContext != nil else { continue }
+                name = record.title
+            }
             do {
                 let transcribe: TranscriptionLibrary.Transcribe = { [transcriber] audioURL in
                     try await transcriber.transcribe(audioURL)
@@ -123,8 +154,6 @@ final class ImportController {
                     importedRun = run
                     importedRecord = record
                 case .record(let record):
-                    // Deleted while it waited in the queue.
-                    guard !record.isDeleted, record.modelContext != nil else { continue }
                     try await library.transcribe(record, transcribe: transcribe)
                     importedRun = run
                     importedRecord = record
@@ -134,13 +163,12 @@ final class ImportController {
                 // recording stays in it, not transcribed.
             } catch {
                 // An error caused by the cancellation itself (e.g. an interrupted copy) is not a failure.
-                if failureMessage == nil, !Task.isCancelled {
-                    if case .record = request {
-                        failureMessage = String(localized: "\(error.localizedDescription) The recording is kept in your library; tap it there to try again.")
-                    } else {
-                        failureMessage = error.localizedDescription
-                    }
+                guard !Task.isCancelled else { break }
+                var message = error.localizedDescription
+                if case .record = request {
+                    message = String(localized: "\(message) The recording is kept in your library; tap it there to try again.")
                 }
+                failures.append(Failure(name: name, message: message))
             }
         }
         task = nil
