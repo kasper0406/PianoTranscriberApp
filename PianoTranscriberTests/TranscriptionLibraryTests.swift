@@ -366,6 +366,20 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(before, after)
     }
 
+    /// All notes are drawn up to the limit, and as many as the limit, from the whole piece, above it.
+    func testThumbnailDrawsAtMostItsMaximumOfNotes() async throws {
+        let limit = NotesThumbnail.Thumbnail.maximumNotes
+        for count in [1, limit - 1, limit, limit + 1, 2 * limit - 1, 2 * limit, 2 * limit + 1] {
+            let notes = (0..<count).map { TranscribedNote(onset: Double($0), offset: Double($0) + 0.5, key: 60, velocity: 80) }
+            let data = try TranscriptionEvents(notes: notes, pedals: []).encoded()
+            let drawn = await NotesThumbnail.Thumbnail.make(from: data).notes
+            XCTAssertEqual(drawn.count, min(count, limit), "\(count) notes")
+            XCTAssertEqual(Set(drawn.map(\.start)).count, drawn.count, "\(count) notes: none twice")
+            XCTAssertEqual(drawn.first?.start, 0)
+            XCTAssertGreaterThan(try XCTUnwrap(drawn.last).end, 0.99, "\(count) notes: up to the end")
+        }
+    }
+
     func testStaleInboxFilesAreSweptButFreshOnesKept() throws {
         let inbox = tempDir.appendingPathComponent("Inbox", isDirectory: true)
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)

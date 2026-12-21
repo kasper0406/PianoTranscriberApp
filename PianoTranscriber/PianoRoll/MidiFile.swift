@@ -39,22 +39,21 @@ enum StandardMidiFile {
         let byKey = Dictionary(grouping: notes, by: \.key)
         for (key, keyNotes) in byKey {
             guard (0...127).contains(key) else { continue }
-            let sorted = keyNotes.sorted { $0.onset < $1.onset }
-            var previousOnTick: Int?
-            for (index, note) in sorted.enumerated() {
+            // Of several attacks on the same tick only the first is kept. They are dropped before
+            // the clamping, which looks at the next attack that is written.
+            var attacks: [(onTick: Int, note: TranscribedNote)] = []
+            for note in keyNotes.sorted(by: { $0.onset < $1.onset }) {
                 let onTick = timeBase.ticks(fromSeconds: note.onset)
-                if onTick == previousOnTick { continue } // duplicate attack on the same tick
+                if onTick != attacks.last?.onTick { attacks.append((onTick, note)) }
+            }
+            for (index, (onTick, note)) in attacks.enumerated() {
                 var offTick = max(onTick + 1, timeBase.ticks(fromSeconds: note.offset))
-                if index + 1 < sorted.count {
-                    let nextOnTick = timeBase.ticks(fromSeconds: sorted[index + 1].onset)
-                    if nextOnTick > onTick {
-                        offTick = min(offTick, nextOnTick)
-                    }
+                if index + 1 < attacks.count {
+                    offTick = min(offTick, attacks[index + 1].onTick)
                 }
                 let velocity = UInt8(min(max(note.velocity, 1), 127))
                 events.append(Event(tick: onTick, priority: 2, bytes: [0x90, UInt8(key), velocity]))
                 events.append(Event(tick: offTick, priority: 0, bytes: [0x80, UInt8(key), 0]))
-                previousOnTick = onTick
             }
         }
 

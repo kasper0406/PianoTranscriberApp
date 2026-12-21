@@ -42,27 +42,26 @@ struct ModelOutputHeads {
 
     let numWindows: Int
     let framesPerWindow: Int
-    let pedalChannels: Int
     var onset: [Float16]
     var keyOffset: [Float16]
     var keyFrame: [Float16]
     var velocity: [Float16]
     var pedal: [Float16]
 
-    init(numWindows: Int, framesPerWindow: Int, pedalChannels: Int = 3) {
+    init(numWindows: Int, framesPerWindow: Int) {
         self.numWindows = numWindows
         self.framesPerWindow = framesPerWindow
-        self.pedalChannels = pedalChannels
         let keyCount = numWindows * framesPerWindow * pianoKeyCount
         onset = Array(repeating: 0, count: keyCount)
         keyOffset = onset
         keyFrame = onset
         velocity = onset
-        pedal = Array(repeating: 0, count: numWindows * framesPerWindow * pedalChannels)
+        pedal = Array(repeating: 0, count: numWindows * framesPerWindow * Self.channels(of: .pedal))
     }
 
-    func channels(of head: Head) -> Int {
-        head == .pedal ? pedalChannels : pianoKeyCount
+    /// The channels of a head: the 88 keys, or the decoder's sustain pedal channels.
+    static func channels(of head: Head) -> Int {
+        head == .pedal ? Int(NUM_PEDAL_CHANNELS) : pianoKeyCount
     }
 
     /// Copies one window of one head from a strided source buffer (strides in elements).
@@ -73,7 +72,7 @@ struct ModelOutputHeads {
         head: Head,
         window: Int
     ) {
-        let channels = channels(of: head)
+        let channels = Self.channels(of: head)
         let base = window * framesPerWindow * channels
         let frames = framesPerWindow
         self[keyPath: head.keyPath].withUnsafeMutableBufferPointer { destination in
@@ -89,7 +88,7 @@ struct ModelOutputHeads {
 
     /// Whether one window of one head holds NaN or infinity.
     func containsNonFinite(head: Head, window: Int) -> Bool {
-        let count = framesPerWindow * channels(of: head)
+        let count = framesPerWindow * Self.channels(of: head)
         return self[keyPath: head.keyPath][(window * count)..<((window + 1) * count)].contains { !$0.isFinite }
     }
 }
@@ -159,7 +158,7 @@ enum MidiDecoder {
                                 wrapper(keyOffset, channels: pianoKeyCount),
                                 wrapper(keyFrame, channels: pianoKeyCount),
                                 wrapper(velocity, channels: pianoKeyCount),
-                                wrapper(pedal, channels: heads.pedalChannels),
+                                wrapper(pedal, channels: ModelOutputHeads.channels(of: .pedal)),
                                 overlap,
                                 secondsPerFrame,
                                 &config

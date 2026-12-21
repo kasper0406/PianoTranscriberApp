@@ -132,6 +132,24 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertEqual(StandardMidiFile.variableLengthQuantity(0x3FFF), [0xFF, 0x7F])
     }
 
+    /// Two attacks of a key on the same tick are written as one, which ends at the next attack of
+    /// the key: the first one's own end would otherwise release that next note early.
+    func testStandardMidiFileEndsADuplicateAttackAtTheNextOne() throws {
+        let notes = [
+            TranscribedNote(onset: 0.125, offset: 0.75, key: 60, velocity: 100),
+            TranscribedNote(onset: 0.125, offset: 0.25, key: 60, velocity: 80),
+            TranscribedNote(onset: 0.5, offset: 1.0, key: 60, velocity: 60),
+        ]
+        let bytes = [UInt8](StandardMidiFile.data(notes: notes, pedals: []))
+        let events = try parseTrack(Array(bytes[22...])).filter { $0.bytes[0] < 0xF0 }.map { [$0.tick] + $0.bytes.map(Int.init) }
+        XCTAssertEqual(events, [
+            [120, 0x90, 60, 100],
+            [480, 0x80, 60, 0],
+            [480, 0x90, 60, 60],
+            [960, 0x80, 60, 0],
+        ])
+    }
+
     func testSequencerPlaysMidiAtSecondsConvertedToBeats() throws {
         let notes = [
             TranscribedNote(onset: 0.5, offset: 1.25, key: 60, velocity: 100),
@@ -407,7 +425,7 @@ final class TranscriptionPipelineTests: XCTestCase {
 
     func testDecoderStitchesWindowsMapsKeysAndTrimsPaddedTail() throws {
         let layout = modelLayout
-        var heads = ModelOutputHeads(numWindows: 2, framesPerWindow: 250, pedalChannels: 3)
+        var heads = ModelOutputHeads(numWindows: 2, framesPerWindow: 250)
         func setNote(window: Int, keyIndex: Int, frames: Range<Int>, velocity: Float16) {
             let base = window * 250 * 88
             heads.onset[base + frames.lowerBound * 88 + keyIndex] = 0.95
@@ -467,7 +485,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     /// note there although `key_frame` stays above its 0.30 threshold, and `key_frame` falling
     /// below 0.30 ends a note without a key-up peak.
     func testNotesEndAtTheKeyRelease() throws {
-        var heads = ModelOutputHeads(numWindows: 1, framesPerWindow: 250, pedalChannels: 3)
+        var heads = ModelOutputHeads(numWindows: 1, framesPerWindow: 250)
         // MIDI 60: key down from frame 10, key-up peak (0.2) at frame 30, key_frame held at 0.8 to frame 60.
         heads.onset[10 * 88 + 39] = 0.95
         for t in 10..<60 {
@@ -964,7 +982,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     }
 
     func testNonFiniteOutputsAreDetected() {
-        var heads = ModelOutputHeads(numWindows: 2, framesPerWindow: 3, pedalChannels: 3)
+        var heads = ModelOutputHeads(numWindows: 2, framesPerWindow: 3)
         XCTAssertFalse(heads.containsNonFinite(head: .onset, window: 1))
         let values: [Float] = (0..<(3 * 88)).map { $0 == 100 ? .nan : 0.25 }
         values.withUnsafeBufferPointer { heads.store($0, frameStride: 88, channelStride: 1, head: .onset, window: 1) }

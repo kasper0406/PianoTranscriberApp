@@ -105,7 +105,7 @@ actor TranscriptionEngine {
             sampleRate: Self.sampleRate
         )
         let numWindows = layout.numberOfWindows(totalSamples: audio.sampleCount)
-        var heads = ModelOutputHeads(numWindows: numWindows, framesPerWindow: model.framesPerWindow, pedalChannels: model.pedalChannels)
+        var heads = ModelOutputHeads(numWindows: numWindows, framesPerWindow: model.framesPerWindow)
 
         await progress(.inferring(0))
         var window = 0
@@ -200,7 +200,6 @@ private struct LoadedModel {
     let inputDataType: MLMultiArrayDataType
     let windowSamples: Int
     let framesPerWindow: Int
-    let pedalChannels: Int
 
     init(_ model: MLModel) throws {
         let description = model.modelDescription
@@ -219,7 +218,6 @@ private struct LoadedModel {
         }
 
         var frames: Int?
-        var pedalChannels = 0
         for head in ModelOutputHeads.Head.allCases {
             guard let output = description.outputDescriptionsByName[head.featureName],
                   let constraint = output.multiArrayConstraint else {
@@ -231,10 +229,9 @@ private struct LoadedModel {
             }
             let headFrames = outputShape[outputShape.count - 2]
             let channels = outputShape[outputShape.count - 1]
-            if head == .pedal {
-                pedalChannels = channels
-            } else if channels != pianoKeyCount {
-                throw TranscriptionError.incompatibleModel("'\(head.featureName)' has \(channels) channels, expected \(pianoKeyCount)")
+            let expectedChannels = ModelOutputHeads.channels(of: head)
+            guard channels == expectedChannels else {
+                throw TranscriptionError.incompatibleModel("'\(head.featureName)' has \(channels) channels, expected \(expectedChannels)")
             }
             if let frames, frames != headFrames {
                 throw TranscriptionError.incompatibleModel("output heads disagree on frames per window")
@@ -251,7 +248,6 @@ private struct LoadedModel {
         self.inputDataType = inputConstraint.dataType
         self.windowSamples = windowSamples
         self.framesPerWindow = frames
-        self.pedalChannels = pedalChannels
     }
 
     func predict(windows: Range<Int>, audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads) throws {
@@ -329,7 +325,7 @@ private struct LoadedModel {
         let strides = array.strides.map(\.intValue)
         guard shape.count >= 2,
               shape[shape.count - 2] == heads.framesPerWindow,
-              shape[shape.count - 1] == heads.channels(of: head) else {
+              shape[shape.count - 1] == ModelOutputHeads.channels(of: head) else {
             throw TranscriptionError.incompatibleModel("'\(head.featureName)' returned shape \(shape)")
         }
         let frameStride = strides[strides.count - 2]
