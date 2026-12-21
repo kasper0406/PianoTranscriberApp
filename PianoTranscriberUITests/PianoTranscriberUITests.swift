@@ -41,6 +41,11 @@ final class PianoTranscriberUITests: XCTestCase {
         for (title, id) in [("Editor", "editor"), ("Ribbon", "ribbon"), ("Waterfall", "waterfall")] {
             app.buttons["More Options"].firstMatch.tap()
             let item = app.buttons[title].firstMatch
+            let bars = app.buttons["bar-lines-toggle"].firstMatch
+            XCTAssertTrue(bars.waitForExistence(timeout: 5) || item.exists, "the menu opens")
+            // In landscape the menu is taller than the screen and its last items are not there
+            // until it is scrolled.
+            if !item.exists { app.collectionViews.containing(.button, identifier: "bar-lines-toggle").firstMatch.swipeUp() }
             XCTAssertTrue(item.waitForExistence(timeout: 5), "\(title) in the menu")
             item.tap()
             XCTAssertTrue(app.otherElements["piano-roll-\(id)"].waitForExistence(timeout: 5), "Selecting \(title) while playing switches the design")
@@ -52,33 +57,34 @@ final class PianoTranscriberUITests: XCTestCase {
     /// value names the current bar while they are shown), also while playing.
     /// The piece is scored first (up to a minute on the simulator).
     func testBarLinesToggleHidesAndShowsTheBars() throws {
-        let app = appOpeningTheSample(["-PTDesign", "editor", "-PTRollPosition", "20", "-PTAutoplay", "YES"])
+        let app = appOpeningTheSample(["-PTDesign", "editor", "-PTRollPosition", "20"])
         app.launch()
         let roll = app.otherElements["piano-roll-editor"]
         XCTAssertTrue(roll.waitForExistence(timeout: 15))
-        func showsBar() -> Bool { (roll.value as? String)?.contains("Bar ") ?? false }
-        func toggle() {
+        func wait(until shown: Bool, timeout: TimeInterval) -> Bool {
+            let isShown = NSPredicate { _, _ in ((roll.value as? String)?.contains("Bar ") ?? false) == shown }
+            return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isShown, object: nil)], timeout: timeout) == .completed
+        }
+        func openMenu() -> XCUIElement {
             app.buttons["More Options"].firstMatch.tap()
             let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Bar Lines'")).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 5), "Bar Lines in the menu")
+            return item
+        }
+        // The choice is saved: an earlier run may have left the bars hidden.
+        let item = openMenu()
+        if item.isSelected {
+            // Closes the menu.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)).tap()
+        } else {
             item.tap()
         }
-        func wait(until shown: Bool, timeout: TimeInterval) -> Bool {
-            let deadline = Date.now.addingTimeInterval(timeout)
-            while Date.now < deadline {
-                if showsBar() == shown { return true }
-                RunLoop.current.run(until: .now.addingTimeInterval(0.5))
-            }
-            return showsBar() == shown
-        }
-        if !wait(until: true, timeout: 90) {
-            // Hidden by an earlier run: show them.
-            toggle()
-            XCTAssertTrue(wait(until: true, timeout: 90), "the bars arrive")
-        }
-        toggle()
+        XCTAssertTrue(wait(until: true, timeout: 180), "the bars arrive")
+
+        app.buttons["Play"].firstMatch.tap()
+        openMenu().tap()
         XCTAssertTrue(wait(until: false, timeout: 5), "hidden")
-        toggle()
+        openMenu().tap()
         XCTAssertTrue(wait(until: true, timeout: 5), "shown again, at once")
         XCTAssertTrue(app.buttons["Pause"].exists, "still playing")
     }

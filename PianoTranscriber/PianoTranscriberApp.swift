@@ -144,7 +144,7 @@ extension DebugLaunchOptions {
     }
 
     /// `-PTSampleLibrary YES` starts with an in-memory library (the saved one is untouched) that
-    /// holds one transcription, for the UI tests: 4 minutes in 4/4 at 120 bpm, a melody in
+    /// holds one transcription, for the UI tests: 90 s in 4/4 at 120 bpm, a melody in
     /// quarters over half-note octaves, with a quiet tone as its audio.
     static var usesSampleLibrary: Bool {
         UserDefaults.standard.bool(forKey: "PTSampleLibrary")
@@ -152,7 +152,7 @@ extension DebugLaunchOptions {
 
     @MainActor
     static func addSampleTranscription(to library: TranscriptionLibrary) throws {
-        let duration = 240.0
+        let duration = 90.0
         let filename = "sample.wav"
         let sampleRate = 16_000.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
