@@ -324,8 +324,8 @@ private final class SilentEngine: PlaybackEngine {
 
 @MainActor
 final class RollDesignSwitchingTests: XCTestCase {
-    func testAllDesignsAreAvailableWithWaterfallFirst() {
-        XCTAssertEqual(RollDesignID.available, [.waterfall, .editor, .ribbon])
+    func testDesignsAreInOrderWithWaterfallFirst() {
+        XCTAssertEqual(RollDesignID.allCases, [.waterfall, .editor, .ribbon])
         XCTAssertEqual(RollDesignID.default, .waterfall)
         let playback = RollPlayback()
         XCTAssertTrue(RollDesignID.editor.makeDesign(playback: playback) is EditorDesign)

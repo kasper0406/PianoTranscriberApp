@@ -20,9 +20,6 @@ struct TranscribedNote: Hashable, Sendable {
     var velocity: Int
 
     var duration: Double { max(0, offset - onset) }
-
-    /// Piano key index (0...87), as used by the piano roll.
-    var pianoKeyIndex: Int { key - pianoLowestMidiKey }
 }
 
 /// What a note's `offset` marks.

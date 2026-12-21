@@ -66,10 +66,7 @@ enum PianoKeys {
         (whiteCenter(keys.lowerBound) - halfWidth(keys.lowerBound))...(whiteCenter(keys.upperBound) + halfWidth(keys.upperBound))
     }
 
-    /// White-key index (0…51) of a white key.
-    static func whiteIndex(_ key: Int) -> Int { Int(whiteCenter(key).rounded(.down)) }
-
-    /// The 52 white keys, bass to treble (`whiteKeys[whiteIndex(k)] == k`).
+    /// The 52 white keys, bass to treble.
     static let whiteKeys: [Int] = range.filter { !isBlack($0) }
 }
 

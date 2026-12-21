@@ -349,14 +349,6 @@ final class TranscriptionLibrary {
 
     // MARK: - Editing
 
-    /// Sets the title (trimmed). Blank titles are ignored.
-    func rename(_ record: TranscriptionRecord, to newTitle: String) throws {
-        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, title != record.title else { return }
-        record.title = title
-        try save()
-    }
-
     /// Sets the title and the composer together (an empty composer clears it). Saves only when
     /// something changed; an empty title leaves the title as it is.
     func rename(_ record: TranscriptionRecord, to newTitle: String, composer newComposer: String) throws {

@@ -151,27 +151,27 @@ struct RollPalette: Sendable {
     struct Waterfall: Sendable {
         let background, background2, blackKeyLane, octaveLine, secondLine: RollColor
         let pedal, pedalOff, keyboardBed, whiteKey, whiteKey2, blackKey, blackKey2, keyLabel, locatorBed: RollColor
-        let accent, accentInk, loop: RollColor
+        let accent, accentInk: RollColor
         let hands: HandRamps
     }
 
     /// B · Editor (accent: signal orange; hands green / blue).
     struct Editor: Sendable {
         let background, gutter, octaveBand, blackKeyRow, grid, gridStrong, text, textStrong: RollColor
-        let accent, accentInk, pedal, loop, viewport, whiteKey, blackKey, keyLabel: RollColor
+        let accent, accentInk, pedal, viewport, whiteKey, blackKey, keyLabel: RollColor
         let hands: HandRamps
     }
 
     /// C · Ribbon (accent: violet; hands magenta / violet).
     struct Ribbon: Sendable {
         let background, background2, blackKeyRow, octaveLine, ink, now, pedal, pedalLine, contourDim: RollColor
-        let accent, accentInk, labelBackground, loop, whiteKey, blackKey: RollColor
+        let accent, accentInk, labelBackground, whiteKey, blackKey: RollColor
         let hands: HandRamps
     }
 
-    /// The iOS system colours the prototype's chrome used (scrubber thumb, separators, fills).
+    /// The iOS system colours the prototype's chrome used (scrubber thumb, separators).
     struct Chrome: Sendable {
-        let background, label, secondaryLabel, separator, fill, thumb, shadow: RollColor
+        let separator, thumb, shadow: RollColor
     }
 
     let isDark: Bool
@@ -192,25 +192,24 @@ struct RollPalette: Sendable {
             pedal: .hex(0x56657F), pedalOff: .rgba(28, 40, 70, 0.09), keyboardBed: .hex(0x2A2C31),
             whiteKey: .hex(0xFDFDFE), whiteKey2: .hex(0xE1E4EA), blackKey: .hex(0x24272D), blackKey2: .hex(0x454952),
             keyLabel: .rgba(28, 34, 52, 0.62), locatorBed: .hex(0xD3D8E0),
-            accent: .hex(0xA52A36), accentInk: .hex(0xFFFFFF), loop: .rgba(165, 42, 54, 0.16),
+            accent: .hex(0xA52A36), accentInk: .hex(0xFFFFFF),
             hands: HandRamps(left: [0xF4C8C6, 0xDF7F7C, 0xBD4045, 0x86101F], right: [0xE7D1B0, 0xC7943C, 0x94680F, 0x5F4106])),
         editor: Editor(
             background: .hex(0xFFFFFF), gutter: .hex(0xF5F6F7), octaveBand: .rgba(10, 40, 60, 0.025),
             blackKeyRow: .rgba(10, 40, 60, 0.045), grid: .rgba(0, 0, 0, 0.05), gridStrong: .rgba(0, 0, 0, 0.15),
             text: .rgba(20, 30, 35, 0.56), textStrong: .hex(0x1A2226), accent: .hex(0xD9480F), accentInk: .hex(0xFFFFFF),
-            pedal: .rgba(26, 34, 38, 0.38), loop: .rgba(217, 72, 15, 0.11), viewport: .rgba(20, 30, 35, 0.07),
+            pedal: .rgba(26, 34, 38, 0.38), viewport: .rgba(20, 30, 35, 0.07),
             whiteKey: .hex(0xFFFFFF), blackKey: .hex(0x2B3034), keyLabel: .rgba(20, 30, 35, 0.62),
             hands: HandRamps(left: [0xB5DAF1, 0x45AADE, 0x077BAB, 0x004E6F], right: [0xB7DFCC, 0x46B68C, 0x038660, 0x0A553D])),
         ribbon: Ribbon(
             background: .hex(0xF5F3F8), background2: .hex(0xE8E4F0), blackKeyRow: .rgba(60, 40, 120, 0.04),
             octaveLine: .rgba(42, 35, 64, 0.14), ink: .hex(0x2A2340), now: .hex(0x2A2340), pedal: .rgba(42, 35, 64, 0.06),
             pedalLine: .rgba(42, 35, 64, 0.42), contourDim: .rgba(42, 35, 64, 0.16), accent: .hex(0x5B3FD0),
-            accentInk: .hex(0xFFFFFF), labelBackground: .rgba(255, 255, 255, 0.95), loop: .rgba(91, 63, 208, 0.14),
+            accentInk: .hex(0xFFFFFF), labelBackground: .rgba(255, 255, 255, 0.95),
             whiteKey: .hex(0xFFFFFF), blackKey: .hex(0x2E2A3E),
             hands: HandRamps(left: [0xD0D0F5, 0x9793E6, 0x6B5FCA, 0x443493], right: [0xECC8DF, 0xD080B6, 0xAB448E, 0x781860])),
         chrome: Chrome(
-            background: .hex(0xFFFFFF), label: .hex(0x0B0B0F), secondaryLabel: .rgba(60, 60, 67, 0.64),
-            separator: .rgba(60, 60, 67, 0.2), fill: .rgba(118, 118, 128, 0.13), thumb: .hex(0xFFFFFF),
+            separator: .rgba(60, 60, 67, 0.2), thumb: .hex(0xFFFFFF),
             shadow: .rgba(0, 0, 0, 0.12))
     )
 
@@ -222,25 +221,24 @@ struct RollPalette: Sendable {
             pedal: .hex(0xC5D3F0), pedalOff: .rgba(150, 175, 230, 0.1), keyboardBed: .hex(0x000000),
             whiteKey: .hex(0xECEDF1), whiteKey2: .hex(0xB3B7C1), blackKey: .hex(0x0B0C10), blackKey2: .hex(0x2E313A),
             keyLabel: .rgba(20, 24, 36, 0.66), locatorBed: .hex(0x23262E),
-            accent: .hex(0xE8646F), accentInk: .hex(0x1A0A0C), loop: .rgba(232, 100, 111, 0.22),
+            accent: .hex(0xE8646F), accentInk: .hex(0x1A0A0C),
             hands: HandRamps(left: [0x5D2D2C, 0xBF5354, 0xFD9693, 0xFFE4E2], right: [0x513807, 0xA17003, 0xEFA810, 0xFEE8C6])),
         editor: Editor(
             background: .hex(0x0D0F10), gutter: .hex(0x16191A), octaveBand: .rgba(200, 240, 255, 0.02),
             blackKeyRow: .rgba(200, 240, 255, 0.04), grid: .rgba(255, 255, 255, 0.045), gridStrong: .rgba(255, 255, 255, 0.14),
             text: .rgba(225, 235, 235, 0.58), textStrong: .hex(0xE9EFEE), accent: .hex(0xFF922B), accentInk: .hex(0x1C0E02),
-            pedal: .rgba(233, 239, 238, 0.4), loop: .rgba(255, 146, 43, 0.14), viewport: .rgba(233, 239, 238, 0.08),
+            pedal: .rgba(233, 239, 238, 0.4), viewport: .rgba(233, 239, 238, 0.08),
             whiteKey: .hex(0xD5DADB), blackKey: .hex(0x1B1F21), keyLabel: .rgba(20, 30, 35, 0.66),
             hands: HandRamps(left: [0x0B425C, 0x0E84B7, 0x55C4FE, 0xD9EFFD], right: [0x0B4834, 0x0A9068, 0x1BD79E, 0xB9FDDE])),
         ribbon: Ribbon(
             background: .hex(0x0B0A12), background2: .hex(0x161328), blackKeyRow: .rgba(200, 190, 255, 0.04),
             octaveLine: .rgba(233, 230, 247, 0.13), ink: .hex(0xE9E6F7), now: .hex(0xF2EFFF), pedal: .rgba(233, 230, 247, 0.05),
             pedalLine: .rgba(233, 230, 247, 0.42), contourDim: .rgba(233, 230, 247, 0.16), accent: .hex(0xA891FF),
-            accentInk: .hex(0x120E24), labelBackground: .rgba(26, 22, 42, 0.95), loop: .rgba(168, 145, 255, 0.18),
+            accentInk: .hex(0x120E24), labelBackground: .rgba(26, 22, 42, 0.95),
             whiteKey: .hex(0xD9D6E6), blackKey: .hex(0x100E1A),
             hands: HandRamps(left: [0x3A3760, 0x736BC9, 0xB0ADFE, 0xE9E9FC], right: [0x552D49, 0xAF5594, 0xFA8CD7, 0xFFE1F4])),
         chrome: Chrome(
-            background: .hex(0x000000), label: .hex(0xF5F5F7), secondaryLabel: .rgba(235, 235, 245, 0.64),
-            separator: .rgba(84, 84, 88, 0.6), fill: .rgba(118, 118, 128, 0.3), thumb: .hex(0xFFFFFF),
+            separator: .rgba(84, 84, 88, 0.6), thumb: .hex(0xFFFFFF),
             shadow: .rgba(0, 0, 0, 0.4))
     )
 }

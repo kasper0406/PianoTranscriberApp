@@ -27,7 +27,7 @@ enum ProcessingStage: Int, Comparable, CaseIterable, Sendable {
         case .notRunning: return nil
         case .loadingAudio: self = .listening
         case .inferring: self = .thinking
-        case .stiching, .eventizing: self = .writing
+        case .eventizing: self = .writing
         }
     }
 
