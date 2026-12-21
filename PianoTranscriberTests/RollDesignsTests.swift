@@ -313,6 +313,8 @@ final class WaterfallLayoutTests: XCTestCase {
 private final class SilentEngine: PlaybackEngine {
     weak var transport: PlaybackTransport?
     var isPlaying = false
+    let isStaged = true
+    func releaseResources() {}
     var originalAudioDuration: Double = 30
     var playbackPosition: TimeInterval = 0
     var outputLatency: TimeInterval = 0

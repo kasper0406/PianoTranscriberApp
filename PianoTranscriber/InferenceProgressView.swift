@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-enum InferenceProgress {
+enum InferenceProgress: Equatable {
     case notRunning
     case loadingAudio
     case inferring(Double)

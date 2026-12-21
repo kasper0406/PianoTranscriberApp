@@ -17,6 +17,9 @@ import XCTest
 private final class FakePlaybackEngine: PlaybackEngine {
     weak var transport: PlaybackTransport?
     var isPlaying = false
+    var isStaged = false
+    /// The audio session is active: from the first play until the engine is released.
+    var isActive = false
     var originalAudioDuration: Double = 10
     var playbackPosition: TimeInterval = 0
     var outputLatency: TimeInterval = 0
@@ -24,11 +27,24 @@ private final class FakePlaybackEngine: PlaybackEngine {
     var seeks: [TimeInterval] = []
 
     func stage(_ transcription: Transcription) throws {
+        isStaged = false
         if let stageError { throw stageError }
+        isStaged = true
         playbackPosition = 0
     }
 
-    func play() throws { isPlaying = true }
+    func releaseResources() {
+        isPlaying = false
+        isStaged = false
+        isActive = false
+        playbackPosition = 0
+    }
+
+    func play() throws {
+        isPlaying = true
+        isActive = true
+    }
+
     func pause() { isPlaying = false }
 
     func setPlaybackTime(_ time: TimeInterval) {
@@ -637,6 +653,124 @@ final class RollPlaybackClockTests: XCTestCase {
         XCTAssertEqual(playback.duration, 0)
         playback.seek(to: 3)
         XCTAssertEqual(playback.position, 0)
+    }
+
+    // MARK: Staging and release
+
+    private func transcription() -> Transcription { Transcription(audioFileUrl: dummyURL, notes: [note(1, 2, 60)]) }
+
+    func testLeavingDuringAFlickStopsTheCoastForGood() async throws {
+        playback.play()
+        playback.beginScrub()
+        playback.scrub(to: 2)
+        playback.endScrub(velocity: 4)
+        clock.now += 0.2
+        let position = playback.position
+        XCTAssertGreaterThan(position, 2, "Coasting")
+        engine.seeks = []
+        playback.release()
+        XCTAssertFalse(playback.isMoving)
+        XCTAssertFalse(playback.hasPendingResume)
+        XCTAssertEqual(playback.position, position, accuracy: 1e-9)
+        XCTAssertFalse(engine.isStaged)
+        XCTAssertNil(engine.transport)
+        // Past the end of the coast, with the monitor's interval really elapsed.
+        clock.now += 10
+        try await Task.sleep(for: RollPlayback.monitorInterval * 3)
+        playback.tick()
+        XCTAssertEqual(engine.seeks, [], "A released engine is left alone")
+        XCTAssertFalse(engine.isPlaying)
+        XCTAssertEqual(playback.position, position, accuracy: 1e-9)
+    }
+
+    func testLeavingWhileScrubbingAbandonsTheScrub() {
+        playback.play()
+        playback.beginScrub()
+        playback.scrub(to: 3)
+        playback.release()
+        engine.seeks = []
+        playback.endScrub(velocity: 5) // the gesture is cancelled after the player has gone
+        XCTAssertFalse(playback.isMoving)
+        XCTAssertFalse(engine.isPlaying)
+        XCTAssertEqual(engine.seeks, [])
+        XCTAssertEqual(playback.position, 3)
+    }
+
+    func testComingBackStagesAgainAtTheSamePosition() {
+        let transcription = transcription()
+        playback.stage(transcription, on: engine)
+        playback.play()
+        engine.advance(4)
+        playback.release()
+        XCTAssertEqual(playback.position, 4, accuracy: 1e-9, "Where it was when the player went away")
+
+        playback.stage(transcription, on: engine)
+        XCTAssertTrue(engine.isStaged)
+        XCTAssertTrue(engine.transport === playback)
+        XCTAssertFalse(playback.isPlaying)
+        XCTAssertEqual(playback.position, 4, accuracy: 1e-9)
+        XCTAssertEqual(engine.playbackPosition, 4, accuracy: 1e-9)
+        playback.play()
+        engine.advance(1)
+        XCTAssertEqual(playback.position, 5, accuracy: 1e-9)
+
+        // Appearing again with the audio still staged changes nothing.
+        let generation = playback.loadGeneration
+        playback.stage(transcription, on: engine)
+        XCTAssertTrue(playback.isPlaying)
+        XCTAssertEqual(playback.loadGeneration, generation)
+
+        // Another transcription starts from the top.
+        playback.stage(self.transcription(), on: engine)
+        XCTAssertFalse(playback.isPlaying)
+        XCTAssertEqual(playback.position, 0)
+    }
+
+    func testAPlayerThatLostTheEngineLeavesItToTheNewOne() throws {
+        // The old player coasts, and would resume afterwards, as the new one stages.
+        playback.play()
+        playback.beginScrub()
+        playback.scrub(to: 2)
+        playback.endScrub(velocity: 4)
+        let clock = clock!
+        let new = RollPlayback(now: { clock.now })
+        new.stage(transcription(), on: engine)
+        XCTAssertTrue(engine.transport === new)
+        XCTAssertTrue(engine.isStaged)
+        XCTAssertFalse(engine.isActive, "Nothing plays now, so other apps' audio may go on")
+        XCTAssertFalse(playback.isMoving)
+        XCTAssertFalse(playback.hasPendingResume)
+
+        new.seek(to: 6)
+        new.play()
+        engine.seeks = []
+        clock.now += 10
+        playback.tick()
+        playback.seek(to: 1)
+        playback.pause()
+        playback.play()
+        XCTAssertFalse(playback.isPlaying, "It has nothing to play on")
+        playback.release()
+        XCTAssertTrue(engine.isPlaying, "The new player goes on")
+        XCTAssertTrue(engine.isStaged)
+        XCTAssertTrue(engine.transport === new)
+        XCTAssertEqual(engine.seeks, [])
+        engine.advance(1)
+        XCTAssertEqual(new.position, 7, accuracy: 1e-9)
+    }
+
+    func testAFailureToStageIsPublishedAndComingBackTriesAgain() {
+        let transcription = transcription()
+        engine.stageError = StageFailure()
+        playback.stage(transcription, on: engine)
+        XCTAssertNotNil(playback.playbackError)
+        XCTAssertTrue(playback.model.notes.isEmpty)
+        playback.playbackError = nil
+        engine.stageError = nil // the player still has the engine, with nothing staged
+        playback.stage(transcription, on: engine)
+        XCTAssertNil(playback.playbackError)
+        XCTAssertTrue(engine.isStaged)
+        XCTAssertEqual(playback.model.notes.count, 1)
     }
 
     func testNoteNavigationVisitsNotesInOrder() {

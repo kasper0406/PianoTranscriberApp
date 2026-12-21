@@ -54,6 +54,36 @@ final class PianoTranscriberUITests: XCTestCase {
         }
     }
 
+    /// Leaving the player releases its audio. Coming back, from the sheet music pushed over it or
+    /// by opening it again from the library, makes it playable, also when it was left mid-flick.
+    func testLeavingThePlayerAndComingBack() throws {
+        let app = appOpeningTheSample(["-PTDesign", "editor", "-PTRollPosition", "20"])
+        app.launch()
+        let roll = app.otherElements["piano-roll-editor"]
+        XCTAssertTrue(roll.waitForExistence(timeout: 15))
+        XCTAssertTrue(try XCTUnwrap(roll.value as? String).hasPrefix("20 seconds"))
+
+        app.buttons["Sheet Music"].firstMatch.tap()
+        XCTAssertTrue(roll.waitForNonExistence(timeout: 10), "the sheet covers the player")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(roll.waitForExistence(timeout: 10))
+        XCTAssertTrue(try XCTUnwrap(roll.value as? String).hasPrefix("20 seconds"), "where it was")
+        app.buttons["Play"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10), "it plays")
+
+        // Playing, a flick holds playback and resumes it when the coast ends: leave before that.
+        roll.swipeLeft(velocity: .fast)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let row = app.cells.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the library")
+        row.tap()
+        XCTAssertTrue(roll.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), "opened again, not playing")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.buttons["Play"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10), "it plays")
+    }
+
     /// The ••• menu's Bar Lines toggle hides and shows the score's bars (the roll's VoiceOver
     /// value names the current bar while they are shown), also while playing.
     /// The piece is scored first (up to a minute on the simulator).
