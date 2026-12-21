@@ -292,7 +292,9 @@ private final class MeasureSilentEngine: PlaybackEngine {
     var originalAudioDuration: Double
     var playbackPosition: TimeInterval = 0
     var outputLatency: TimeInterval = 0
+    let isStaged = true
     init(duration: Double) { originalAudioDuration = duration }
+    func releaseResources() {}
     func stage(_ transcription: Transcription) throws {}
     func play() throws { isPlaying = true }
     func pause() { isPlaying = false }

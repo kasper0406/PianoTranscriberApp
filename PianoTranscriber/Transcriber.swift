@@ -347,24 +347,6 @@ private struct LoadedModel {
     }
 }
 
-/// UI-facing state for a transcription run.
-@MainActor
-@Observable
-final class TranscriptionController {
-    private(set) var progress: InferenceProgress = .notRunning
-
-    @ObservationIgnored private let engine = TranscriptionEngine()
-
-    /// Transcribes `url`. Cancel the calling task to abort; throws `CancellationError` in that case.
-    func transcribe(_ url: URL) async throws -> Transcription {
-        progress = .loadingAudio
-        defer { progress = .notRunning }
-        return try await engine.transcribe(url) { [weak self] newProgress in
-            self?.progress = newProgress
-        }
-    }
-}
-
 extension TranscriptionEngine {
     /// A working model never outputs a velocity head of exact zeros (it is a sigmoid), but a
     /// compute unit that silently fails does: the simulator's GPU returns all-zero outputs

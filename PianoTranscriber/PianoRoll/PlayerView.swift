@@ -10,7 +10,8 @@ import SwiftUI
 ///
 /// Ownership: the app-wide `AudioManager` is shared by all players (one engine, one set of piano
 /// samples, one audio session); each player owns its `RollPlayback`, which stages the
-/// transcription on the shared manager and registers itself as the manager's transport.
+/// transcription on the shared manager and registers itself as the manager's transport, and
+/// gives the manager up again.
 /// Opening the screen only stages: the audio session is activated and the engine started by the
 /// first Play, so merely looking at a transcription does not interrupt other apps' audio.
 /// Leaving the screen stops playback and releases the audio engine and session.
@@ -24,7 +25,6 @@ struct PlayerView: View {
     /// The events bytes `transcription` was decoded from (what saved score data is keyed by).
     @State private var loadedEvents: Data?
     @State private var loadError: String?
-    @State private var playbackError: String?
     @State private var renaming: TranscriptionRecord?
     @State private var showsSheetMusic = false
     @State private var bars = RollBarsSource()
@@ -50,6 +50,7 @@ struct PlayerView: View {
             if let transcription {
                 PianoRollView(transcription: transcription, title: record.title, audioManager: audioManager, playback: playback,
                               bars: bars)
+                    .onAppear { stage(transcription) }
             } else if let loadError {
                 ContentUnavailableView("Can't Open Transcription", systemImage: "exclamationmark.triangle", description: Text(loadError))
             } else {
@@ -92,7 +93,7 @@ struct PlayerView: View {
                                saveOptions: { options in try library.saveScoreOptions(options, for: record) })
             }
         }
-        .messageAlert("Playback Unavailable", message: $playbackError)
+        .messageAlert("Playback Unavailable", message: Bindable(playback).playbackError)
         .task {
             await load()
         }
@@ -103,8 +104,7 @@ struct PlayerView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             if !record.isAvailable {
-                playback.pause()
-                audioManager.releaseResources()
+                playback.release()
                 dismiss()
             }
         }
@@ -113,27 +113,20 @@ struct PlayerView: View {
         .onChange(of: playback.isPlaying, initial: true) { _, isPlaying in
             UIApplication.shared.isIdleTimerDisabled = isPlaying
         }
-        .onAppear {
-            restageIfReleased()
-        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            playback.pause()
-            audioManager.releaseResources()
+            playback.release()
         }
     }
 
-    /// Coming back to a player whose audio was released (e.g. after a cover was shown over it).
-    /// The roll keeps its position.
-    private func restageIfReleased() {
-        guard let transcription, audioManager.originalAudioFile == nil else { return }
-        let position = playback.position
-        do {
-            try playback.load(transcription, on: audioManager)
-            playback.seek(to: position)
-        } catch {
-            playbackError = error.localizedDescription
-        }
+    /// Stages the transcription each time its roll appears: the first time, and on coming back
+    /// from another screen, as leaving released the audio.
+    private func stage(_ transcription: Transcription) {
+        #if DEBUG
+        let isFirst = playback.loadGeneration == 0
+        defer { if isFirst { DebugLaunchOptions.applyAfterStaging(playback) } }
+        #endif
+        playback.stage(transcription, on: audioManager)
     }
 
     /// Opens the sheet. Its scoring joins the roll's if that is under way (same corrections), or

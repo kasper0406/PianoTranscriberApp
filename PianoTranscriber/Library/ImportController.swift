@@ -11,10 +11,10 @@ import Observation
 @MainActor
 @Observable
 final class ImportController {
-    let transcriber = TranscriptionController()
-
     /// An import is queued or running.
     private(set) var isImporting = false
+    /// How far the transcription that is running has come.
+    private(set) var progress: InferenceProgress = .notRunning
     /// The record saved (or transcribed) by the most recent successful run; the library
     /// navigates to it.
     private(set) var importedRecord: TranscriptionRecord?
@@ -44,7 +44,9 @@ final class ImportController {
     var isShowingProgress: Bool { isImporting || !failures.isEmpty }
 
     @ObservationIgnored private let library: TranscriptionLibrary
-    @ObservationIgnored private let transcribe: TranscriptionLibrary.Transcribe
+    @ObservationIgnored private let engine = TranscriptionEngine()
+    /// Replaces `engine` in tests.
+    @ObservationIgnored private let replacement: TranscriptionLibrary.Transcribe?
     @ObservationIgnored private var queue: [Request] = []
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -56,10 +58,10 @@ final class ImportController {
         case record(TranscriptionRecord)
     }
 
-    /// - Parameter transcribe: replaces `transcriber` in tests.
+    /// - Parameter transcribe: replaces the model in tests.
     init(library: TranscriptionLibrary, transcribe: TranscriptionLibrary.Transcribe? = nil) {
         self.library = library
-        self.transcribe = transcribe ?? { [transcriber] audioURL in try await transcriber.transcribe(audioURL) }
+        replacement = transcribe
     }
 
     func importFile(at url: URL, removeSourceAfterImport: Bool = false) {
@@ -155,16 +157,16 @@ final class ImportController {
                 name = record.title
             }
             do {
+                let result: TranscriptionRecord
                 switch request {
                 case .file(let url, _):
-                    let record = try await library.importAudio(from: url, transcribe: transcribe)
-                    importedRun = run
-                    importedRecord = record
+                    result = try await library.importAudio(from: url, transcribe: transcribeAudio)
                 case .record(let record):
-                    try await library.transcribe(record, transcribe: transcribe)
-                    importedRun = run
-                    importedRecord = record
+                    try await library.transcribe(record, transcribe: transcribeAudio)
+                    result = record
                 }
+                importedRun = run
+                importedRecord = result
             } catch is CancellationError {
                 // Cancelled by the user: an import's copy has been removed by the library, a
                 // recording stays in it, not transcribed.
@@ -185,6 +187,14 @@ final class ImportController {
             // Requests that arrived while a cancelled run was winding down.
             processIfPossible()
         }
+    }
+
+    /// Transcribes the library's copy and publishes the progress.
+    private func transcribeAudio(at url: URL) async throws -> Transcription {
+        if let replacement { return try await replacement(url) }
+        progress = .loadingAudio
+        defer { progress = .notRunning }
+        return try await engine.transcribe(url) { [weak self] in self?.progress = $0 }
     }
 
     /// Removes an Inbox copy once it has been imported (or dropped). Records are never touched.

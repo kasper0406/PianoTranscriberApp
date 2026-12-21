@@ -105,6 +105,7 @@ final class AudioManager: PlaybackEngine {
     let audioSession: AVAudioSession
 
     private(set) var originalAudioFile: AVAudioFile?
+    var isStaged: Bool { originalAudioFile != nil }
     private(set) var originalAudioDuration: Double = 0.0
 
     private(set) var audioSelector = AudioSelector.midi

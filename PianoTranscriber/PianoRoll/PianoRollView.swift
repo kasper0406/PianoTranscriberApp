@@ -29,11 +29,8 @@ struct PianoRollView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var designs = RollDesignStore()
     @State private var audioSelect: AudioSelector
-    @State private var setupErrorMessage: String?
     /// The window's bottom safe area (home indicator), measured outside the transport's inset.
     @State private var homeIndicatorInset: CGFloat = 0
-    /// The transcription currently staged, so re-appearing does not restage it.
-    @State private var stagedTranscriptionID: UUID?
 
     init(transcription: Transcription, title: String, audioManager: AudioManager, playback: RollPlayback,
          bars: RollBarsSource? = nil) {
@@ -74,14 +71,10 @@ struct PianoRollView: View {
                 storedDesign = design
             }
             #endif
-            stage()
         }
-        .onChange(of: transcription.id) { stage() }
         .onChange(of: audioSelect) {
             audioManager.selectAudio(audioSelect)
         }
-        .messageAlert("Playback Unavailable", message: $setupErrorMessage)
-        .messageAlert("Playback Unavailable", message: Bindable(playback).playbackError)
     }
 
     /// The title in a small glass capsule, or (landscape iPhone) the slim transport.
@@ -111,19 +104,6 @@ struct PianoRollView: View {
     private func transport(design: any RollDesign, slim: Bool) -> some View {
         RollTransportBar(playback: playback, design: design, audioSelection: $audioSelect,
                          designSelection: $storedDesign, isSlim: slim)
-    }
-
-    private func stage() {
-        guard stagedTranscriptionID != transcription.id else { return }
-        stagedTranscriptionID = transcription.id
-        do {
-            try playback.load(transcription, on: audioManager)
-        } catch {
-            setupErrorMessage = error.localizedDescription
-        }
-        #if DEBUG
-        DebugLaunchOptions.applyAfterStaging(playback)
-        #endif
     }
 }
 

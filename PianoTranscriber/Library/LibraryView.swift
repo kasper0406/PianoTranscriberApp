@@ -108,8 +108,8 @@ struct LibraryView: View {
         .onChange(of: importer.run) { _, run in
             processing.start(run: run)
         }
-        .onChange(of: ProgressKey(importer.transcriber.progress)) {
-            processing.observe(importer.transcriber.progress)
+        .onChange(of: importer.progress) { _, progress in
+            processing.observe(progress)
         }
         .onChange(of: importer.importedRecord) { _, record in
             // Pushed under the transcribing screen, which then fades away to the player while it
@@ -293,17 +293,6 @@ struct LibraryView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-}
-
-/// The transcriber's progress as a value that changes when the stage or the fraction does.
-private struct ProgressKey: Equatable {
-    let stage: ProcessingStage?
-    let fraction: Double?
-
-    init(_ progress: InferenceProgress) {
-        stage = ProcessingStage(progress)
-        fraction = progress.inferenceFraction
     }
 }
 

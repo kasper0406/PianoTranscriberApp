@@ -13,10 +13,13 @@ import Foundation
 /// tests use a fake so the clock can be checked without audio hardware.
 @MainActor
 protocol PlaybackEngine: AnyObject {
-    /// Receives system-initiated pauses and resumes (interruptions, route changes).
+    /// The transport that staged what the engine holds: it alone drives the engine, and receives
+    /// system-initiated pauses and resumes (interruptions, route changes).
     var transport: PlaybackTransport? { get set }
     /// Whether audio is running (started and not paused since).
     var isPlaying: Bool { get }
+    /// Whether a transcription is staged (it is not after `releaseResources()`).
+    var isStaged: Bool { get }
     /// Length of the staged audio in seconds.
     var originalAudioDuration: Double { get }
     /// The engine's current position in seconds (the MIDI sequencer's position).
@@ -29,6 +32,8 @@ protocol PlaybackEngine: AnyObject {
     func play() throws
     func pause()
     func setPlaybackTime(_ time: TimeInterval)
+    /// Stops, drops what is staged and gives up the audio hardware.
+    func releaseResources()
 }
 
 /// Derives the roll position from the engine position while playing.

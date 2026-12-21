@@ -15,6 +15,10 @@ import QuartzCore
 /// `PlaybackTransport`, so interruptions and route changes pause and resume through it and the
 /// picture cannot disagree with the sound.
 ///
+/// The engine is shared by all players and belongs to the one that staged last. A player calls
+/// `stage(_:on:)` when its roll appears and `release()` when it goes away; one that has lost the
+/// engine to another player no longer touches it.
+///
 /// Observation: `position` is deliberately not a stored observable while playing (it changes every
 /// frame); the roll reads it inside its `TimelineView`. `displayPosition` is refreshed ~10×/s for
 /// the time labels and accessibility.
@@ -36,10 +40,16 @@ final class RollPlayback: PlaybackTransport {
     private(set) var resumesAfterScrub = false
     /// Increments when a transcription is (re)loaded, so designs can reset their view state.
     private(set) var loadGeneration = 0
-    /// The last error starting playback, for the player to show.
+    /// The last error staging a transcription or starting playback, for the player to show.
     var playbackError: String?
 
-    @ObservationIgnored private weak var engine: PlaybackEngine?
+    @ObservationIgnored private weak var stagedEngine: PlaybackEngine?
+    /// The engine, while it is this player's.
+    private var engine: PlaybackEngine? {
+        stagedEngine?.transport === self ? stagedEngine : nil
+    }
+    /// The transcription `model` shows.
+    @ObservationIgnored private var loadedID: UUID?
     @ObservationIgnored private var clock = PlaybackClock()
     @ObservationIgnored private var monitor: Task<Void, Never>?
     private let now: @MainActor () -> TimeInterval
@@ -73,15 +83,55 @@ final class RollPlayback: PlaybackTransport {
 
     // MARK: - Loading
 
-    /// Stages `transcription` on `engine` and shows it from the start. If staging fails, the roll
-    /// is cleared (as is the engine), so notes, duration and audio always describe the same song.
-    func load(_ transcription: Transcription, on engine: PlaybackEngine) throws {
-        pause()
+    /// The roll appeared: makes `engine` ready to play `transcription`, unless it is already.
+    /// Coming back to a transcription whose audio was released (or that another player replaced)
+    /// keeps the position. A failure is published as `playbackError`.
+    func stage(_ transcription: Transcription, on engine: PlaybackEngine) {
+        let isLoaded = loadedID == transcription.id
+        if isLoaded, self.engine === engine, engine.isStaged { return }
+        let position = isLoaded ? position : 0
+        do {
+            try load(transcription, on: engine)
+            if position > 0 { seek(to: position) }
+        } catch {
+            playbackError = error.localizedDescription
+        }
+    }
+
+    /// The player went away: everything that moves on its own stops where it is (a coast must not
+    /// reach the engine later), and the engine is released if it is still this player's.
+    func release() {
+        halt(at: position)
+        if let engine {
+            engine.transport = nil
+            engine.releaseResources()
+        }
+        stagedEngine = nil
+    }
+
+    /// Ends playing, scrubbing and coasting without touching the engine.
+    private func halt(at position: Double) {
+        isPlaying = false
         inertia = nil
         isScrubbing = false
         resumesAfterScrub = false
-        self.engine = engine
+        heldPosition = position
+        displayPosition = position
+        stopMonitorIfIdle()
+    }
+
+    /// Stages `transcription` on `engine` and shows it from the start. If staging fails, the roll
+    /// is cleared (as is the engine), so notes, duration and audio always describe the same song.
+    func load(_ transcription: Transcription, on engine: PlaybackEngine) throws {
+        self.engine?.pause()
+        halt(at: 0)
+        if let other = engine.transport, other !== self {
+            // Another player had the engine: it stops while it still can.
+            other.pausePlayback()
+        }
+        stagedEngine = engine
         engine.transport = self
+        loadedID = transcription.id
 
         var stagingError: Error?
         do {
@@ -91,8 +141,6 @@ final class RollPlayback: PlaybackTransport {
             model = .empty
             stagingError = error
         }
-        heldPosition = 0
-        displayPosition = 0
         loadGeneration += 1
         if let stagingError {
             throw stagingError
