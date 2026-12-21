@@ -98,7 +98,7 @@ final class TranscriptionLibraryTests: XCTestCase {
         XCTAssertEqual(record.source, .imported)
         XCTAssertEqual(record.noteCount, notes.count)
         XCTAssertEqual(record.modelIdentifier, TranscriptionEngine.modelIdentifier)
-        XCTAssertEqual(record.modelIdentifier, "v0.5.0")
+        XCTAssertEqual(record.modelIdentifier, "v0.7.0")
         XCTAssertEqual(record.duration, 20, accuracy: 0.01)
 
         // Saved, and the events read back bit-for-bit (in the transcription's sorted order).
@@ -177,7 +177,7 @@ final class TranscriptionLibraryTests: XCTestCase {
 
     func testImportWithTheRealModelPersistsTheTranscriptionExactly() async throws {
         let source = try sourceAudio(named: "fixture.wav")
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
+        let engine = try modelEngine()
         let produced = Box<Transcription?>(nil)
         let record = try await library.importAudio(from: source) { url in
             let transcription = try await engine.transcribe(url) { _ in }

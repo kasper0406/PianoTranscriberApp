@@ -86,6 +86,12 @@ struct ModelOutputHeads {
             }
         }
     }
+
+    /// Whether one window of one head holds NaN or infinity.
+    func containsNonFinite(head: Head, window: Int) -> Bool {
+        let count = framesPerWindow * channels(of: head)
+        return self[keyPath: head.keyPath][(window * count)..<((window + 1) * count)].contains { !$0.isFinite }
+    }
 }
 
 enum MidiDecoder {
@@ -98,7 +104,7 @@ enum MidiDecoder {
         }
     }
 
-    /// The calibrated finger-release preset of audio-to-midi v0.5.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`,
+    /// The calibrated finger-release preset of audio-to-midi v0.5.0, unchanged in v0.7.0 (`labels.FINGER_RELEASE_DECODE_CONFIG`,
     /// what `infer.py --finger-release` uses): onset 0.40, key_offset 0.15, key_frame 0.30, no
     /// offset-confirmation hysteresis, a minimum gap of one frame and no sustain-pedal note extension.
     /// Pedal thresholds and the velocity readout keep the library defaults (0.3 and peak), as in Python.
