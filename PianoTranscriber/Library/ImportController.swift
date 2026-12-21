@@ -11,8 +11,11 @@ import Observation
 @MainActor
 @Observable
 final class ImportController {
-    /// An import is queued or running.
-    private(set) var isImporting = false
+    /// An import is queued or running. The screen stays on meanwhile: locking it would put the app in
+    /// the background, where a transcription has to wait.
+    private(set) var isImporting = false {
+        didSet { if isImporting != oldValue { keepScreenAwake(isImporting) } }
+    }
     /// How far the transcription that is running has come.
     private(set) var progress: InferenceProgress = .notRunning
     /// The record saved (or transcribed) by the most recent successful run; the library
@@ -47,6 +50,7 @@ final class ImportController {
     @ObservationIgnored private let engine = TranscriptionEngine()
     /// Replaces `engine` in tests.
     @ObservationIgnored private let replacement: TranscriptionLibrary.Transcribe?
+    @ObservationIgnored private let keepScreenAwake: @MainActor (Bool) -> Void
     @ObservationIgnored private var queue: [Request] = []
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -59,8 +63,10 @@ final class ImportController {
     }
 
     /// - Parameter transcribe: replaces the model in tests.
-    init(library: TranscriptionLibrary, transcribe: TranscriptionLibrary.Transcribe? = nil) {
+    init(library: TranscriptionLibrary, transcribe: TranscriptionLibrary.Transcribe? = nil,
+         keepScreenAwake: @escaping @MainActor (Bool) -> Void = { ScreenAwake.shared.keep($0, for: .transcribing) }) {
         self.library = library
+        self.keepScreenAwake = keepScreenAwake
         replacement = transcribe
     }
 

@@ -102,8 +102,17 @@ enum TranscriptionError: LocalizedError {
     case resamplingFailed(Error?)
     case emptyAudio
     case audioTooLong(duration: TimeInterval, limit: TimeInterval)
+    case modelLoadFailed(Error)
     case predictionFailed(Error)
     case decodingFailed
+
+    /// Loading or running the model failed: trying again might work.
+    var isModelFailure: Bool {
+        switch self {
+        case .modelLoadFailed, .predictionFailed: true
+        default: false
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -121,6 +130,8 @@ enum TranscriptionError: LocalizedError {
             "The audio file does not contain any audio."
         case .audioTooLong(let duration, let limit):
             "The recording is \(Int((duration / 60).rounded(.up))) minutes long. Recordings of up to \(Int(limit / 60)) minutes can be transcribed; please trim it and try again."
+        case .modelLoadFailed(let error):
+            "The transcription model could not be loaded: \(error.localizedDescription)"
         case .predictionFailed(let error):
             "The transcription model failed: \(error.localizedDescription)"
         case .decodingFailed:

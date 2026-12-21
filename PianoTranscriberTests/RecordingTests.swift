@@ -1070,6 +1070,55 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertEqual(try savedRecords().filter(\.isTranscribed).map(\.id), [record.id], "The one still waiting was dropped from the queue")
     }
 
+    /// The screen stays on from the request until the queue is done, whether the transcription
+    /// succeeds, fails or is cancelled.
+    func testTheScreenStaysOnWhileTranscribing() async throws {
+        enum Ending: CaseIterable { case succeeds, fails, cancelled }
+        struct Failed: Error {}
+        let notes = notes
+        for ending in Ending.allCases {
+            var isIdleTimerDisabled = false
+            let screen = ScreenAwake { isIdleTimerDisabled = $0 }
+            let started = expectation(description: "transcribing")
+            let importer = ImportController(library: library, transcribe: { url in
+                started.fulfill()
+                switch ending {
+                case .succeeds: return Transcription(audioFileUrl: url, notes: notes)
+                case .fails: throw Failed()
+                case .cancelled:
+                    try await Task.sleep(for: .seconds(60))
+                    throw Failed()
+                }
+            }, keepScreenAwake: { screen.keep($0, for: .transcribing) })
+            // As when a recording ends and is handed over.
+            screen.keep(true, for: .recording)
+            screen.keep(false, for: .recording)
+            importer.transcribe(try saveRecording())
+            XCTAssertTrue(isIdleTimerDisabled, "\(ending)")
+            await fulfillment(of: [started], timeout: 10)
+            if ending == .cancelled {
+                XCTAssertTrue(isIdleTimerDisabled)
+                importer.cancel()
+            }
+            for _ in 0..<500 where importer.isImporting { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(isIdleTimerDisabled, "\(ending)")
+        }
+    }
+
+    func testTheScreenStaysOnUntilNothingNeedsIt() {
+        var isIdleTimerDisabled = false
+        let screen = ScreenAwake { isIdleTimerDisabled = $0 }
+        screen.keep(true, for: .transcribing)
+        screen.keep(true, for: .transcribing)
+        screen.keep(true, for: .recording)
+        // A player that appears without playing, and one that goes away.
+        screen.keep(false, for: .playing)
+        screen.keep(false, for: .recording)
+        XCTAssertTrue(isIdleTimerDisabled, "still transcribing")
+        screen.keep(false, for: .transcribing)
+        XCTAssertFalse(isIdleTimerDisabled)
+    }
+
     func testFailedTranscriptionThroughTheQueueKeepsTheRecordingAndSaysSo() async throws {
         let importer = ImportController(library: library)
         // A recording the model cannot read.

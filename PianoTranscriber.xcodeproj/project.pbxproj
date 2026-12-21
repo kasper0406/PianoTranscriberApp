@@ -23,6 +23,8 @@
 		74E3C7382C17558D007FD68C /* Audio2Midi.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */; };
 		C0DEC0DE0000000000000002 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* Transcription.swift */; };
 		C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* WindowLayout.swift */; };
+		5C0E3E3000000000000000B4 /* ScreenAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000B3 /* ScreenAwake.swift */; };
+		5C0E3E3000000000000000B2 /* AppForeground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000B1 /* AppForeground.swift */; };
 		C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* AudioLoader.swift */; };
 		C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* MidiFile.swift */; };
 		C0DEC0DE000000000000000A /* ModelUtil.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000009 /* ModelUtil.xcframework */; };
@@ -138,6 +140,8 @@
 		74E3C7372C17558D007FD68C /* Audio2Midi.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = Audio2Midi.mlpackage; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000001 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000003 /* WindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayout.swift; sourceTree = "<group>"; };
+		5C0E3E3000000000000000B3 /* ScreenAwake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenAwake.swift; sourceTree = "<group>"; };
+		5C0E3E3000000000000000B1 /* AppForeground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppForeground.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* AudioLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLoader.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000007 /* MidiFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiFile.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000009 /* ModelUtil.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ModelUtil.xcframework; path = model_utils/ModelUtil.xcframework; sourceTree = "<group>"; };
@@ -279,6 +283,8 @@
 				7414BDBD2BF50753003E242C /* PianoTranscriberApp.swift */,
 				C0DEC0DE0000000000000001 /* Transcription.swift */,
 				C0DEC0DE0000000000000003 /* WindowLayout.swift */,
+				5C0E3E3000000000000000B3 /* ScreenAwake.swift */,
+				5C0E3E3000000000000000B1 /* AppForeground.swift */,
 				C0DEC0DE0000000000000005 /* AudioLoader.swift */,
 				7414BDC12BF50755003E242C /* Assets.xcassets */,
 				74A0A0012D0000000000A001 /* PrivacyInfo.xcprivacy */,
@@ -615,6 +621,8 @@
 				C0DEC0DE0000000000000053 /* ProcessingView.swift in Sources */,
 				C0DEC0DE000000000000001F /* PlayerView.swift in Sources */,
 				C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */,
+				5C0E3E3000000000000000B4 /* ScreenAwake.swift in Sources */,
+				5C0E3E3000000000000000B2 /* AppForeground.swift in Sources */,
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
 				C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */,
 				E3A70E0E0000000000000005 /* ModelledPiano.swift in Sources */,

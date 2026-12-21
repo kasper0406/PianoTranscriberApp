@@ -116,10 +116,10 @@ struct PlayerView: View {
         // Keep the screen on while the roll is playing; the system's auto-lock applies again as
         // soon as playback pauses or ends.
         .onChange(of: playback.isPlaying, initial: true) { _, isPlaying in
-            UIApplication.shared.isIdleTimerDisabled = isPlaying
+            ScreenAwake.shared.keep(isPlaying, for: .playing)
         }
         .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
+            ScreenAwake.shared.keep(false, for: .playing)
             playback.release()
         }
     }
