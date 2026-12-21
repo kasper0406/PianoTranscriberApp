@@ -140,6 +140,8 @@ final class SheetMusicModel {
     var document: String? { isAdjusting ? sheet?.document : rendition?.document }
     /// The document to share and export: the rendition for reading.
     var readingDocument: String? { rendition?.document }
+    /// The score for reading prints a passage once that was played twice.
+    var foldsPassages: Bool { rendition?.bars.bars.contains { $0.pass != nil } ?? false }
     var canUndo: Bool { !undoStack.isEmpty && canEdit }
     /// The sheet includes every change made: nothing is still being scored.
     var isSheetUpToDate: Bool {

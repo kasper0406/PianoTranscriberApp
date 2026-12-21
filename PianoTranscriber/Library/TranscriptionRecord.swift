@@ -50,7 +50,7 @@ final class TranscriptionRecord {
     /// record's bars are next saved.
     @Attribute(.externalStorage) var scorerBeats: Data?
     /// The sheet music options chosen for this piece (`ScoreOptions.encoded()`), nil for the
-    /// default (every note). Optional, as `scoreBars`.
+    /// default (every note, repeats folded). Optional, as `scoreBars`.
     var scoreOptions: Data?
     /// The composer shown on the sheet music (and written into its MusicXML), nil for none.
     /// Optional, as `scoreBars`.
