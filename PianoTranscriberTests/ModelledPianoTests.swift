@@ -17,6 +17,49 @@ private struct RequiredResourceMissing: Error, CustomStringConvertible {
     let description: String
 }
 
+/// Keeps a test of live playback to a condition it depends on: the app in the foreground. In the
+/// background iOS refuses to start the app's audio (`cannotStartPlaying`, "Session activation
+/// failed") and stops audio already playing, and the test's own checks then fail for no reason
+/// they can name (someone used the phone, or it locked).
+@MainActor
+private final class ForegroundWatch {
+    private var token: (any NSObjectProtocol)?
+    private var leftForeground = false
+
+    /// A Mac running the iPad app plays on with its window behind others.
+    private static let applies = !ProcessInfo.processInfo.isiOSAppOnMac
+
+    /// Waits up to 10 s for the app to be in the foreground; throws if it is not by then.
+    init() async throws {
+        guard Self.applies else { return }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while UIApplication.shared.applicationState == .background {
+            guard ContinuousClock.now < deadline else {
+                throw RequiredResourceMissing(description: "The app is in the background, where iOS lets it play nothing: unlock the device and keep the app in front")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        token = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.leftForeground = true }
+        }
+    }
+
+    /// Ends the test if the app was in the background since: before reading what playback left,
+    /// which may be next to nothing then.
+    func check() throws {
+        if leftForeground { throw RequiredResourceMissing(description: "The app went to the background during the test") }
+    }
+
+    /// Fails the test if the app was in the background since. Call it in a `defer`, so that it is
+    /// said as well when playback threw.
+    func finish(file: StaticString = #filePath, line: UInt = #line) {
+        token.map(NotificationCenter.default.removeObserver)
+        token = nil
+        XCTAssertFalse(leftForeground, "The app went to the background during the test, where iOS stops its audio: other failures of this test follow from that. Keep the app in front and run it again",
+                       file: file, line: line)
+    }
+}
+
 /// Drives a `ModelledPianoUnit`'s render block directly, the way the audio engine does, with
 /// MIDI placed at exact frames in the render event list.
 @MainActor
@@ -1441,6 +1484,8 @@ final class ModelledPianoTests: XCTestCase {
     /// The sequencer plays the piano live: Play right after staging waits for the engine, a seek
     /// keeps it playing, pause silences it, and the load is measured meanwhile.
     func testSequencerPlaysThePianoAndPauseSilencesIt() async throws {
+        let foreground = try await ForegroundWatch()
+        defer { foreground.finish() }
         let audioUrl = try silence(seconds: 4)
         let audioManager = AudioManager()
         defer { audioManager.releaseResources() }
@@ -1498,6 +1543,8 @@ final class ModelledPianoTests: XCTestCase {
     /// out of the bus within the block quantisation); and a seek to 10 ms before the recording's
     /// end starts too.
     func testPlayAndSeekStartTheOriginalAudioWithThePiano() async throws {
+        let foreground = try await ForegroundWatch()
+        defer { foreground.finish() }
         let rate = 48000.0
         let starts = [0.5, 2.0, 0.6, 0.55]
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ModelledPianoTests-\(UUID().uuidString).caf")
@@ -1639,6 +1686,8 @@ final class ModelledPianoTests: XCTestCase {
     /// larger than the playing itself makes, no gain reduction carried into the original alone;
     /// and no render overrun.
     func testLiveTransportIsCleanThroughTheBus() async throws {
+        let foreground = try await ForegroundWatch()
+        defer { foreground.finish() }
         let rate = 48000.0
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ModelledPianoTests-\(UUID().uuidString).caf")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
@@ -1717,6 +1766,7 @@ final class ModelledPianoTests: XCTestCase {
         try await Task.sleep(for: .seconds(0.3))
         bus.merge(audioManager.playBus)
 
+        try foreground.check()
         let (samples, gaps) = capture.lock.withLock { (capture.samples, capture.gaps) }
         func step(_ range: Range<Int>) -> Float {
             let range = max(range.lowerBound, 1)..<min(range.upperBound, samples.count)
