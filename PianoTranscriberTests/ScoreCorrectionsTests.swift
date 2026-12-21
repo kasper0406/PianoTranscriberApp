@@ -263,6 +263,11 @@ final class ScoreCorrectionsTests: XCTestCase {
                          .init(start: 6, pins: .init(key: ScoreKey(fifths: 2, mode: "major"), rightHandClef: .bass))]
         XCTAssertEqual(keys.unsentPinCount, 2)
         XCTAssertEqual(keys.engineLocks(), [EngineLock(kind: .keyMajor, time: 0, end: 7.85, value: .int(1))])
+        // A pin not sent because of that adds no bar lines at its section's edges either.
+        keys.sections = [.init(start: 0, pins: .init(key: ScoreKey(fifths: 1, mode: "major"))), .init(start: 8), .init(start: 4),
+                         .init(start: 6, pins: .init(timeSignature: "3/4")), .init(start: 7)]
+        XCTAssertEqual(keys.unsentPinCount, 1)
+        XCTAssertEqual(keys.engineLocks(), [EngineLock(kind: .keyMajor, time: 0, end: 7.85, value: .int(1))])
 
         let key = ScoreKey(fifths: 0, mode: "major")
         var d = ScoreCorrections()
@@ -1709,6 +1714,56 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(model.corrections, corrected)
         XCTAssertEqual(model.document, correctedDocument)
         XCTAssertEqual(saved.last, corrected)
+    }
+
+    /// Leaving the screen stops the scoring a button on the failure screen started; a removal that
+    /// can't be saved says so there and leaves the corrections.
+    @MainActor
+    func testRecoveringFromAFailedScoringIsCancelledAndReported() async throws {
+        struct StorageFull: Error {}
+        @MainActor final class Seen { var cancelled = false; var started = false }
+        let seen = Seen()
+        var stored = ScoreCorrections()
+        stored.sections = [.init(start: 0, pins: .init(beatScale: 2))]
+        let model = SheetMusicModel(stored: try stored.encoded(), score: { c, _ in
+            guard c == ScoreCorrections() else { throw SheetMusicError.infeasibleCorrections }
+            await MainActor.run { seen.started = true }
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                await MainActor.run { seen.cancelled = true }
+                throw error
+            }
+            return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
+        }, save: { _ in throw StorageFull() })
+        await model.load()
+        guard case .failed = model.phase else { return XCTFail("\(model.phase)") }
+
+        model.recover { await $0.discardCorrections() }
+        await model.recoveryTask?.value
+        guard case .failed = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(model.notice, SheetMusicModel.unsavedMessage)
+        XCTAssertEqual(model.corrections, stored)
+        XCTAssertFalse(seen.started)
+
+        model.recover { await $0.showWithoutCorrections() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !seen.started, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(seen.started)
+        XCTAssertNil(model.notice)
+        model.cancel()
+        await model.recoveryTask?.value
+        XCTAssertTrue(seen.cancelled)
+        XCTAssertNil(model.sheet)
+
+        // Cancelled before it began, it does nothing.
+        seen.started = false
+        let phase = model.phase
+        model.recover { await $0.showWithoutCorrections() }
+        model.cancel()
+        await model.recoveryTask?.value
+        XCTAssertFalse(seen.started)
+        XCTAssertEqual("\(model.phase)", "\(phase)")
     }
 
     /// A reset that can't be saved is undone like any other change.

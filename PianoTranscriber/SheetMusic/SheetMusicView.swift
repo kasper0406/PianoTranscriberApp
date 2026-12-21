@@ -86,7 +86,7 @@ struct SheetMusicView: View {
             }
             .confirmationDialog("Remove all corrections to this piece?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
                 Button("Remove Corrections", role: .destructive) {
-                    Task { await model.discardCorrections() }
+                    model.recover { await $0.discardCorrections() }
                 }
             } message: {
                 Text("The score goes back to what the app writes on its own. This can't be undone.")
@@ -430,6 +430,8 @@ struct SheetMusicView: View {
             Label("Can't Write Sheet Music", systemImage: "exclamationmark.triangle")
         } description: {
             Text(message)
+            // What went wrong with a button below (the ready score shows notices over it).
+            if let notice = model.notice { Text(notice) }
         } actions: {
             Button("Try Again") {
                 renderError = nil
@@ -439,7 +441,7 @@ struct SheetMusicView: View {
             // show it without them (they stay saved), or remove them, deliberately.
             if renderError == nil, !model.isReadOnly, model.corrections.changesScore {
                 Button("Show Without Corrections") {
-                    Task { await model.showWithoutCorrections() }
+                    model.recover { await $0.showWithoutCorrections() }
                 }
                 Button("Remove Corrections", role: .destructive) {
                     confirmsDiscard = true

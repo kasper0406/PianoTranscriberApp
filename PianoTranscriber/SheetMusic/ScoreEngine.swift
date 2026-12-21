@@ -619,8 +619,10 @@ struct EngineScore: Decodable, Sendable, Equatable {
     struct NotationLock: Decodable, Sendable, Equatable {
         var kind: String
         var timeSec: Double
+        /// Set when the lock covers no bar, so has no effect.
+        var noBars: Bool?
 
-        private enum CodingKeys: String, CodingKey { case kind, timeSec = "time_sec" }
+        private enum CodingKeys: String, CodingKey { case kind, timeSec = "time_sec", noBars = "no_bars" }
     }
 
     struct Metadata: Decodable, Sendable, Equatable {

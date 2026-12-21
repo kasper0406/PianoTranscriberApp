@@ -479,6 +479,14 @@ final class ScoreEngineTests: XCTestCase {
         }
         let again = try await score(ScoreCorrections())
         XCTAssertEqual(again.document, plain.document)
+
+        // A key pinned from after the last bar has nothing to apply to, and that is said.
+        var beyond = ScoreCorrections()
+        beyond.sections = [.init(start: 0), .init(start: 500, pins: .init(key: ScoreKey(fifths: 2, mode: "major")))]
+        let beyondEnd = try await score(beyond)
+        XCTAssertEqual(beyondEnd.score.metadata.notationLocks?.map(\.noBars), [true])
+        XCTAssertEqual(beyondEnd.unappliedCorrections, 1)
+        XCTAssertEqual(beyondEnd.document, plain.document)
     }
 
     /// Every section has the networks' probabilities of the time signatures offered; pinning

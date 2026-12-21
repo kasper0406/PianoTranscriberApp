@@ -98,6 +98,7 @@ final class SheetMusicModel {
     private var renditionTask: Task<Void, Never>?
     private var renditionGeneration = 0
     private var scoreTask: Task<Void, Never>?
+    private(set) var recoveryTask: Task<Void, Never>?
     private var generation = 0
     /// The scoring now running (load or change), nil when none is; progress from any other is dropped.
     private var running: Int?
@@ -173,10 +174,22 @@ final class SheetMusicModel {
     /// being scored is abandoned: it was never saved, so it is not shown either.
     func load() async {
         abandonPending()
+        notice = nil
         bypassingCorrections = false
         generation += 1
         phase = .scoring(nil)
         await run(generation: generation, wanted: corrections, isLoad: true)
+    }
+
+    /// Runs `showWithoutCorrections` or `discardCorrections` for a button, until the screen goes
+    /// away (`cancel`), as the view's own task does `load`.
+    func recover(_ action: @escaping @MainActor (SheetMusicModel) async -> Void) {
+        recoveryTask?.cancel()
+        recoveryTask = Task { [weak self] in
+            // A task cancelled before its first turn still runs its body.
+            guard let self, !Task.isCancelled else { return }
+            await action(self)
+        }
     }
 
     /// After scoring with the stored corrections failed: shows the score without them, leaving
@@ -184,6 +197,7 @@ final class SheetMusicModel {
     func showWithoutCorrections() async {
         guard corrections.changesScore else { return }
         abandonPending()
+        notice = nil
         bypassingCorrections = true
         generation += 1
         phase = .scoring(nil)
@@ -221,6 +235,7 @@ final class SheetMusicModel {
     /// never saved, and nothing running now changes the model.
     func cancel() {
         abandonPending()
+        recoveryTask?.cancel()
         generation += 1
         running = nil
         renditionGeneration += 1

@@ -261,8 +261,10 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
             || pins.beatScale.map { $0.isFinite && $0 > 0 } ?? false
     }
 
-    private func sectionLocks() -> (locks: [EngineLock], unsent: Int) {
+    /// `placesBars`: the sections among `locks` whose pins change where bar lines fall.
+    private func sectionLocks() -> (locks: [EngineLock], unsent: Int, placesBars: Set<Int>) {
         var out: [EngineLock] = []
+        var placesBars: Set<Int> = []
         var unsent = 0
         /// Where the spans sent so far end. Spans can only overlap when the sections are out of
         /// order, and the engine refuses keys or clefs that disagree where they do.
@@ -272,6 +274,7 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
             guard hasSpan(i), start >= covered else { unsent += s.pins.count; continue }
             let end = sectionEnd(i).map(Self.lockTime(forStart:))
             covered = end ?? .infinity
+            if Self.pinsBars(s.pins) { placesBars.insert(i) }
             if let label = s.pins.timeSignature {
                 if let g = MetreChoice.grouping(for: label), let ts = MetreChoice.writtenTSID(for: label) {
                     out.append(EngineLock(kind: .grouping, time: start, end: end, value: .int(Int32(g))))
@@ -300,7 +303,7 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
                 out.append(EngineLock(kind: clef == .treble ? .clefTreble : .clefBass, time: start, end: end, value: .int(Int32(staff))))
             }
         }
-        return (out, unsent)
+        return (out, unsent, placesBars)
     }
 
     /// Bar lines at both edges of each section whose pins place bars. Without them the engine is
@@ -310,10 +313,11 @@ struct ScoreCorrections: Codable, Equatable, Sendable {
     /// the beats leave short (or long) is written with its own time signature.
     func edgeLocks() -> [Double] {
         var times: [Double] = []
+        let placesBars = sectionLocks().placesBars
         for (i, s) in sections.enumerated() where i > 0 {
             // Only between two sections with spans (a start that shows no bars, on the next
             // section's bar line, or out of order is not an edge), one of whose pins are sent.
-            guard s.start > 0, hasSpan(i), hasSpan(i - 1), Self.pinsBars(s.pins) || Self.pinsBars(sections[i - 1].pins) else { continue }
+            guard s.start > 0, hasSpan(i), hasSpan(i - 1), placesBars.contains(i) || placesBars.contains(i - 1) else { continue }
             // A bar start the user marked on the edge is that bar line (at the note they tapped).
             if downbeats.contains(where: { abs($0 - s.start) < 0.02 }) { continue }
             times.append(s.start)

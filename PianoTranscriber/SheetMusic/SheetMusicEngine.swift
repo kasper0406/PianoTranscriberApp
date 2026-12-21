@@ -321,8 +321,10 @@ actor SheetMusicEngine {
         } catch let error as ScoreEngineError {
             throw SheetMusicError.engine(error.description)
         }
-        // The engine lists the locks it took: keys and clefs apart from the others.
-        let applied = (score.score?.beatGrid.locks?.count ?? 0) + (score.metadata.notationLocks?.count ?? 0)
+        // The engine lists the locks it took: keys and clefs apart from the others, and also when
+        // they cover no bar.
+        let notation = score.metadata.notationLocks?.filter { $0.noBars != true }
+        let applied = (score.score?.beatGrid.locks?.count ?? 0) + (notation?.count ?? 0)
         // Locks the engine dropped, and pins that could not be sent as locks.
         let unapplied = max(0, locks.count - applied) + corrections.unsentPinCount
 
