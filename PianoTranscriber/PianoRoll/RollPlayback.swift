@@ -126,8 +126,10 @@ final class RollPlayback: PlaybackTransport {
         self.engine?.pause()
         halt(at: 0)
         if let other = engine.transport, other !== self {
-            // Another player had the engine: it stops while it still can.
+            // Another player had the engine and has not gone yet. It stops while it still can, and
+            // the audio session it may have active is given up, as its own release will not do it.
             other.pausePlayback()
+            engine.releaseResources()
         }
         stagedEngine = engine
         engine.transport = self

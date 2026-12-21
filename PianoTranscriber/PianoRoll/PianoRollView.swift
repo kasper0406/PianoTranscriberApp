@@ -73,6 +73,8 @@ struct PianoRollView: View {
             #endif
         }
         .onChange(of: audioSelect) {
+            // Not once another player has the audio manager.
+            guard audioManager.transport === playback else { return }
             audioManager.selectAudio(audioSelect)
         }
     }

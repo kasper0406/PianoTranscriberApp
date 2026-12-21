@@ -18,6 +18,8 @@ private final class FakePlaybackEngine: PlaybackEngine {
     weak var transport: PlaybackTransport?
     var isPlaying = false
     var isStaged = false
+    /// The audio session is active: from the first play until the engine is released.
+    var isActive = false
     var originalAudioDuration: Double = 10
     var playbackPosition: TimeInterval = 0
     var outputLatency: TimeInterval = 0
@@ -34,10 +36,15 @@ private final class FakePlaybackEngine: PlaybackEngine {
     func releaseResources() {
         isPlaying = false
         isStaged = false
+        isActive = false
         playbackPosition = 0
     }
 
-    func play() throws { isPlaying = true }
+    func play() throws {
+        isPlaying = true
+        isActive = true
+    }
+
     func pause() { isPlaying = false }
 
     func setPlaybackTime(_ time: TimeInterval) {
@@ -729,6 +736,8 @@ final class RollPlaybackClockTests: XCTestCase {
         let new = RollPlayback(now: { clock.now })
         new.stage(transcription(), on: engine)
         XCTAssertTrue(engine.transport === new)
+        XCTAssertTrue(engine.isStaged)
+        XCTAssertFalse(engine.isActive, "Nothing plays now, so other apps' audio may go on")
         XCTAssertFalse(playback.isMoving)
         XCTAssertFalse(playback.hasPendingResume)
 
@@ -757,8 +766,7 @@ final class RollPlaybackClockTests: XCTestCase {
         XCTAssertNotNil(playback.playbackError)
         XCTAssertTrue(playback.model.notes.isEmpty)
         playback.playbackError = nil
-        playback.release()
-        engine.stageError = nil
+        engine.stageError = nil // the player still has the engine, with nothing staged
         playback.stage(transcription, on: engine)
         XCTAssertNil(playback.playbackError)
         XCTAssertTrue(engine.isStaged)
