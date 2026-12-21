@@ -74,7 +74,7 @@ Scores are drawn with [OpenSheetMusicDisplay](https://github.com/opensheetmusicd
 Requirements:
 
 - Xcode 27 or later. The app targets iOS 18 and later.
-- [Git LFS](https://git-lfs.com), which holds the models, the images and the test audio. Run `git lfs pull` after cloning.
+- [Git LFS](https://git-lfs.com), which holds the models, the images and the test fixtures. Run `git lfs pull` after cloning.
 - An Apple silicon Mac for the simulator: the bundled decoder has no Intel simulator slice.
 
 Open `PianoTranscriber.xcodeproj` and run the `PianoTranscriber` scheme. There are no package dependencies to resolve.

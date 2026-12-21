@@ -341,7 +341,7 @@ final class AudioManager: PlaybackEngine {
     /// Neither activates the audio session nor starts the engine (`play()` does).
     ///
     /// Atomic: everything is prepared first and published only on success. On failure the
-    /// previous transcription is unstaged too, so nothing of it can be played or exported.
+    /// previous transcription is unstaged too, so nothing of it can be played.
     func stage(_ transcription: Transcription) throws {
         pause()
         resumeAfterInterruption = false
