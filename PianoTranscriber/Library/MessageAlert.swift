@@ -11,7 +11,7 @@ extension View {
         alert(
             title,
             isPresented: Binding(get: { message != nil }, set: { if !$0 { onDismiss() } }),
-            actions: { Button("OK") {} },
+            actions: { Button("OK", role: .cancel) {} },
             message: { Text(message ?? "") }
         )
     }
