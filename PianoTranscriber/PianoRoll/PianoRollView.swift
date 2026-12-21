@@ -80,18 +80,8 @@ struct PianoRollView: View {
         .onChange(of: audioSelect) {
             audioManager.selectAudio(audioSelect)
         }
-        .alert(
-            "Playback unavailable",
-            isPresented: Binding(get: { setupErrorMessage != nil }, set: { if !$0 { setupErrorMessage = nil } }),
-            actions: { Button("OK") {} },
-            message: { Text(setupErrorMessage ?? "") }
-        )
-        .alert(
-            "Playback unavailable",
-            isPresented: Binding(get: { playback.playbackError != nil }, set: { if !$0 { playback.playbackError = nil } }),
-            actions: { Button("OK") {} },
-            message: { Text(playback.playbackError ?? "") }
-        )
+        .messageAlert("Playback Unavailable", message: $setupErrorMessage)
+        .messageAlert("Playback Unavailable", message: Bindable(playback).playbackError)
     }
 
     /// The title in a small glass capsule, or (landscape iPhone) the slim transport.

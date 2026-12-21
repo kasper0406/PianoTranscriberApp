@@ -60,6 +60,9 @@ final class TranscriptionRecord {
         TranscriptionSource(rawValue: sourceRawValue) ?? .imported
     }
 
+    /// False once the record has been deleted: its other properties must not be read then.
+    var isAvailable: Bool { !isDeleted && modelContext != nil }
+
     init(
         id: UUID,
         title: String,

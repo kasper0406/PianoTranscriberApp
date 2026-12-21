@@ -94,12 +94,13 @@ final class PianoTranscriberUITests: XCTestCase {
     /// indicator, so it cannot be asked for twice), then opens the share sheet with it. Cancel
     /// stops it, and a failure is reported.
     func testSharePDFShowsProgressThenShareSheet() throws {
-        let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "2"])
+        // Long enough for the menu to close and the screen to be looked at on a busy Mac.
+        let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "6"])
         let share = app.buttons["Share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 180), "the score is ready to share")
 
         sharePDF(app)
-        XCTAssertTrue(app.staticTexts["Preparing PDF…"].waitForExistence(timeout: 2), "the screen says the PDF is being made")
+        XCTAssertTrue(app.staticTexts["Preparing PDF…"].waitForExistence(timeout: 5), "the screen says the PDF is being made")
         XCTAssertTrue(app.descendants(matching: .any)["Preparing PDF"].exists, "the share button shows progress")
         XCTAssertFalse(app.buttons["Share"].exists, "no second PDF can be asked for meanwhile")
         let shareSheet = app.otherElements["ActivityListView"].firstMatch

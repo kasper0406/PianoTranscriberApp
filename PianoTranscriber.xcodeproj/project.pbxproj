@@ -38,6 +38,7 @@
 		C0DEC0DE0000000000000019 /* TranscriptionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000018 /* TranscriptionRow.swift */; };
 		C0DEC0DE000000000000001B /* MidiExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000001A /* MidiExport.swift */; };
 		C0DEC0DE000000000000001D /* RenameAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000001C /* RenameAlert.swift */; };
+		C0DEC0DE0000000000000F5D /* MessageAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000F5C /* MessageAlert.swift */; };
 		C0DEC0DE000000000000001F /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000001E /* PlayerView.swift */; };
 		C0DEC0DE0000000000000021 /* TranscriptionLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */; };
 		C0DEC0DE0000000000000024 /* PlaybackClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000023 /* PlaybackClock.swift */; };
@@ -152,6 +153,7 @@
 		C0DEC0DE0000000000000018 /* TranscriptionRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionRow.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000001A /* MidiExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiExport.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000001C /* RenameAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameAlert.swift; sourceTree = "<group>"; };
+		C0DEC0DE0000000000000F5C /* MessageAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageAlert.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000001E /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000020 /* TranscriptionLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionLibraryTests.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000023 /* PlaybackClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackClock.swift; sourceTree = "<group>"; };
@@ -360,6 +362,7 @@
 				C0DEC0DE0000000000000018 /* TranscriptionRow.swift */,
 				C0DEC0DE000000000000001A /* MidiExport.swift */,
 				C0DEC0DE000000000000001C /* RenameAlert.swift */,
+				C0DEC0DE0000000000000F5C /* MessageAlert.swift */,
 				C0DEC0DE0000000000000041 /* AudioRecorder.swift */,
 				C0DEC0DE0000000000000043 /* RecordingController.swift */,
 				C0DEC0DE0000000000000045 /* RecordingView.swift */,
@@ -594,6 +597,7 @@
 				C0DEC0DE0000000000000019 /* TranscriptionRow.swift in Sources */,
 				C0DEC0DE000000000000001B /* MidiExport.swift in Sources */,
 				C0DEC0DE000000000000001D /* RenameAlert.swift in Sources */,
+				C0DEC0DE0000000000000F5D /* MessageAlert.swift in Sources */,
 				C0DEC0DE0000000000000042 /* AudioRecorder.swift in Sources */,
 				C0DEC0DE0000000000000044 /* RecordingController.swift in Sources */,
 				C0DEC0DE0000000000000046 /* RecordingView.swift in Sources */,

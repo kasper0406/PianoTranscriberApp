@@ -91,11 +91,7 @@ struct SheetMusicView: View {
             } message: {
                 Text("The score goes back to what the app writes on its own. This can't be undone.")
             }
-            .alert("Can't Make the PDF", isPresented: Binding(get: { pdfError != nil }, set: { if !$0 { pdfError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(pdfError ?? "")
-            }
+            .messageAlert("Can't Make the PDF", message: $pdfError)
             .background(ShareSheetPresenter(item: $sharedPDF, anchorTitle: Self.shareButtonTitle))
             // Leaving the screen cancels a PDF still being made, so no share sheet opens later.
             .task(id: pdfRequest?.id) { await makePDF() }

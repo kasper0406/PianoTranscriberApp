@@ -46,11 +46,6 @@ private struct RenameAlert: ViewModifier {
                 }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .alert(
-                "Couldn't Rename",
-                isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }),
-                actions: { Button("OK") {} },
-                message: { Text(errorMessage ?? "") }
-            )
+            .messageAlert("Couldn't Rename", message: $errorMessage)
     }
 }

@@ -165,7 +165,6 @@ final class WaterfallDesign: RollDesign {
     let id = RollDesignID.waterfall
     /// The key range mode shown in the ••• menu (`manual` after a pinch or pan).
     private(set) var rangeMode: KeyRangeMode = .passage
-    private var isAnimating = true
     private var isInteracting = false
 
     @ObservationIgnored private let playback: RollPlayback
@@ -175,7 +174,8 @@ final class WaterfallDesign: RollDesign {
     @ObservationIgnored private var lastSize: CGSize = .zero
     @ObservationIgnored private var loadedGeneration = -1
     @ObservationIgnored private var pinchStart: (range: ClosedRange<Double>, fraction: Double)?
-    @ObservationIgnored private var pendingAnimating: Bool?
+    /// Runs the timeline while the zoom eases or the locator changes size.
+    @ObservationIgnored private let gate = RollAnimationGate()
     /// The locator is being dragged; it grows to `expandedLocatorHeight` meanwhile.
     @ObservationIgnored private var isDraggingLocator = false
     /// 0 at rest … 1 fully expanded.
@@ -193,7 +193,7 @@ final class WaterfallDesign: RollDesign {
         sounding.reserveCapacity(64)
     }
 
-    var needsAnimationFrames: Bool { isAnimating || isInteracting }
+    var needsAnimationFrames: Bool { gate.isRunning || isInteracting }
     var transportMiddle: RollTransportMiddle { .scrubber }
 
     func chromeStyle(in palette: RollPalette) -> RollChromeStyle {
@@ -226,7 +226,7 @@ final class WaterfallDesign: RollDesign {
     func setRangeMode(_ mode: KeyRangeMode) {
         fitter.setMode(mode)
         rangeMode = mode
-        requestAnimation()
+        gate.request()
     }
 
     // MARK: - Drawing
@@ -482,7 +482,7 @@ final class WaterfallDesign: RollDesign {
         }
         drawLocator(in: &context, locator: current.locator, style: style)
 
-        publishAnimating(!fitter.isSettled || locatorExpansion != target)
+        gate.publish(!fitter.isSettled || locatorExpansion != target)
     }
 
     /// Bar lines across the lanes, lighter beat lines between them, and bar numbers at the left
@@ -620,25 +620,6 @@ final class WaterfallDesign: RollDesign {
         }
     }
 
-    // MARK: - Animation state
-
-    /// Keeps the timeline running while the zoom eases or a tapped key glows. Published after the
-    /// frame (never during drawing) to avoid mutating observed state mid-render.
-    private func publishAnimating(_ animating: Bool) {
-        guard animating != isAnimating || pendingAnimating != nil, pendingAnimating != animating else { return }
-        pendingAnimating = animating
-        Task { @MainActor [weak self] in
-            guard let self, self.pendingAnimating == animating else { return }
-            self.pendingAnimating = nil
-            self.isAnimating = animating
-        }
-    }
-
-    private func requestAnimation() {
-        pendingAnimating = nil
-        isAnimating = true
-    }
-
     // MARK: - Gestures
 
     func beginDrag(at point: CGPoint) -> RollDragHandler? {
@@ -719,7 +700,7 @@ final class WaterfallDesign: RollDesign {
             self.isInteracting = false
             if self.isDraggingLocator {
                 self.isDraggingLocator = false
-                self.requestAnimation()
+                self.gate.request()
             }
         }
         return RollDragHandler(
