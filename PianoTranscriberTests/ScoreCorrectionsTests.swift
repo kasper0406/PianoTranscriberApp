@@ -78,9 +78,14 @@ enum SyntheticScore {
     }
 
     /// A real engine result for synthetic sheets to hold: nothing reads it while a sheet is read
-    /// with the default options (its rendition is its own document).
+    /// with every note and repeats written out (its rendition is its own document).
     private static let result = Task { try await ScoreEngineTests.score(EngineReference.load("fixture")).0.result }
     static func carrier() async throws -> EngineResult { try await result.value }
+}
+
+extension ScoreOptions {
+    /// Reads the sheet as scored: the document corrections are made in.
+    static let repeatsWrittenOut = ScoreOptions(foldRepeats: false)
 }
 
 /// Bar lines (recording seconds) of the full bars of `SyntheticScore.standard()`.
@@ -286,7 +291,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         fiveEightShown.timeSignature = "5/8"
         e.mergeWithPrevious(section: 1, derived: [fiveEightShown, derived[1]])
         XCTAssertEqual(e.sections[0].pins.timeSignature, "5/8")
-        let model = SheetMusicModel(stored: nil, score: { _, _ in throw CancellationError() }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { _, _ in throw CancellationError() }, save: { _ in })
         var shown = derived[0]
         shown.pins = .init(timeSignature: "5/8")
         XCTAssertEqual(model.timeSignatureChoices(for: shown), MetreChoice.labels + ["5/8"])
@@ -450,7 +455,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         // Bar 2 starts at 3 s (quarter 4). Both notes are drawn on its first beat.
         let score = SyntheticScore.standard(notes: [SyntheticScore.note("early", pitch: 79, sec: 2.2, quarter: 4, measure: 2),
                                                     SyntheticScore.note("onTime", pitch: 63, sec: 3.01, quarter: 4, measure: 2)])
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         let early = model.noteOnset(measureIndex: 1, offset: 0, length: 4, pitch: 79)
         XCTAssertEqual(early?.seconds, 2.2)
@@ -492,7 +497,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// the user pins it.
     @MainActor
     func testUnlikelyTimeSignatureIsFlaggedAndTheLikelyOnesComeFirst() {
-        let model = SheetMusicModel(stored: nil, score: { _, _ in throw CancellationError() }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { _, _ in throw CancellationError() }, save: { _ in })
         var section = derive(SyntheticScore.standard(), ScoreCorrections())[0]
         XCTAssertNil(model.unsureTimeSignature(section), "no evidence, no doubt")
         XCTAssertEqual(model.timeSignatureChoices(for: section), MetreChoice.labels)
@@ -535,7 +540,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testNewerCorrectionsAreShownWithoutAndNotOverwritten() async throws {
         let newer = Data(#"{"version": 7, "sections": [], "downbeats": []}"#.utf8)
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: newer, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
+        let model = SheetMusicModel(stored: newer, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { saved.append($0) })
         XCTAssertTrue(model.ignoredNewerCorrections)
         XCTAssertEqual(model.corrections, ScoreCorrections())
@@ -551,7 +556,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testNewerCorrectionsCannotBeEdited() async throws {
         let newer = Data(#"{"version": 2, "sections": [{"start": 0, "pins": {}}], "downbeats": [3.5], "somethingNew": 1}"#.utf8)
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: newer, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
+        let model = SheetMusicModel(stored: newer, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { saved.append($0) })
         await model.load()
         XCTAssertTrue(model.isReadOnly)
@@ -600,7 +605,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testUnreadableCorrectionsAreShownWithoutAndKeptUntilRemoved() async throws {
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: Data("not json".utf8),
+        let model = SheetMusicModel(stored: Data("not json".utf8), options: .repeatsWrittenOut,
                                     score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { saved.append($0) })
         XCTAssertTrue(model.ignoredUnreadableCorrections)
@@ -631,7 +636,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         var stored = ScoreCorrections()
         stored.downbeats = [4.2]
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: try stored.encoded(), score: { c, _ in
+        let model = SheetMusicModel(stored: try stored.encoded(), options: .repeatsWrittenOut, score: { c, _ in
             if !c.downbeats.isEmpty { throw SheetMusicError.infeasibleCorrections }
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
         }, save: { saved.append($0) })
@@ -681,7 +686,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testChangeThatDoesNotFitTheBeatsIsUndone() async throws {
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             if !c.downbeats.isEmpty { throw SheetMusicError.infeasibleCorrections }
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
         }, save: { saved.append($0) })
@@ -713,7 +718,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// Any other failure of a change is undone too, and its own message is shown.
     @MainActor
     func testChangeTheEngineFailsIsUndoneWithItsMessage() async throws {
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             if !c.downbeats.isEmpty { throw SheetMusicError.engine("status 5: broken") }
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
         }, save: { _ in })
@@ -730,7 +735,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testChangeInFlightIsNotReplaced() async throws {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             if c.sections.first?.pins.timeSignature == "2/2" { await gate.wait() }
             try Task.checkCancellation()
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
@@ -751,7 +756,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testChangesAreMadeOneAtATime() async throws {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             if c.sections.first?.pins == .init(timeSignature: "2/2") { await gate.wait() }
             try Task.checkCancellation()
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
@@ -791,7 +796,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// score as updating again afterwards (which kept Share disabled).
     @MainActor
     func testLateProgressDoesNotReopenTheUpdate() async throws {
-        let model = SheetMusicModel(stored: nil, score: { c, progress in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, progress in
             progress(.placingNotes)
             // A report that reaches the main actor only after the scoring has finished.
             Task.detached {
@@ -817,7 +822,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testFailedChangeRestoresTheLastScoredCorrections() async throws {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             if !c.downbeats.isEmpty {
                 await gate.wait()
                 throw SheetMusicError.infeasibleCorrections
@@ -855,7 +860,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
         var scored: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             await MainActor.run { scored.append(c) }
             if c.sections.first?.pins.beatScale == 2 { await gate.wait() }
             try Task.checkCancellation()
@@ -882,7 +887,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testChangeThatCannotBeSavedIsUndone() async throws {
         struct StorageFull: Error {}
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { c in
             if c.sections.first?.pins.beatScale == 2 { throw StorageFull() }
             saved.append(c)
@@ -909,7 +914,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testLeavingTheScreenDropsTheChangeBeingScored() async throws {
         let gate = AsyncGate()
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             // Finishes even when cancelled.
             if c.sections.first?.pins.timeSignature != nil { await gate.wait() }
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
@@ -934,7 +939,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         // B is stored a little before its bar line (9 s, bar 4); C starts at bar 6.
         stored.sections = [.init(start: 0), .init(start: 8.9, pins: .init(beatScale: 2)),
                            .init(start: 13, pins: .init(timeSignature: "2/2"))]
-        let model = SheetMusicModel(stored: try stored.encoded(), score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
+        let model = SheetMusicModel(stored: try stored.encoded(), options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { _ in })
         await model.load()
         XCTAssertEqual(model.sections.map(\.startBar), [0, 4, 6])
@@ -963,7 +968,7 @@ final class ScoreCorrectionsTests: XCTestCase {
             SyntheticScore.note("pickup", pitch: 70, sec: 0.5, quarter: 1, measure: 0),
             SyntheticScore.note("bar1", pitch: 72, sec: 1.5, quarter: 3, measure: 1),
         ])
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         XCTAssertEqual(model.firstMeasureNumber, 0)
         // Drawn at the start of the pickup (one quarter long on the page) and on bar 1's second beat.
@@ -990,7 +995,7 @@ final class ScoreCorrectionsTests: XCTestCase {
             note("grace2", pitch: 67, quarter: 7, sec: 4.9, grace: true),
             note("main2", pitch: 67, quarter: 7, sec: 5.0, grace: false),
         ])
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         // Measure 2 starts at quarter 4.
         XCTAssertNil(model.noteOnset(measureIndex: 1, offset: 1, length: 4, pitch: 62), "a grace note starts no bar")
@@ -1014,7 +1019,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         // Bar 2 starts at 3 s (quarter 4): C3 G3 C4 E4 rolled 30 ms apart, quantised a 32nd apart.
         let roll = [48, 55, 60, 64].enumerated().map { i, p in note("r\(i)", p, 3.0 + 0.03 * Double(i), 4 + 0.125 * Double(i)) }
         let score = SyntheticScore.standard(bars: 8, notes: roll + [note("top", 72, 3.0, 4)])
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         for n in roll {
             XCTAssertEqual(model.noteOnset(measureIndex: 1, offset: 0, length: 4, pitch: n.pitch)?.seconds, n.onsetSec, n.noteId)
@@ -1044,7 +1049,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let other = note("o", 72, 3.125, 4.25, 2)
         let early = [note("e0", 50, 6.96, 11.95, 3), note("e1", 57, 7.0, 12, 4)]
         let score = SyntheticScore.standard(bars: 8, notes: roll + [other] + early)
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         XCTAssertNil(model.noteOnset(measureIndex: 1, offset: 0, length: 4, pitch: 72), "the roll's top note or the other")
         XCTAssertEqual(model.noteOnset(measureIndex: 1, offset: 0.25, length: 4, pitch: 72)?.seconds, 3.125)
@@ -1064,7 +1069,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         // C5 is placed at 4.125 (drawn at 4).
         let score = SyntheticScore.standard(bars: 8, notes: [note("before", 72, 2.75, 3.5, 1),
                                                              note("r0", 48, 3.0, 4, 2), note("r1", 72, 3.06, 4.125, 2)])
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         XCTAssertEqual(model.noteOnset(measureIndex: 1, offset: 0, length: 4, pitch: 72)?.seconds, 3.06)
         XCTAssertEqual(model.noteOnset(measureIndex: 0, offset: 3.5, length: 4, pitch: 72)?.seconds, 2.75)
@@ -1079,7 +1084,7 @@ final class ScoreCorrectionsTests: XCTestCase {
             SyntheticScore.note("b", pitch: 60, sec: 3.125, quarter: 4.25, measure: 2),
             SyntheticScore.note("c", pitch: 64, sec: 3.0, quarter: 4, measure: 2),
         ])
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) }, save: { _ in })
         await model.load()
         XCTAssertNil(model.noteOnset(measureIndex: 1, offset: 0.125, length: 4, pitch: 60), "half way between the two")
         XCTAssertNil(model.noteOnset(measureIndex: 1, offset: 0.05, length: 4, pitch: 60), "nearer one, but not clearly")
@@ -1092,7 +1097,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// measures can go on after the last measure a document prints.
     @MainActor
     func testSplitsAreOfferedOnlyAtPrintedBars() async throws {
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             try await SyntheticScore.sheet(SyntheticScore.standard(), c, printed: Array(1...8))
         }, save: { _ in })
         await model.load()
@@ -1112,7 +1117,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testSharingWaitsForTheChangeBeingScored() async throws {
         let gate = AsyncGate()
-        let model = SheetMusicModel(stored: nil, score: { c, _ in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in
             if !c.sections.isEmpty { await gate.wait() }
             if !c.downbeats.isEmpty { throw SheetMusicError.infeasibleCorrections }
             return try await SyntheticScore.sheet(SyntheticScore.standard(), c)
@@ -1154,7 +1159,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertFalse(derived[0].covers(seconds: 8.9))
 
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: try c.encoded(), score: { c, _ in try await SyntheticScore.sheet(score, c) },
+        let model = SheetMusicModel(stored: try c.encoded(), options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(score, c) },
                                     save: { saved.append($0) })
         await model.load()
         XCTAssertFalse(model.canUndo, "a reopened score has no undo history")
@@ -1169,7 +1174,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     /// Finding 12: splitting and moving a section start by bar number, without pointing at the score.
     @MainActor
     func testSplitAndMoveByBarNumber() async throws {
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { _ in })
         await model.load()
         let sections = model.sections   // bars 1-4, 5-6, 7-10
@@ -1327,7 +1332,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     func testNoteOnsetFindsAReferenceNote() async throws {
         let reference = try EngineReference.load("fixture")
         let (sheet, _) = try await ScoreEngineTests.score(reference)
-        let model = SheetMusicModel(stored: nil, score: { _, _ in sheet }, save: { _ in })
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { _, _ in sheet }, save: { _ in })
         await model.load()
         let notes = try XCTUnwrap(sheet.score.score?.notes)
         let map = sheet.score.metadata.measureMap
@@ -1419,7 +1424,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         if !closingBarLineCovered {
             let reference = try EngineReference.load("fixture_kr")
             let (sheet, _) = try await ScoreEngineTests.score(reference)
-            let model = SheetMusicModel(stored: nil, score: { _, _ in sheet }, save: { _ in })
+            let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { _, _ in sheet }, save: { _ in })
             await model.load()
             let lastMeasure = try XCTUnwrap(MusicXMLMeasures.numbers(in: sheet.document).max())
             XCTAssertEqual(sheet.gridDownbeats.count, lastMeasure + 1, "fixture_kr: the case this covers (a closing bar line)")
@@ -1437,7 +1442,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     private func engineModel(_ transcription: Transcription, title: String, stored: Data? = nil) throws -> SheetMusicModel {
         let engine = try networkEngine()
         let offsets = SheetMusicPipeline.noteOffsets(for: transcription.noteEnd)
-        return SheetMusicModel(stored: stored, score: { c, progress in
+        return SheetMusicModel(stored: stored, options: .repeatsWrittenOut, score: { c, progress in
             try await engine.sheet(for: transcription, noteOffsets: offsets, title: title, corrections: c, progress: progress)
         }, save: { _ in })
     }
@@ -1670,7 +1675,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let engine = try networkEngine()
         let reference = try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: "Reset").document
         var saved: [ScoreCorrections] = []
-        let model = SheetMusicModel(stored: nil, score: { c, progress in
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, progress in
             try await engine.sheet(for: transcription, noteOffsets: .keyRelease, title: "Reset", corrections: c, progress: progress)
         }, save: { saved.append($0) })
         await model.load()
@@ -1725,7 +1730,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         let seen = Seen()
         var stored = ScoreCorrections()
         stored.sections = [.init(start: 0, pins: .init(beatScale: 2))]
-        let model = SheetMusicModel(stored: try stored.encoded(), score: { c, _ in
+        let model = SheetMusicModel(stored: try stored.encoded(), options: .repeatsWrittenOut, score: { c, _ in
             guard c == ScoreCorrections() else { throw SheetMusicError.infeasibleCorrections }
             await MainActor.run { seen.started = true }
             do {
@@ -1770,7 +1775,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     @MainActor
     func testResetAllThatCannotBeSavedIsUndone() async throws {
         struct StorageFull: Error {}
-        let model = SheetMusicModel(stored: nil, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
+        let model = SheetMusicModel(stored: nil, options: .repeatsWrittenOut, score: { c, _ in try await SyntheticScore.sheet(SyntheticScore.standard(), c) },
                                     save: { c in
             if c == ScoreCorrections() { throw StorageFull() }
         })

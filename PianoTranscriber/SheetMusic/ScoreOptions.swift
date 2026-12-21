@@ -55,15 +55,15 @@ struct ScoreOptions: Codable, Equatable, Hashable, Sendable {
 
     var notes: Notes = .all
     /// Print a passage played twice once, between repeat signs (with first and second endings).
-    var foldRepeats = false
+    var foldRepeats = true
 
     static let foldRepeatsTitle = "Fold Repeats"
     static let foldRepeatsExplanation = "Repeated passages are printed once."
 
-    /// Printing every note, repeats written out.
+    /// Printing every note, repeats folded.
     var isDefault: Bool { self == ScoreOptions() }
 
-    init(notes: Notes = .all, foldRepeats: Bool = false) {
+    init(notes: Notes = .all, foldRepeats: Bool = true) {
         self.notes = notes
         self.foldRepeats = foldRepeats
     }
@@ -73,20 +73,21 @@ struct ScoreOptions: Codable, Equatable, Hashable, Sendable {
     }
 
     /// Missing or unknown values read as the default, so options saved by another version still open.
+    /// While folding was off by default, `foldRepeats` was saved only when on: options without it
+    /// (never touched, or switched on and off again, which looks the same) follow the default too.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let raw = try container.decodeIfPresent(String.self, forKey: .notes)
         notes = raw.flatMap(Notes.init(rawValue:)) ?? .all
-        foldRepeats = (try? container.decodeIfPresent(Bool.self, forKey: .foldRepeats)) ?? false
+        foldRepeats = (try? container.decodeIfPresent(Bool.self, forKey: .foldRepeats)) ?? true
     }
 
-    /// `foldRepeats` is written only when on, so the bytes (and the roll bars' key) of options
-    /// saved before it existed stay the same.
+    /// Every option is written, so a choice made here stays when a default changes.
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.formatVersion, forKey: .formatVersion)
         try container.encode(notes, forKey: .notes)
-        if foldRepeats { try container.encode(true, forKey: .foldRepeats) }
+        try container.encode(foldRepeats, forKey: .foldRepeats)
     }
 
     /// JSON with sorted keys (the bytes saved with the transcription).
@@ -107,16 +108,9 @@ struct ScoreOptions: Codable, Equatable, Hashable, Sendable {
 struct SheetRendition: Sendable {
     struct Key: Hashable, Sendable {
         var notes: ScoreOptions.Notes
-        var foldRepeats = false
+        var foldRepeats: Bool
         var title: String
         var composer: String
-
-        init(notes: ScoreOptions.Notes, foldRepeats: Bool = false, title: String, composer: String) {
-            self.notes = notes
-            self.foldRepeats = foldRepeats
-            self.title = title
-            self.composer = composer
-        }
 
         var engraving: EngineResult.Engraving {
             EngineResult.Engraving(simplify: notes.simplify, title: title, composer: composer, foldRepeats: foldRepeats)

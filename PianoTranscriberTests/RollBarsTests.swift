@@ -399,20 +399,26 @@ final class RollBarsTests: XCTestCase {
                                              corrections: nil, storedBars: nil)
         await source.update(request, session: scores) { saved.bars.append($0) }
         let sheet = try await scores.sheet(title: "Twice", corrections: ScoreCorrections())
-        let easy = try await scores.rendition(of: sheet, .init(notes: .easy, title: "Twice", composer: ""))
+        let easy = try await scores.rendition(of: sheet, .init(notes: .easy, foldRepeats: true, title: "Twice", composer: ""))
         XCTAssertEqual(source.bars, easy.bars)
         let easyKey = ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections(), options: ScoreOptions(notes: .easy))
         XCTAssertEqual(StoredScoreBars.bars(from: saved.bars.last, key: easyKey), source.bars, "saved under the option's key")
         XCTAssertNil(StoredScoreBars.bars(from: saved.bars.last, key: ScoreStoreKey.bars(eventsData: events, corrections: ScoreCorrections())))
 
-        // Back to every note: the easy bars are hidden at once, then the sheet's own are shown.
+        // Back to every note: the easy bars are hidden at once, then the default's are shown.
         request.options = ScoreOptions()
         let task = Task { await source.update(request, session: scores) { saved.bars.append($0) } }
         await Task.yield()
         XCTAssertNil(source.bars, "bars for another option are hidden before anything is awaited")
         await task.value
+        let all = try await scores.rendition(of: sheet, .init(notes: .all, foldRepeats: true, title: "Twice", composer: ""))
+        XCTAssertEqual(source.bars, all.bars)
+        XCTAssertTrue(all.bars.bars.contains { $0.pass == 2 }, "repeats are folded by default")
+        // With repeats written out, the bars are the sheet's own.
+        request.options = ScoreOptions(foldRepeats: false)
+        await source.update(request, session: scores) { saved.bars.append($0) }
         XCTAssertEqual(source.bars, sheet.bars)
-        XCTAssertEqual(scores.scoringsStarted, 1, "one scoring for both")
+        XCTAssertEqual(scores.scoringsStarted, 1, "one scoring for all")
 
         // The easy bars saved are used again without writing.
         request.options = ScoreOptions(notes: .easy)
@@ -449,7 +455,8 @@ final class RollBarsTests: XCTestCase {
         XCTAssertEqual(scores.scoringsStarted, 1, "and the sheet opened again takes it")
         // Back on the roll: its bars are the sheet's, without scoring.
         await source.update(request, session: scores) { saved.bars.append($0) }
-        XCTAssertEqual(source.bars, sheet.bars)
+        let read = try await scores.rendition(of: sheet, .init(notes: .all, foldRepeats: true, title: "Twice", composer: ""))
+        XCTAssertEqual(source.bars, read.bars)
         XCTAssertEqual(scores.scoringsStarted, 1)
     }
 
@@ -607,7 +614,7 @@ final class ScoreOptionsLibraryTests: XCTestCase {
             XCTAssertEqual(record.id, id)
             XCTAssertNil(record.scoreOptions)
             XCTAssertNil(record.composer)
-            XCTAssertEqual(ScoreOptions.decode(record.scoreOptions), ScoreOptions(), "every note")
+            XCTAssertEqual(ScoreOptions.decode(record.scoreOptions), ScoreOptions(), "every note, repeats folded")
             XCTAssertEqual(record.scoreCorrections, correctionsData, "corrections kept")
             XCTAssertEqual(try ScoreCorrections.decode(try XCTUnwrap(record.scoreCorrections)), corrections)
             XCTAssertEqual(record.scoreBars, barsData)
@@ -628,6 +635,8 @@ final class ScoreOptionsLibraryTests: XCTestCase {
             try library.rename(record, to: "  ", composer: "")
             XCTAssertNil(record.composer)
             XCTAssertEqual(record.title, "Rondo alla Turca")
+            try library.saveScoreOptions(ScoreOptions(foldRepeats: false), for: record)
+            XCTAssertEqual(ScoreOptions.decode(record.scoreOptions), ScoreOptions(foldRepeats: false), "off is a choice, so it is stored")
             try library.saveScoreOptions(ScoreOptions(), for: record)
             XCTAssertNil(record.scoreOptions, "the default is stored as nothing")
         }
