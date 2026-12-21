@@ -181,12 +181,8 @@ struct PlayerView: View {
         do {
             let events = record.eventsData
             let loaded = try await library.transcription(for: record, eventsData: events)
-            let record = record
-            let library = library
             scores.subject = SheetScoreSession.Subject(
-                transcription: loaded, noteOffsets: SheetMusicPipeline.noteOffsets(for: loaded.noteEnd), eventsData: events,
-                loadBeats: library.scorerBeatsLoader(for: record),
-                saveBeats: { (try? library.saveScorerBeats($0, for: record)) != nil })
+                transcription: loaded, noteOffsets: SheetMusicPipeline.noteOffsets(for: loaded.noteEnd))
             transcription = loaded
             loadedEvents = events
             #if DEBUG

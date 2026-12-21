@@ -415,30 +415,12 @@ final class TranscriptionLibrary {
     }
 
     /// Stores the score's bars (`StoredScoreBars`) with the record, replacing any. Not for a
-    /// deleted record. Writes only when the bytes change.
+    /// deleted record. Writes only when the bytes change. Clears the beat tracker output earlier
+    /// versions saved (`scorerBeats`, megabytes the engine can't use).
     func saveScoreBars(_ data: Data, for record: TranscriptionRecord) throws {
         guard !record.isDeleted, record.modelContext != nil, record.scoreBars != data else { return }
         record.scoreBars = data
-        try save()
-    }
-
-    /// Reads the record's saved beat tracker output off the main actor (it is megabytes): in a
-    /// context of its own on the library's container, so the main context is not touched. A
-    /// record deleted meanwhile reads as nothing; a read racing a save may see the older bytes,
-    /// which their key and checksum then refuse or accept as they are.
-    func scorerBeatsLoader(for record: TranscriptionRecord) -> @Sendable () async -> Data? {
-        let container = modelContext.container
-        let id = record.persistentModelID
-        return {
-            await ScorerBeatsReader(modelContainer: container).scorerBeats(of: id)
-        }
-    }
-
-    /// Stores the scorer's beat tracker output (`StoredScorerBeats`) with the record, replacing any.
-    /// Not for a deleted record.
-    func saveScorerBeats(_ data: Data, for record: TranscriptionRecord) throws {
-        guard !record.isDeleted, record.modelContext != nil else { return }
-        record.scorerBeats = data
+        record.scorerBeats = nil
         try save()
     }
 
@@ -532,15 +514,5 @@ final class TranscriptionLibrary {
             modelContext.rollback()
             throw LibraryError.saveFailed(error)
         }
-    }
-}
-
-/// Reads `TranscriptionRecord.scorerBeats` in its own context (off the main actor).
-@ModelActor
-actor ScorerBeatsReader {
-    func scorerBeats(of id: PersistentIdentifier) -> Data? {
-        var descriptor = FetchDescriptor<TranscriptionRecord>(predicate: #Predicate { $0.persistentModelID == id })
-        descriptor.fetchLimit = 1
-        return (try? modelContext.fetch(descriptor))?.first?.scorerBeats
     }
 }

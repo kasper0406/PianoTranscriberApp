@@ -30,7 +30,7 @@ struct SectionStrip: View {
                     ForEach(sections) { section in
                         let share = CGFloat(section.endBar - section.startBar) / CGFloat(totalBars)
                         SectionSegment(section: section, isSelected: section.index == model.selected?.index,
-                                       isUnsure: model.isUnsure(section), count: sections.count) {
+                                       isUnsure: model.unsureTimeSignature(section) != nil, count: sections.count) {
                             select(section.index)
                         }
                         .frame(width: minimumSegmentWidth + spare * share)
@@ -63,7 +63,7 @@ private struct SectionSegment: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(section.barsLabel)
                         .font(.caption.weight(.semibold))
-                    Text("\(section.timeSignature.description) · \(section.key.name)")
+                    Text("\(section.timeSignature) · \(section.key.name)")
                         .font(.caption)
                 }
                 .lineLimit(1)
@@ -96,7 +96,7 @@ private struct SectionSegment: View {
         var parts = ["Section \(section.index + 1) of \(count)",
                      section.firstMeasure == section.lastMeasure ? "bar \(section.firstMeasure)"
                          : "bars \(section.firstMeasure) to \(section.lastMeasure)",
-                     section.timeSignature.description, section.key.name]
+                     section.timeSignature, section.key.name]
         if section.hasCorrections { parts.append("has your changes") }
         if isUnsure { parts.append("time signature unsure") }
         return parts.joined(separator: ", ")
@@ -182,8 +182,8 @@ struct SectionInspector: View {
                     .font(.footnote)
                     .textCase(nil)
             }
-            if model.isUnsure(section), let p = model.timeSignatureConfidence(for: section) {
-                Label("The beat tracker gives \(section.timeSignature.description) only \(Int((p * 100).rounded()))% here.",
+            if let p = model.unsureTimeSignature(section) {
+                Label("The beat tracker gives \(section.timeSignature) only \(Int((p * 100).rounded()))% here.",
                       systemImage: "questionmark.circle")
                     .font(.footnote)
                     .textCase(nil)
@@ -229,15 +229,15 @@ struct SectionInspector: View {
     private func timeSignatureRow(_ section: ScoreSection) -> some View {
         let pinned = section.pins.timeSignature
         return Picker(selection: Binding(get: { pinned }, set: { value in update(section) { $0.timeSignature = value } })) {
-            Text(pinned == nil ? "Auto (\(section.timeSignature.description))" : "Auto").tag(String?.none)
-            ForEach(model.timeSignatureChoices(for: section), id: \.label) { choice in
-                Text(choice.label).tag(Optional(choice.label))
+            Text(pinned == nil ? "Auto (\(section.timeSignature))" : "Auto").tag(String?.none)
+            ForEach(model.timeSignatureChoices(for: section), id: \.self) { label in
+                Text(label).tag(Optional(label))
             }
         } label: {
             RowLabel(title: "Time signature", isPinned: pinned != nil)
         }
         .pickerStyle(.menu)
-        .accessibilityValue(valueDescription(pinned ?? section.timeSignature.description, pinned: pinned != nil))
+        .accessibilityValue(valueDescription(pinned ?? section.timeSignature, pinned: pinned != nil))
     }
 
     private func keyRow(_ section: ScoreSection) -> some View {
