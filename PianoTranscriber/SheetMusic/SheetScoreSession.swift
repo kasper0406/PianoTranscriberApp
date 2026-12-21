@@ -14,6 +14,10 @@
 //  stops waiting, and the scoring goes on for the next request. Scoring nobody waits for any more
 //  is cancelled when other scoring starts, and everything when the session is released.
 //
+//  On an old device scoring may take more memory than iOS allows the app (`ScoringMemory`): the
+//  screens ask `riskOfScoring` before a request that would score, and the user's answer
+//  (`acceptRisk`) holds for both of them while the session lives.
+//
 
 import Foundation
 import os
@@ -24,6 +28,11 @@ final class SheetScoreSession {
     struct Subject {
         var transcription: Transcription
         var noteOffsets: NoteOffsets
+        /// The library record's id: the same in every launch, unlike the transcription's.
+        var piece: UUID?
+
+        /// About how long the piece is.
+        var seconds: Double { transcription.notes.last?.onset ?? 0 }
     }
 
     enum SessionError: Error {
@@ -45,13 +54,32 @@ final class SheetScoreSession {
     static let finishedCapacity = 2
     /// How many scorings were started (tests and measurements).
     private(set) var scoringsStarted = 0
+    private let memory: ScoringMemory
+    /// The user chose to score in spite of the risk.
+    private var acceptsRisk = false
 
-    init(engine: SheetMusicEngine = .shared) {
+    init(engine: SheetMusicEngine = .shared, memory: ScoringMemory = .shared) {
         self.engine = engine
+        self.memory = memory
     }
 
     deinit {
         running.cancelAll()
+    }
+
+    // MARK: Risk
+
+    /// Why to ask the user before requesting the sheet for `title` and `corrections`; nil when that
+    /// would not score (it is held or under way), is not risky, or the user has accepted the risk.
+    func riskOfScoring(title: String, corrections: ScoreCorrections) -> ScoringRisk? {
+        guard !acceptsRisk, let subject, finishedSheet(title: title, corrections: corrections) == nil,
+              !isScoring(title: title, corrections: corrections) else { return nil }
+        return memory.risk(piece: subject.piece, seconds: subject.seconds)
+    }
+
+    /// The user goes ahead: this session does not ask again.
+    func acceptRisk() {
+        acceptsRisk = true
     }
 
     // MARK: Requests
@@ -201,16 +229,20 @@ final class SheetScoreSession {
         scoringsStarted += 1
         let engine = engine
         let transcription = subject.transcription, noteOffsets = subject.noteOffsets
+        let memory = memory
+        let run = memory.began(subject.piece, seconds: subject.seconds)
         let task = Task.detached(priority: priority) { [weak self] () async throws -> ScoredSheet in
             do {
                 let sheet = try await engine.sheet(for: transcription, noteOffsets: noteOffsets, title: title,
                                                    corrections: corrections) { stage in
                     Task { @MainActor in self?.publish(stage, key: key, job: id) }
                 }
+                await memory.ended(run, .succeeded)
                 // Recorded before any caller gets the sheet, so the next request finds it.
                 await self?.finish(key, job: id, sheet: sheet)
                 return sheet
             } catch {
+                await memory.ended(run, error is CancellationError || Task.isCancelled ? .cancelled : .failed)
                 await self?.fail(key, job: id, error: error)
                 throw error
             }

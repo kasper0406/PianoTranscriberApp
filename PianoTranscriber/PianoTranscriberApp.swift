@@ -145,10 +145,12 @@ extension DebugLaunchOptions {
 
     /// `-PTSampleLibrary YES` starts with an in-memory library (the saved one is untouched) that
     /// holds one transcription, for the UI tests: 90 s in 4/4 at 120 bpm, a melody in
-    /// quarters over half-note octaves, with a quiet tone as its audio.
+    /// quarters over half-note octaves, with a quiet tone as its audio. Its id is always the same.
     static var usesSampleLibrary: Bool {
         UserDefaults.standard.bool(forKey: "PTSampleLibrary")
     }
+
+    private static let sampleID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
 
     @MainActor
     static func addSampleTranscription(to library: TranscriptionLibrary) throws {
@@ -179,7 +181,7 @@ extension DebugLaunchOptions {
             }
         }
         library.modelContext.insert(TranscriptionRecord(
-            id: UUID(), title: "Sample", createdAt: .now, duration: duration, source: .imported, audioFilename: filename,
+            id: sampleID, title: "Sample", createdAt: .now, duration: duration, source: .imported, audioFilename: filename,
             noteCount: notes.count, modelIdentifier: library.modelIdentifier,
             eventsData: try TranscriptionEvents(notes: notes, pedals: []).encoded()
         ))

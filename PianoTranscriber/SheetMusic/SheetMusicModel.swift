@@ -24,6 +24,8 @@ final class SheetMusicModel {
 
     enum Phase {
         case scoring(SheetMusicProgress?)
+        /// Nothing is scored until the user goes ahead (`acceptRisk`).
+        case risky(ScoringRisk)
         case failed(String)
         case ready
     }
@@ -92,6 +94,8 @@ final class SheetMusicModel {
     private(set) var sheetRevision = 0
 
     private let score: Score
+    private let risk: (ScoreCorrections) -> ScoringRisk?
+    private let onAcceptRisk: () -> Void
     private let render: Render
     private let save: (ScoreCorrections) throws -> Void
     private let saveOptions: (ScoreOptions) throws -> Void
@@ -111,10 +115,16 @@ final class SheetMusicModel {
     /// corrections after a change was scored; if it throws, the change is undone.
     /// `options` are the piece's (`saveOptions` stores a change; if it throws, the change is not
     /// made). `render` writes a sheet for reading (default: here, off the main actor).
+    /// `risk` says why to ask before scoring given corrections; it is told of a yes with
+    /// `onAcceptRisk`, and then returns nil.
     init(stored: Data?, options: ScoreOptions = ScoreOptions(), title: String? = nil, composer: String = "",
-         score: @escaping Score, render: Render? = nil, save: @escaping (ScoreCorrections) throws -> Void,
+         score: @escaping Score, render: Render? = nil,
+         risk: @escaping (ScoreCorrections) -> ScoringRisk? = { _ in nil }, onAcceptRisk: @escaping () -> Void = {},
+         save: @escaping (ScoreCorrections) throws -> Void,
          saveOptions: @escaping (ScoreOptions) throws -> Void = { _ in }) {
         self.score = score
+        self.risk = risk
+        self.onAcceptRisk = onAcceptRisk
         self.render = render ?? { sheet, key in try await Self.write(sheet, key) }
         self.save = save
         self.saveOptions = saveOptions
@@ -179,8 +189,17 @@ final class SheetMusicModel {
         notice = nil
         bypassingCorrections = false
         generation += 1
+        if let risk = risk(corrections) {
+            phase = .risky(risk)
+            return
+        }
         phase = .scoring(nil)
         await run(generation: generation, wanted: corrections, isLoad: true)
+    }
+
+    /// The user goes ahead in spite of the risk; `load` then scores.
+    func acceptRisk() {
+        onAcceptRisk()
     }
 
     /// Runs `showWithoutCorrections` or `discardCorrections` for a button, until the screen goes
