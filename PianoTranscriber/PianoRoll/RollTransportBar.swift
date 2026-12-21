@@ -253,7 +253,6 @@ struct TransportMoreMenu: View, Equatable {
         var sections: [RollAccessorySection]
         var audioSelection: AudioSelector
         var designSelection: RollDesignID
-        var designs: [RollDesignID] = RollDesignID.available
         /// Whether the score's bar lines are shown; nil where the design has none.
         var barLines: Bool?
     }
@@ -297,14 +296,12 @@ struct TransportMoreMenu: View, Equatable {
                 }
                 .accessibilityIdentifier("bar-lines-toggle")
             }
-            if model.designs.count > 1 {
-                Picker("Design", selection: Binding(get: { model.designSelection }, set: setDesign)) {
-                    ForEach(model.designs) { id in
-                        Text(id.title).tag(id)
-                    }
+            Picker("Design", selection: Binding(get: { model.designSelection }, set: setDesign)) {
+                ForEach(RollDesignID.allCases) { id in
+                    Text(id.title).tag(id)
                 }
-                .pickerStyle(.inline)
             }
+            .pickerStyle(.inline)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .semibold))

@@ -390,10 +390,30 @@ final class RecordingControllerTests: XCTestCase {
         await controller.start()
         recorder.end(with: .interrupted)
         await controller.stop()
-        for _ in 0..<20 { await Task.yield() }
+        await waitUntil { controller.state == .idle }
         XCTAssertEqual(handOffs.count, 1)
         XCTAssertEqual(try savedRecords().count, 1)
+    }
+
+    /// Stop pressed just after the recorder ended by itself: the recorder's reason counts.
+    func testStopRightAfterAFailureOrTheLimitKeepsTheReason() async throws {
+        await controller.start()
+        recorder.end(with: .failed)
+        await controller.stop()
+        await waitUntil { controller.state != .finishing }
+        XCTAssertEqual(controller.state, .stoppedEarly)
+        XCTAssertTrue(handOffs.isEmpty, "Not transcribed silently")
+        XCTAssertEqual(try savedRecords().count, 1)
+        controller.dismissMessage()
+
+        await controller.start()
+        recorder.end(with: .reachedLimit)
+        await controller.stop()
+        await waitUntil { controller.state != .finishing }
         XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(controller.stoppedAtLimit)
+        XCTAssertEqual(handOffs.count, 1)
+        XCTAssertEqual(try savedRecords().count, 2)
     }
 
     // MARK: - Files arriving from other apps
@@ -426,6 +446,39 @@ final class RecordingControllerTests: XCTestCase {
 
         controller.afterRecording { [unowned self] in events.append("import C") }
         XCTAssertEqual(events.last, "import C", "Runs right away when nothing is recording")
+    }
+
+    /// Its import could fail with an alert of its own, on the same screen.
+    func testAFileArrivingWhileARecordingFailsWaitsUntilTheMessageIsDismissed() async throws {
+        await controller.start()
+        recorder.end(with: .failed)
+        controller.afterRecording { [unowned self] in events.append("import A") }
+        await waitUntil { controller.state == .stoppedEarly }
+        controller.afterRecording { [unowned self] in events.append("import B") }
+        XCTAssertEqual(events.last, "start")
+
+        controller.dismissMessage()
+        XCTAssertEqual(Array(events.suffix(2)), ["import A", "import B"])
+    }
+
+    func testAFileArrivingWhilePermissionIsAskedWaitsForTheAnswer() async throws {
+        recorder.permission = .undetermined
+        recorder.onRequest = { [unowned self] in
+            controller.afterRecording { [unowned self] in events.append("import A") }
+        }
+        recorder.grantsPermission = false
+        await controller.start()
+        XCTAssertEqual(controller.state, .permissionDenied)
+        XCTAssertEqual(events, [])
+        controller.dismissMessage()
+        XCTAssertEqual(events, ["import A"])
+
+        recorder.grantsPermission = true
+        await controller.start()
+        XCTAssertEqual(controller.state, .recording)
+        XCTAssertEqual(events.last, "start")
+        await controller.stop()
+        XCTAssertEqual(Array(events.suffix(2)), ["handOff", "import A"])
     }
 
     func testAFileArrivingBeforeACancelIsNotLost() async throws {
@@ -811,6 +864,80 @@ final class RecordingLibraryTests: XCTestCase {
         firstRun = nil
     }
 
+    /// The app can be killed at any point while a recording is saved. Until its record is in the
+    /// store, the file must keep the name the sweep recovers recordings by.
+    func testTheRecordingKeepsItsNameUntilItsRecordIsSaved() throws {
+        let recording = try makeRecording(seconds: 2)
+        let existedDuringSave = Box<[Bool]>([])
+        let observer = NotificationCenter.default.addObserver(forName: ModelContext.willSave, object: library.modelContext, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                existedDuringSave.value.append(FileManager.default.fileExists(atPath: recording.path))
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        _ = try library.saveRecording(at: recording, title: "Take", duration: 2)
+
+        XCTAssertEqual(existedDuringSave.value, [true])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.path))
+    }
+
+    /// Killed after the record was saved, before the file was renamed: the next launch finishes it.
+    func testSweepFinishesRenamingARecordingWhoseRecordWasSaved() throws {
+        let record = try saveRecording()
+        let audioURL = library.audioURL(for: record)
+        try FileManager.default.moveItem(at: audioURL, to: audioDir.appendingPathComponent(".\(record.id.uuidString).recording.m4a"))
+
+        let relaunched = try TranscriptionLibrary(modelContext: ModelContext(container), audioDirectory: audioDir)
+        XCTAssertEqual(try relaunched.removeOrphanedAudioFiles(), [])
+
+        XCTAssertEqual(try savedRecords().map(\.id), [record.id], "Not recovered as a second record")
+        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
+        XCTAssertEqual(try AVAudioFile(forReading: audioURL).length, 96_000)
+    }
+
+    /// Deleted before the rename could be finished: it stays deleted.
+    func testDeletingARecordingThatWasNotRenamedYetRemovesItsFile() throws {
+        let record = try saveRecording()
+        try FileManager.default.moveItem(at: library.audioURL(for: record), to: audioDir.appendingPathComponent(".\(record.id.uuidString).recording.m4a"))
+        try library.delete(record)
+        XCTAssertEqual(try audioDirectoryContents(), [])
+        XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+        XCTAssertEqual(try savedRecords().count, 0)
+    }
+
+    /// If that file cannot be renamed, nothing is deleted: without its record it would come back.
+    func testDeletingFailsWhileARecordingCannotBeRenamed() throws {
+        let record = try saveRecording()
+        let recording = audioDir.appendingPathComponent(".\(record.id.uuidString).recording.m4a")
+        try FileManager.default.moveItem(at: library.audioURL(for: record), to: recording)
+        try Data([1]).write(to: library.audioURL(for: record))
+        XCTAssertThrowsError(try library.delete(record))
+        XCTAssertEqual(try savedRecords().map(\.id), [record.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recording.path))
+    }
+
+    /// The file cannot be renamed: no record is left without audio, and the next launch recovers
+    /// the recording.
+    func testARecordingThatCannotBeRenamedIsKeptAndRecoveredLater() throws {
+        let recording = try makeRecording(seconds: 2)
+        let id = recording.lastPathComponent.dropFirst().prefix(36)
+        let blocker = audioDir.appendingPathComponent("\(id).m4a")
+        try Data([1]).write(to: blocker)
+
+        XCTAssertThrowsError(try library.saveRecording(at: recording, title: "Take", duration: 2)) { error in
+            guard case LibraryError.recordingNotMoved = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(try savedRecords().count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recording.path))
+
+        try FileManager.default.removeItem(at: blocker)
+        let relaunched = try TranscriptionLibrary(modelContext: ModelContext(container), audioDirectory: audioDir)
+        XCTAssertEqual(try relaunched.removeOrphanedAudioFiles(), [])
+        let recovered = try XCTUnwrap(try savedRecords().first)
+        XCTAssertEqual(try audioDirectoryContents(), [recovered.audioFilename])
+    }
+
     // MARK: - Orphan sweep
 
     func testSweepKeepsReferencedFilesRecoversAbandonedRecordingsAndRemovesTheRest() async throws {
@@ -821,6 +948,7 @@ final class RecordingLibraryTests: XCTestCase {
         let tooShort = try makeRecording(seconds: 0.5, at: audioDir.appendingPathComponent(".\(UUID().uuidString).recording.m4a"))
         let unreadable = audioDir.appendingPathComponent(".\(UUID().uuidString).recording.m4a")
         try Data([1, 2, 3]).write(to: unreadable)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-8 * 24 * 60 * 60)], ofItemAtPath: unreadable.path)
         // ...and by an import interrupted mid-transcription (the user still has the source).
         let importLeftover = audioDir.appendingPathComponent("\(UUID().uuidString).wav")
         try Data([4, 5, 6]).write(to: importLeftover)
@@ -847,6 +975,21 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertEqual(try relaunched.removeOrphanedAudioFiles(), [])
         XCTAssertEqual(try savedRecords().count, 3)
         XCTAssertFalse(FileManager.default.fileExists(atPath: inProgress.path))
+    }
+
+    /// Not being readable now does not prove a recording worthless.
+    func testAnUnreadableRecordingIsKeptAndRecoveredOnceItCanBeRead() throws {
+        let recording = audioDir.appendingPathComponent(".\(UUID().uuidString).recording.m4a")
+        try Data([1, 2, 3]).write(to: recording)
+        XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+        XCTAssertEqual(try audioDirectoryContents(), [recording.lastPathComponent])
+        XCTAssertEqual(try savedRecords().count, 0)
+
+        try FileManager.default.removeItem(at: recording)
+        _ = try makeRecording(seconds: 2, at: recording)
+        XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+        XCTAssertEqual(try audioDirectoryContents(), try savedRecords().map(\.audioFilename))
+        XCTAssertEqual(try savedRecords().count, 1)
     }
 
     func testDiscardedRecordingIsRemoved() throws {
@@ -920,10 +1063,30 @@ final class RecordingLibraryTests: XCTestCase {
         }
 
         let message = try XCTUnwrap(importer.failureMessage)
-        XCTAssertTrue(message.contains("kept in your library"), message)
+        XCTAssertEqual(message.components(separatedBy: "kept in your library").count - 1, 2, message)
+        let parts = message.components(separatedBy: "\n\n")
+        XCTAssertEqual(parts.count, 2, message)
+        XCTAssertTrue(parts.first?.hasPrefix("Broken: ") ?? false, message)
+        XCTAssertTrue(parts.last?.hasPrefix("Also Broken: ") ?? false, message)
+        XCTAssertTrue(importer.isShowingProgress, "Until acknowledged")
         XCTAssertNil(importer.importedRecord)
         XCTAssertEqual(importer.run, 2, "Each queued request is its own run")
         XCTAssertEqual(importer.importedRun, 0, "No run produced a result")
+
+        // Another request while the failures are shown waits, so they cannot be missed.
+        importer.transcribe(record)
+        XCTAssertFalse(importer.isImporting)
+        XCTAssertEqual(importer.failureMessage, message)
+        importer.acknowledgeFailures()
+        XCTAssertTrue(importer.isImporting, "Now it starts")
+        while importer.isImporting, Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(importer.run, 3)
+        XCTAssertTrue(try XCTUnwrap(importer.failureMessage).hasPrefix("Broken: "))
+        importer.acknowledgeFailures()
+        XCTAssertNil(importer.failureMessage)
+        XCTAssertFalse(importer.isShowingProgress)
         XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false, false])
         XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename, second.audioFilename].sorted())
     }

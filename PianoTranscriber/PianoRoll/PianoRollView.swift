@@ -47,7 +47,7 @@ struct PianoRollView: View {
     }
 
     var body: some View {
-        let design = designs.design(for: RollDesignID.resolved(storedDesign), playback: playback)
+        let design = designs.design(for: storedDesign, playback: playback)
         let isLandscapePhone = verticalSizeClass == .compact
         RollCanvasView(playback: playback, design: design, bars: bars)
             .safeAreaInset(edge: .bottom, spacing: 0) {

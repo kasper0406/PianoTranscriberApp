@@ -5,8 +5,8 @@
 //  The seam between the shared roll engine and a visual design. A design draws one frame into a
 //  `GraphicsContext`, interprets the gestures the host recognises, and contributes options to the
 //  transport. The host (`RollCanvasView`) owns the timeline, gesture recognition, safe areas and
-//  accessibility; `RollPlayback` owns time. A design is a `RollDesign` class listed in
-//  `RollDesignID.available`: Waterfall, Editor and Ribbon.
+//  accessibility; `RollPlayback` owns time. A design is a `RollDesign` class with a
+//  `RollDesignID`: Waterfall, Editor and Ribbon.
 //
 
 import SwiftUI
@@ -23,9 +23,6 @@ enum RollDesignID: String, CaseIterable, Identifiable, Sendable {
     static let storageKey = "pianoRoll.design"
     static let `default` = RollDesignID.waterfall
 
-    /// Designs this build implements; the design picker is shown once there is more than one.
-    static let available: [RollDesignID] = [.waterfall, .editor, .ribbon]
-
     var id: String { rawValue }
 
     var title: LocalizedStringKey {
@@ -36,19 +33,12 @@ enum RollDesignID: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var isAvailable: Bool { Self.available.contains(self) }
-
     /// Designs that draw the score's bar and beat lines (and so offer the toggle).
     var showsBarLines: Bool { self != .ribbon }
 
-    /// The stored choice, or the default if it names a design this build does not have.
-    static func resolved(_ stored: RollDesignID) -> RollDesignID {
-        stored.isAvailable ? stored : .default
-    }
-
     @MainActor
     func makeDesign(playback: RollPlayback) -> any RollDesign {
-        switch Self.resolved(self) {
+        switch self {
         case .waterfall: WaterfallDesign(playback: playback)
         case .editor: EditorDesign(playback: playback)
         case .ribbon: RibbonDesign(playback: playback)
@@ -63,7 +53,7 @@ struct RollFrame {
     /// What covers each edge of the canvas: safe areas (status bar, notch / Dynamic Island, home
     /// indicator) plus the floating chrome (navigation buttons, transport capsule). Backgrounds and
     /// moving content may run underneath; anything that must be read or tapped (a keyboard, a
-    /// playhead, a locator) belongs inside `unobstructedRect`.
+    /// playhead, a locator) stays clear of them.
     var occupiedInsets: EdgeInsets
     /// The roll position in seconds (from `RollPlayback.position`).
     var position: Double
@@ -86,13 +76,6 @@ struct RollFrame {
         CGRect(x: occupiedInsets.leading, y: 0,
                width: max(1, size.width - occupiedInsets.leading - occupiedInsets.trailing),
                height: size.height)
-    }
-
-    /// The part of the canvas no chrome or safe area covers.
-    var unobstructedRect: CGRect {
-        CGRect(x: occupiedInsets.leading, y: occupiedInsets.top,
-               width: max(1, size.width - occupiedInsets.leading - occupiedInsets.trailing),
-               height: max(1, size.height - occupiedInsets.top - occupiedInsets.bottom))
     }
 }
 
@@ -178,14 +161,12 @@ protocol RollDesign: AnyObject {
     /// Spoken after the time and sounding notes (e.g. "Keys C2 to C6").
     var accessibilitySummary: String? { get }
 
-    /// The note the design has selected, if it supports selection (the Editor).
-    var selectedNoteIndex: Int? { get }
-    /// Selects the note at `index` without playing it (VoiceOver's note navigation).
+    /// Selects the note at `index` without playing it (VoiceOver's note navigation), if the design
+    /// supports selection (the Editor).
     func selectNote(at index: Int)
 }
 
 extension RollDesign {
-    var selectedNoteIndex: Int? { nil }
     func selectNote(at index: Int) {}
 }
 

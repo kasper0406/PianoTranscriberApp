@@ -357,11 +357,6 @@ final class TranscriptionController {
 
     @ObservationIgnored private let engine = TranscriptionEngine()
 
-    var isRunning: Bool {
-        if case .notRunning = progress { return false }
-        return true
-    }
-
     /// Transcribes `url`. Cancel the calling task to abort; throws `CancellationError` in that case.
     func transcribe(_ url: URL) async throws -> Transcription {
         progress = .loadingAudio

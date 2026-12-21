@@ -671,18 +671,6 @@ final class RollPlaybackClockTests: XCTestCase {
     }
 }
 
-// MARK: - Design selection
-
-final class RollDesignSelectionTests: XCTestCase {
-    func testOnlyAvailableDesignsResolve() {
-        XCTAssertEqual(RollDesignID.default, .waterfall)
-        XCTAssertEqual(RollDesignID.resolved(.waterfall), .waterfall)
-        for id in RollDesignID.allCases where !id.isAvailable {
-            XCTAssertEqual(RollDesignID.resolved(id), .default, "A stored design this build lacks falls back to Waterfall")
-        }
-    }
-}
-
 // MARK: - ••• menu
 
 /// The ••• menu is rebuilt only when something it shows changes: a `Menu` whose content is

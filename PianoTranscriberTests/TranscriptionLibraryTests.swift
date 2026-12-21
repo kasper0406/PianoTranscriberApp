@@ -311,10 +311,10 @@ final class TranscriptionLibraryTests: XCTestCase {
         let record = try await library.importAudio(from: try sourceAudio()) { url in
             Transcription(audioFileUrl: url, notes: [])
         }
-        try library.rename(record, to: "  Für Elise \n")
+        try library.rename(record, to: "  Für Elise \n", composer: "")
         XCTAssertEqual(try savedRecords().first?.title, "Für Elise")
 
-        try library.rename(record, to: "   ")
+        try library.rename(record, to: "   ", composer: "")
         XCTAssertEqual(record.title, "Für Elise")
         XCTAssertEqual(try savedRecords().first?.title, "Für Elise")
     }
