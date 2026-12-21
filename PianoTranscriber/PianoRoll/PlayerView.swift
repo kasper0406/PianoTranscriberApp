@@ -207,6 +207,23 @@ private struct BarsRiskNote: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        // Scrolls where large text does not fit (a small phone in landscape), so the buttons can
+        // always be reached.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+        }
+        .frame(maxWidth: 440)
+        .floatingGlass(in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        // After the roll, whose element covers the whole screen: touch exploration finds the last one.
+        .accessibilitySortPriority(-1)
+        .onAppear { AccessibilityNotification.Announcement(risk.rollMessage).post() }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(risk.rollMessage)
                 .font(.footnote)
@@ -223,14 +240,7 @@ private struct BarsRiskNote: View {
             .buttonStyle(NoteButtonStyle())
         }
         .padding(.horizontal, 16)
-        .frame(maxWidth: 440, alignment: .leading)
-        .floatingGlass(in: RoundedRectangle(cornerRadius: 20))
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .accessibilityElement(children: .contain)
-        // After the roll, whose element covers the whole screen: touch exploration finds the last one.
-        .accessibilitySortPriority(-1)
-        .onAppear { AccessibilityNotification.Announcement(risk.rollMessage).post() }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Tinted text with a full-size tap target.
