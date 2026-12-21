@@ -74,12 +74,10 @@ struct EngineReference {
 
     static func url(_ path: String) throws -> URL {
         let file = path as NSString
-        guard let url = Bundle(for: ScoreEngineTests.self).url(
+        return try XCTUnwrap(Bundle(for: ScoreEngineTests.self).url(
             forResource: (file.lastPathComponent as NSString).deletingPathExtension, withExtension: file.pathExtension,
-            subdirectory: "Fixtures/ScoreEngine/" + file.deletingLastPathComponent) else {
-            throw XCTSkip("Fixtures/ScoreEngine/\(path) is not in the test bundle")
-        }
-        return url
+            subdirectory: "Fixtures/ScoreEngine/" + file.deletingLastPathComponent),
+            "Fixtures/ScoreEngine/\(path) is not in the test bundle")
     }
 
     static func load(_ name: String) throws -> EngineReference {

@@ -22,12 +22,10 @@ private struct RendererFixture {
 
     static func url(_ path: String) throws -> URL {
         let file = path as NSString
-        guard let url = Bundle(for: SheetMusicTests.self).url(
+        return try XCTUnwrap(Bundle(for: SheetMusicTests.self).url(
             forResource: (file.lastPathComponent as NSString).deletingPathExtension, withExtension: file.pathExtension,
-            subdirectory: "Fixtures/SheetMusic/" + file.deletingLastPathComponent) else {
-            throw XCTSkip("Fixtures/SheetMusic/\(path) is not in the test bundle")
-        }
-        return url
+            subdirectory: "Fixtures/SheetMusic/" + file.deletingLastPathComponent),
+            "Fixtures/SheetMusic/\(path) is not in the test bundle")
     }
 
     /// Upstream's document for the `fixture` reference case (every note, repeats written out).

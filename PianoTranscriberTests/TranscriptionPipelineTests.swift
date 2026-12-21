@@ -7,10 +7,19 @@ import XCTest
 import Accelerate
 import AVFoundation
 import CoreML
+import Synchronization
 @testable import PianoTranscriber
 
 @MainActor
 extension XCTestCase {
+    /// A file in the test bundle's `Fixtures` folder. They are checked in: one that is missing
+    /// fails the test.
+    nonisolated func fixtureURL(_ path: String) throws -> URL {
+        let url = Bundle(for: TranscriptionPipelineTests.self).resourceURL?.appending(path: "Fixtures/\(path)")
+        return try XCTUnwrap(url.flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil },
+                             "Fixtures/\(path) is not in the test bundle")
+    }
+
     /// The engine for tests that need the model's real output: the app's compute units on a device.
     /// Skipped in the simulator, where nothing computes the fp16 model correctly: its GPU returns
     /// empty predictions and Core ML's CPU kernels give NaN or wrong values.
@@ -522,16 +531,10 @@ final class TranscriptionPipelineTests: XCTestCase {
     /// prediction fails the transcription, after exactly one attempt on the configured units.
     func testPredictionFailureFailsTheTranscriptionWithoutARetry() async throws {
         let audioUrl = try writeWav("sine12.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 12)])
-        final class Calls: @unchecked Sendable {
-            let lock = NSLock()
-            private var units: [MLComputeUnits] = []
-            func add(_ u: MLComputeUnits) { lock.lock(); units.append(u); lock.unlock() }
-            var all: [MLComputeUnits] { lock.lock(); defer { lock.unlock() }; return units }
-        }
         struct Refused: Error {}
-        let calls = Calls()
-        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { units in
-            calls.add(units)
+        let calls = Mutex<[MLComputeUnits]>([])
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { units, _ in
+            calls.withLock { $0.append(units) }
             throw Refused()
         }
         do {
@@ -540,7 +543,7 @@ final class TranscriptionPipelineTests: XCTestCase {
         } catch TranscriptionError.predictionFailed(let error) {
             XCTAssertTrue(error is Refused, "\(error)")
         }
-        XCTAssertEqual(calls.all, [.cpuAndGPU])
+        XCTAssertEqual(calls.withLock { $0 }, [.cpuAndGPU])
         let timings = await engine.lastTimings
         XCTAssertNil(timings)
     }
@@ -557,14 +560,14 @@ final class TranscriptionPipelineTests: XCTestCase {
     // (notes end at the key release, the pedal separately), from the JAX float32 model.
 
     func testFixtureTranscriptionMatchesPythonReference() async throws {
-        let audioUrl = try fixtureURL()
+        let audioUrl = try fixtureURL("fixture.wav")
         let reference = try loadReference("reference_events")
         let transcription = try await transcribeWithTheModel(audioUrl, label: "fixture")
         assertMatches(transcription, reference, label: "fixture")
     }
 
     func testMonoFixtureTranscriptionMatchesPythonMonoReference() async throws {
-        let fixture = try AudioLoader.load(url: try fixtureURL(), sampleRate: 16_000)
+        let fixture = try AudioLoader.load(url: try fixtureURL("fixture.wav"), sampleRate: 16_000)
         let right = try XCTUnwrap(fixture.right)
         let mono = zip(fixture.left, right).map { ($0 + $1) * 0.5 }
         let monoUrl = try writeWav("fixture_mono.wav", sampleRate: 16_000, channels: [mono])
@@ -582,7 +585,7 @@ final class TranscriptionPipelineTests: XCTestCase {
     /// The stereo parity test depends on the channel order: swapping left and right in the file
     /// gives events that do not match the stereo reference.
     func testSwappedChannelsDoNotReproduceTheStereoReference() async throws {
-        let fixture = try AudioLoader.load(url: try fixtureURL(), sampleRate: 16_000)
+        let fixture = try AudioLoader.load(url: try fixtureURL("fixture.wav"), sampleRate: 16_000)
         let swappedUrl = try writeWav("fixture_swapped.wav", sampleRate: 16_000, channels: [try XCTUnwrap(fixture.right), fixture.left])
         let transcription = try await transcribeWithTheModel(swappedUrl, label: "fixture-swapped")
         XCTAssertFalse(eventsAgree(transcription, try loadReference("reference_events")),
@@ -592,12 +595,8 @@ final class TranscriptionPipelineTests: XCTestCase {
     /// 3 × the fixture (60 s) upsampled to 44.1 kHz: exercises resampling, several prediction batches
     /// (14 windows > batch size 8) and stitching across many windows.
     func testLongResampledInputMatchesRepeatedReference() async throws {
-        let bundle = Bundle(for: Self.self)
-        guard let audioUrl = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures"),
-              let referenceUrl = bundle.url(forResource: "reference_events", withExtension: "json", subdirectory: "Fixtures") else {
-            throw XCTSkip("Fixtures are not in the test bundle")
-        }
-        let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: referenceUrl))
+        let audioUrl = try fixtureURL("fixture.wav")
+        let reference = try loadReference("reference_events")
         let fixture = try AudioLoader.load(url: audioUrl, sampleRate: 16_000)
         let fixtureRight = try XCTUnwrap(fixture.right)
         let repeats = 3
@@ -654,35 +653,29 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(recall, 0.9)
     }
 
+    /// Cancelled while the first batch is computed: no other batch is started.
     func testCancellationStopsTranscription() async throws {
-        let bundle = Bundle(for: Self.self)
-        guard let audioUrl = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures") else {
-            throw XCTSkip("Fixtures are not in the test bundle")
+        let audioUrl = try writeWav("sine60.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 60)])
+        XCTAssertGreaterThan(modelLayout.numberOfWindows(totalSamples: 60 * 16_000), TranscriptionEngine.batchSize)
+        let batches = Mutex(0)
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { _, inputs in
+            batches.withLock { $0 += 1 }
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try Self.outputs(for: inputs, value: 0.1)
         }
-        let engine = TranscriptionEngine(computeUnits: .cpuOnly)
-        let task = Task { try await engine.transcribe(audioUrl) { _ in } }
-        task.cancel()
         do {
-            _ = try await task.value
+            _ = try await Task { try await engine.transcribe(audioUrl) { _ in } }.value
             XCTFail("Expected cancellation")
         } catch is CancellationError {
             // expected
         }
+        XCTAssertEqual(batches.withLock { $0 }, 1)
     }
 
     // MARK: - Helpers
 
-    private func fixtureURL() throws -> URL {
-        guard let url = Bundle(for: Self.self).url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures") else {
-            throw XCTSkip("Fixtures/fixture.wav is not in the test bundle")
-        }
-        return url
-    }
-
     private func loadReference(_ name: String) throws -> ReferenceEvents {
-        guard let url = Bundle(for: Self.self).url(forResource: name, withExtension: "json", subdirectory: "Fixtures") else {
-            throw XCTSkip("Fixtures/\(name).json is not in the test bundle")
-        }
+        let url = try fixtureURL("\(name).json")
         let reference = try JSONDecoder().decode(ReferenceEvents.self, from: Data(contentsOf: url))
         for note in reference.notes {
             XCTAssertEqual(note.key + pianoLowestMidiKey, note.midi_note, "reference key + 21 must equal its midi_note")
@@ -828,30 +821,30 @@ final class TranscriptionPipelineTests: XCTestCase {
         let bytes: [UInt8]
     }
 
+    private struct TruncatedTrack: Error {}
+
     /// Minimal parser for the track chunk written by `StandardMidiFile` (no running status).
     private func parseTrack(_ data: [UInt8]) throws -> [ParsedEvent] {
         var events: [ParsedEvent] = []
         var index = 0
         var tick = 0
-        func readVLQ() -> Int {
+        func byte(at position: Int) throws -> UInt8 {
+            guard position < data.count else { throw TruncatedTrack() }
+            return data[position]
+        }
+        func readVLQ() throws -> Int {
             var value = 0
             while true {
-                let byte = data[index]
+                let next = try byte(at: index)
                 index += 1
-                value = (value << 7) | Int(byte & 0x7F)
-                if byte & 0x80 == 0 { return value }
+                value = (value << 7) | Int(next & 0x7F)
+                if next & 0x80 == 0 { return value }
             }
         }
         while index < data.count {
-            tick += readVLQ()
-            let status = data[index]
-            let length: Int
-            if status == 0xFF {
-                length = 3 + Int(data[index + 2])
-            } else {
-                length = 3
-            }
-            guard index + length <= data.count else { throw XCTSkip("truncated track") }
+            tick += try readVLQ()
+            let length = try byte(at: index) == 0xFF ? 3 + Int(try byte(at: index + 2)) : 3
+            guard index + length <= data.count else { throw TruncatedTrack() }
             events.append(ParsedEvent(tick: tick, bytes: Array(data[index..<(index + length)])))
             index += length
         }
@@ -958,27 +951,38 @@ final class TranscriptionPipelineTests: XCTestCase {
         return Double(crossings.count - 1) * sampleRate / Double(crossings.last! - crossings.first!)
     }
 
-    /// The simulator's GPU returns all-zero outputs without an error and its CPU (like Core ML's
-    /// CPU on a device) computes the fp16 model wrongly: both must fail the transcription rather
-    /// than produce notes. On a device the same checks guard against a compute unit failing silently.
-    func testTheSimulatorsComputeUnitsFailInsteadOfGivingWrongNotes() async throws {
-        #if targetEnvironment(simulator)
-        let audioUrl = try fixtureURL()
-        do {
-            _ = try await TranscriptionEngine(computeUnits: .cpuAndGPU).transcribe(audioUrl) { _ in }
-            XCTFail("expected the simulator GPU's empty prediction to fail the transcription")
-        } catch TranscriptionError.predictionFailed(let error) {
-            XCTAssertTrue(error is TranscriptionEngine.EmptyPredictionError, "\(error)")
+    /// A compute unit can fail without an error: the simulator's GPU returns all zeros, and Core
+    /// ML's CPU computes the fp16 model wrongly (NaN). Both fail the transcription rather than
+    /// produce notes.
+    func testEmptyAndNonFinitePredictionsFailTheTranscription() async throws {
+        let audioUrl = try writeWav("sine6.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 6)])
+        func failure(predicting value: Float) async throws -> Error? {
+            let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { _, inputs in try Self.outputs(for: inputs, value: value) }
+            do {
+                _ = try await engine.transcribe(audioUrl) { _ in }
+                return nil
+            } catch TranscriptionError.predictionFailed(let error) {
+                return error
+            }
         }
-        do {
-            _ = try await TranscriptionEngine(computeUnits: .cpuOnly).transcribe(audioUrl) { _ in }
-            print("[cpu] Core ML's CPU now gives finite outputs for the fp16 model; check whether its fp16 kernels were fixed")
-        } catch TranscriptionError.predictionFailed(let error) {
-            XCTAssertTrue(error is TranscriptionEngine.NonFinitePredictionError, "\(error)")
-        }
-        #else
-        throw XCTSkip("Simulator only")
-        #endif
+        let empty = try await failure(predicting: 0)
+        XCTAssertTrue(empty is TranscriptionEngine.EmptyPredictionError, "\(String(describing: empty))")
+        let notANumber = try await failure(predicting: .nan)
+        XCTAssertTrue(notANumber is TranscriptionEngine.NonFinitePredictionError, "\(String(describing: notANumber))")
+        let valid = try await failure(predicting: 0.1)
+        XCTAssertNil(valid, "the same outputs with ordinary values are accepted")
+    }
+
+    /// The model's outputs for `inputs`, every element of every head being `value`.
+    private nonisolated static func outputs(for inputs: [MLFeatureProvider], value: Float) throws -> MLBatchProvider {
+        MLArrayBatchProvider(array: try inputs.map { _ in
+            var heads: [String: MLFeatureValue] = [:]
+            for head in ModelOutputHeads.Head.allCases {
+                let array = MLShapedArray<Float>(repeating: value, shape: [1, 250, ModelOutputHeads.channels(of: head)])
+                heads[head.featureName] = MLFeatureValue(multiArray: MLMultiArray(array))
+            }
+            return try MLDictionaryFeatureProvider(dictionary: heads)
+        })
     }
 
     func testNonFiniteOutputsAreDetected() {

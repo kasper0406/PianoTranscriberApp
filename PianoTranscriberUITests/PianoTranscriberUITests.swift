@@ -10,28 +10,19 @@ import XCTest
 final class PianoTranscriberUITests: XCTestCase {
 
     override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
-
-        // In UI tests it is usually best to stop immediately when a failure occurs.
         continueAfterFailure = false
-
-        // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
     }
 
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
-    func testExample() throws {
-        // UI tests must launch the application that they test.
+    /// The app with a library of its own that holds one transcription (`-PTSampleLibrary`), which
+    /// it opens. What the simulator has saved is neither needed nor touched.
+    private func appOpeningTheSample(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch()
-
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        app.launchArguments += ["-PTSampleLibrary", "YES", "-PTOpenFirstTranscription", "YES"] + arguments
+        return app
     }
 
     /// Regression: during playback the transport bar redraws ~10x a second, and the ••• menu
-    /// used to be rebuilt with it, so taps on its items were dropped. Needs a saved transcription.
+    /// used to be rebuilt with it, so taps on its items were dropped.
     func testMoreMenuSelectsDesignWhilePlaying() throws {
         try checkMoreMenuSelectsDesignWhilePlaying(orientation: "portrait")
     }
@@ -41,9 +32,7 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     private func checkMoreMenuSelectsDesignWhilePlaying(orientation: String) throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTAutoplay", "YES", "-PTDesign", "waterfall",
-                                "-PTOrientation", orientation]
+        let app = appOpeningTheSample(["-PTAutoplay", "YES", "-PTDesign", "waterfall", "-PTOrientation", orientation])
         app.launch()
 
         XCTAssertTrue(app.otherElements["piano-roll-waterfall"].waitForExistence(timeout: 15))
@@ -60,12 +49,10 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     /// The ••• menu's Bar Lines toggle hides and shows the score's bars (the roll's VoiceOver
-    /// value names the current bar while they are shown), also while playing. Needs a saved
-    /// transcription; the first open scores it (up to a minute on the simulator).
+    /// value names the current bar while they are shown), also while playing.
+    /// The piece is scored first (up to a minute on the simulator).
     func testBarLinesToggleHidesAndShowsTheBars() throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTDesign", "editor", "-PTRollPosition", "20",
-                                "-PTAutoplay", "YES"]
+        let app = appOpeningTheSample(["-PTDesign", "editor", "-PTRollPosition", "20", "-PTAutoplay", "YES"])
         app.launch()
         let roll = app.otherElements["piano-roll-editor"]
         XCTAssertTrue(roll.waitForExistence(timeout: 15))
@@ -98,7 +85,7 @@ final class PianoTranscriberUITests: XCTestCase {
 
     /// Share > PDF shows that the PDF is being made (the share button turns into a progress
     /// indicator, so it cannot be asked for twice), then opens the share sheet with it. Cancel
-    /// stops it, and a failure is reported. Needs a saved transcription.
+    /// stops it, and a failure is reported.
     func testSharePDFShowsProgressThenShareSheet() throws {
         let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "2"])
         let share = app.buttons["Share"].firstMatch
@@ -137,8 +124,7 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     private func launchSheetMusic(extra: [String]) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTOpenSheetMusic", "YES"] + extra
+        let app = appOpeningTheSample(["-PTOpenSheetMusic", "YES"] + extra)
         app.launch()
         return app
     }

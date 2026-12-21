@@ -150,6 +150,7 @@ final class PianoTranscriberTests: XCTestCase {
             }
         }
 
+        struct PlaybackStalled: Error {}
         func levelAfterKeyRelease(pedals: [SustainPedalEvent]) async throws -> (rms: Float, count: Int) {
             let audioManager = AudioManager()
             defer { audioManager.releaseResources() }
@@ -167,7 +168,7 @@ final class PianoTranscriberTests: XCTestCase {
             func wait(until position: Double) async throws {
                 let deadline = Date().addingTimeInterval(5)
                 while audioManager.playbackPosition < position {
-                    guard Date() < deadline else { throw XCTSkip("playback did not advance in real time") }
+                    guard Date() < deadline else { throw PlaybackStalled() }
                     try await Task.sleep(for: .milliseconds(5))
                 }
             }
