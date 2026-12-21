@@ -10,28 +10,19 @@ import XCTest
 final class PianoTranscriberUITests: XCTestCase {
 
     override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
-
-        // In UI tests it is usually best to stop immediately when a failure occurs.
         continueAfterFailure = false
-
-        // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
     }
 
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
-    func testExample() throws {
-        // UI tests must launch the application that they test.
+    /// The app with a library of its own that holds one transcription (`-PTSampleLibrary`), which
+    /// it opens. What the simulator has saved is neither needed nor touched.
+    private func appOpeningTheSample(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launch()
-
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
+        app.launchArguments += ["-PTSampleLibrary", "YES", "-PTOpenFirstTranscription", "YES"] + arguments
+        return app
     }
 
     /// Regression: during playback the transport bar redraws ~10x a second, and the ••• menu
-    /// used to be rebuilt with it, so taps on its items were dropped. Needs a saved transcription.
+    /// used to be rebuilt with it, so taps on its items were dropped.
     func testMoreMenuSelectsDesignWhilePlaying() throws {
         try checkMoreMenuSelectsDesignWhilePlaying(orientation: "portrait")
     }
@@ -41,9 +32,7 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     private func checkMoreMenuSelectsDesignWhilePlaying(orientation: String) throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTAutoplay", "YES", "-PTDesign", "waterfall",
-                                "-PTOrientation", orientation]
+        let app = appOpeningTheSample(["-PTAutoplay", "YES", "-PTDesign", "waterfall", "-PTOrientation", orientation])
         app.launch()
 
         XCTAssertTrue(app.otherElements["piano-roll-waterfall"].waitForExistence(timeout: 15))
@@ -52,6 +41,12 @@ final class PianoTranscriberUITests: XCTestCase {
         for (title, id) in [("Editor", "editor"), ("Ribbon", "ribbon"), ("Waterfall", "waterfall")] {
             app.buttons["More Options"].firstMatch.tap()
             let item = app.buttons[title].firstMatch
+            // By what it shows first: the audio source in landscape, the designs in portrait.
+            let menu = app.collectionViews.containing(NSPredicate(format: "label IN {'Midi', 'Waterfall'}")).firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 5), "the menu opens")
+            // In landscape the menu is taller than the screen and its last items are not there
+            // until it is scrolled.
+            if !item.exists { menu.swipeUp() }
             XCTAssertTrue(item.waitForExistence(timeout: 5), "\(title) in the menu")
             item.tap()
             XCTAssertTrue(app.otherElements["piano-roll-\(id)"].waitForExistence(timeout: 5), "Selecting \(title) while playing switches the design")
@@ -60,45 +55,44 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     /// The ••• menu's Bar Lines toggle hides and shows the score's bars (the roll's VoiceOver
-    /// value names the current bar while they are shown), also while playing. Needs a saved
-    /// transcription; the first open scores it (up to a minute on the simulator).
+    /// value names the current bar while they are shown), also while playing.
+    /// The piece is scored first (up to a minute on the simulator).
     func testBarLinesToggleHidesAndShowsTheBars() throws {
-        let app = XCUIApplication()
-        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTDesign", "editor", "-PTRollPosition", "20",
-                                "-PTAutoplay", "YES"]
+        let app = appOpeningTheSample(["-PTDesign", "editor", "-PTRollPosition", "20"])
         app.launch()
         let roll = app.otherElements["piano-roll-editor"]
         XCTAssertTrue(roll.waitForExistence(timeout: 15))
-        func showsBar() -> Bool { (roll.value as? String)?.contains("Bar ") ?? false }
-        func toggle() {
+        func wait(until shown: Bool, timeout: TimeInterval) -> Bool {
+            let isShown = NSPredicate { _, _ in ((roll.value as? String)?.contains("Bar ") ?? false) == shown }
+            return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: isShown, object: nil)], timeout: timeout) == .completed
+        }
+        func openMenu() -> XCUIElement {
             app.buttons["More Options"].firstMatch.tap()
             let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Bar Lines'")).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 5), "Bar Lines in the menu")
+            return item
+        }
+        // The choice is saved: an earlier run may have left the bars hidden.
+        let item = openMenu()
+        if item.isSelected {
+            // Closes the menu.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)).tap()
+        } else {
             item.tap()
         }
-        func wait(until shown: Bool, timeout: TimeInterval) -> Bool {
-            let deadline = Date.now.addingTimeInterval(timeout)
-            while Date.now < deadline {
-                if showsBar() == shown { return true }
-                RunLoop.current.run(until: .now.addingTimeInterval(0.5))
-            }
-            return showsBar() == shown
-        }
-        if !wait(until: true, timeout: 90) {
-            // Hidden by an earlier run: show them.
-            toggle()
-            XCTAssertTrue(wait(until: true, timeout: 90), "the bars arrive")
-        }
-        toggle()
+        XCTAssertTrue(wait(until: true, timeout: 180), "the bars arrive")
+
+        app.buttons["Play"].firstMatch.tap()
+        openMenu().tap()
         XCTAssertTrue(wait(until: false, timeout: 5), "hidden")
-        toggle()
+        openMenu().tap()
         XCTAssertTrue(wait(until: true, timeout: 5), "shown again, at once")
         XCTAssertTrue(app.buttons["Pause"].exists, "still playing")
     }
 
     /// Share > PDF shows that the PDF is being made (the share button turns into a progress
     /// indicator, so it cannot be asked for twice), then opens the share sheet with it. Cancel
-    /// stops it, and a failure is reported. Needs a saved transcription.
+    /// stops it, and a failure is reported.
     func testSharePDFShowsProgressThenShareSheet() throws {
         let app = launchSheetMusic(extra: ["-PTSheetMusicPDFDelay", "2"])
         let share = app.buttons["Share"].firstMatch
@@ -137,8 +131,7 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     private func launchSheetMusic(extra: [String]) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments += ["-PTOpenFirstTranscription", "YES", "-PTOpenSheetMusic", "YES"] + extra
+        let app = appOpeningTheSample(["-PTOpenSheetMusic", "YES"] + extra)
         app.launch()
         return app
     }

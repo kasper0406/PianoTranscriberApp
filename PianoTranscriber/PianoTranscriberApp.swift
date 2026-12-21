@@ -5,6 +5,7 @@
 //  Created by Kasper Nielsen on 15/05/2024.
 //
 
+import AVFAudio
 import SwiftData
 import SwiftUI
 
@@ -58,12 +59,13 @@ struct PianoTranscriberApp: App {
     private static func makeServices() -> Result<Services, StartupFailure> {
         let persistentError: Error
         #if DEBUG
-        if DebugLaunchOptions.usesEmptyLibrary {
+        if DebugLaunchOptions.usesEmptyLibrary || DebugLaunchOptions.usesSampleLibrary {
             do {
                 let container = try ModelContainer(for: TranscriptionRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
                 let audioDirectory = FileManager.default.temporaryDirectory
                     .appending(path: "DebugAudio-\(UUID().uuidString)", directoryHint: .isDirectory)
                 let library = try TranscriptionLibrary(modelContext: container.mainContext, audioDirectory: audioDirectory)
+                if DebugLaunchOptions.usesSampleLibrary { try DebugLaunchOptions.addSampleTranscription(to: library) }
                 return .success(services(container: container, library: library, startupError: nil))
             } catch {
                 return .failure(StartupFailure(message: error.localizedDescription))
@@ -139,6 +141,49 @@ extension DebugLaunchOptions {
     /// to look at the empty state.
     static var usesEmptyLibrary: Bool {
         UserDefaults.standard.bool(forKey: "PTEmptyLibrary")
+    }
+
+    /// `-PTSampleLibrary YES` starts with an in-memory library (the saved one is untouched) that
+    /// holds one transcription, for the UI tests: 90 s in 4/4 at 120 bpm, a melody in
+    /// quarters over half-note octaves, with a quiet tone as its audio.
+    static var usesSampleLibrary: Bool {
+        UserDefaults.standard.bool(forKey: "PTSampleLibrary")
+    }
+
+    @MainActor
+    static func addSampleTranscription(to library: TranscriptionLibrary) throws {
+        let duration = 90.0
+        let filename = "sample.wav"
+        let sampleRate = 16_000.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(duration * sampleRate)),
+              let samples = buffer.floatChannelData?[0] else { throw CocoaError(.featureUnsupported) }
+        buffer.frameLength = buffer.frameCapacity
+        for i in 0..<Int(buffer.frameLength) {
+            samples[i] = 0.05 * Float(sin(2 * .pi * 220 * Double(i) / sampleRate))
+        }
+        let url = library.audioDirectory.appending(path: filename, directoryHint: .notDirectory)
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+
+        let melody = [72, 74, 76, 79, 77, 76, 74, 71, 72, 76, 79, 84, 83, 79, 74, 71]
+        let bass = [48, 43, 45, 43]
+        var notes: [TranscribedNote] = []
+        for beat in 0..<Int(duration * 2) {
+            let onset = Double(beat) * 0.5
+            notes.append(TranscribedNote(onset: onset, offset: onset + 0.45, key: melody[beat % melody.count], velocity: beat % 4 == 0 ? 90 : 70))
+            if beat % 2 == 0 {
+                let key = bass[beat / 4 % bass.count]
+                for octave in [key - 12, key] {
+                    notes.append(TranscribedNote(onset: onset, offset: onset + 0.95, key: octave, velocity: 60))
+                }
+            }
+        }
+        library.modelContext.insert(TranscriptionRecord(
+            id: UUID(), title: "Sample", createdAt: .now, duration: duration, source: .imported, audioFilename: filename,
+            noteCount: notes.count, modelIdentifier: library.modelIdentifier,
+            eventsData: try TranscriptionEvents(notes: notes, pedals: []).encoded()
+        ))
+        try library.modelContext.save()
     }
 }
 #endif

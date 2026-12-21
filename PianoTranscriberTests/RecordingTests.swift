@@ -1025,23 +1025,49 @@ final class RecordingLibraryTests: XCTestCase {
         XCTAssertTrue(transcription.notes.isEmpty)
     }
 
+    /// Cancelled while it is being transcribed, a recording stays in the library, and the queue
+    /// goes on with what is asked for next. Those that were waiting are dropped from it.
     func testCancellingTheQueueKeepsTheRecording() async throws {
-        let importer = ImportController(library: library)
+        let started = expectation(description: "transcribing")
+        let cancelled = expectation(description: "cancelled")
+        let notes = notes
+        var isFirst = true
+        let importer = ImportController(library: library) { url in
+            if isFirst {
+                isFirst = false
+                started.fulfill()
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    cancelled.fulfill()
+                    throw error
+                }
+            }
+            return Transcription(audioFileUrl: url, notes: notes)
+        }
         let record = try saveRecording()
+        let waiting = try saveRecording()
 
         importer.transcribe(record)
+        importer.transcribe(waiting)
+        await fulfillment(of: [started], timeout: 10)
         importer.cancel()
-        while importer.isImporting {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        // Let the abandoned run finish.
-        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(importer.isImporting, "The progress screen goes away at once")
+        await fulfillment(of: [cancelled], timeout: 10)
 
         XCTAssertNil(importer.importedRecord)
         XCTAssertNil(importer.failureMessage)
-        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false])
-        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename])
+        XCTAssertEqual(try savedRecords().map(\.isTranscribed), [false, false])
+        XCTAssertEqual(try audioDirectoryContents(), [record.audioFilename, waiting.audioFilename].sorted())
         XCTAssertEqual(try library.removeOrphanedAudioFiles(), [])
+
+        importer.transcribe(record)
+        let deadline = Date.now.addingTimeInterval(10)
+        while importer.isImporting, Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(importer.importedRecord === record)
+        XCTAssertEqual(try savedRecords().filter(\.isTranscribed).map(\.id), [record.id], "The one still waiting was dropped from the queue")
     }
 
     func testFailedTranscriptionThroughTheQueueKeepsTheRecordingAndSaysSo() async throws {

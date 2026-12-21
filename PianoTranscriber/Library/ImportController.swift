@@ -44,6 +44,7 @@ final class ImportController {
     var isShowingProgress: Bool { isImporting || !failures.isEmpty }
 
     @ObservationIgnored private let library: TranscriptionLibrary
+    @ObservationIgnored private let transcribe: TranscriptionLibrary.Transcribe
     @ObservationIgnored private var queue: [Request] = []
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -55,8 +56,10 @@ final class ImportController {
         case record(TranscriptionRecord)
     }
 
-    init(library: TranscriptionLibrary) {
+    /// - Parameter transcribe: replaces `transcriber` in tests.
+    init(library: TranscriptionLibrary, transcribe: TranscriptionLibrary.Transcribe? = nil) {
         self.library = library
+        self.transcribe = transcribe ?? { [transcriber] audioURL in try await transcriber.transcribe(audioURL) }
     }
 
     func importFile(at url: URL, removeSourceAfterImport: Bool = false) {
@@ -152,9 +155,6 @@ final class ImportController {
                 name = record.title
             }
             do {
-                let transcribe: TranscriptionLibrary.Transcribe = { [transcriber] audioURL in
-                    try await transcriber.transcribe(audioURL)
-                }
                 switch request {
                 case .file(let url, _):
                     let record = try await library.importAudio(from: url, transcribe: transcribe)

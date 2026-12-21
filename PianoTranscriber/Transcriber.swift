@@ -75,16 +75,17 @@ actor TranscriptionEngine {
     private var loadedModel: LoadedModel?
     /// Timings of the most recent successful transcription.
     private(set) var lastTimings: Timings?
-    /// Test seam: called before each batch prediction with the compute units about to be used;
-    /// a thrown error counts as a failed prediction.
-    private let predictionHook: (@Sendable (MLComputeUnits) throws -> Void)?
+    /// Runs the model on a batch of inputs, on the engine's compute units.
+    typealias Prediction = @Sendable (_ units: MLComputeUnits, _ inputs: [MLFeatureProvider]) throws -> MLBatchProvider
+    /// Test seam: replaces Core ML's prediction. A thrown error counts as a failed prediction.
+    private let prediction: Prediction?
 
     init(modelURL: URL? = Bundle.main.url(forResource: "Audio2Midi", withExtension: "mlmodelc"),
          computeUnits: MLComputeUnits = TranscriptionEngine.defaultComputeUnits,
-         predictionHook: (@Sendable (MLComputeUnits) throws -> Void)? = nil) {
+         prediction: Prediction? = nil) {
         self.modelURL = modelURL
         self.computeUnits = computeUnits
-        self.predictionHook = predictionHook
+        self.prediction = prediction
     }
 
     func transcribe(
@@ -151,10 +152,10 @@ actor TranscriptionEngine {
 
     private func runBatch(_ model: LoadedModel, windows: Range<Int>,
                           audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads) throws {
-        if let predictionHook {
-            do { try predictionHook(computeUnits) } catch { throw TranscriptionError.predictionFailed(error) }
+        try model.predict(windows: windows, audio: audio, layout: layout, into: &heads) { inputs in
+            if let prediction { return try prediction(computeUnits, inputs) }
+            return try model.model.predictions(fromBatch: MLArrayBatchProvider(array: inputs))
         }
-        try model.predict(windows: windows, audio: audio, layout: layout, into: &heads)
     }
 
     /// `url` must be readable without security-scoped access: the library always transcribes
@@ -250,7 +251,8 @@ private struct LoadedModel {
         self.framesPerWindow = frames
     }
 
-    func predict(windows: Range<Int>, audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads) throws {
+    func predict(windows: Range<Int>, audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads,
+                 running prediction: ([MLFeatureProvider]) throws -> MLBatchProvider) throws {
         let inputs: [MLFeatureProvider] = try windows.map { index in
             let array = try MLMultiArray(shape: inputShape, dataType: inputDataType)
             fill(array, audio: audio, start: layout.windowStartSample(index))
@@ -259,7 +261,7 @@ private struct LoadedModel {
 
         let outputs: MLBatchProvider
         do {
-            outputs = try model.predictions(fromBatch: MLArrayBatchProvider(array: inputs))
+            outputs = try prediction(inputs)
         } catch {
             throw TranscriptionError.predictionFailed(error)
         }

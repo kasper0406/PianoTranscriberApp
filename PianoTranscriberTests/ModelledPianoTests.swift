@@ -385,6 +385,19 @@ final class ModelledPianoTests: XCTestCase {
         XCTAssertEqual(peak, 0, "nothing sounds after all-off, and no key is stuck")
     }
 
+    /// Pause and Play again before the piano has rendered: the pedal Play restores does not
+    /// replace the silencing pause asked for.
+    func testAPedalRequestKeepsAPendingAllOff() throws {
+        let driver = try UnitDriver()
+        defer { driver.finish() }
+        let ringing = driver.render(frames: frames(0.5), events: [UnitDriver.noteOn(0.05, 48), UnitDriver.noteOn(0.05, 64)])
+        XCTAssertGreaterThan(rms(ringing.left[frames(0.4)...]), 0.002)
+        driver.unit.allOff()
+        driver.unit.setSustain(1)
+        let after = driver.render(frames: frames(0.3))
+        XCTAssertLessThan(rms(after.left[frames(0.05)...]), 1e-5, "the old notes stop, although the pedal is down")
+    }
+
     /// CC 120 (all sound off) silences at its frame and leaves the pedal where it was.
     func testAllSoundOffSilencesAndKeepsThePedal() throws {
         let driver = try UnitDriver()
@@ -1511,6 +1524,9 @@ final class ModelledPianoTests: XCTestCase {
             var piano: [UInt64] = []
             var original: [UInt64] = []
             var bus: [UInt64] = []
+            /// Every frame over the threshold out of the bus, while `recordsHeard`.
+            var heard: [UInt64] = []
+            var recordsHeard = false
         }
         let onsets = Onsets()
         var timebase = mach_timebase_info_data_t()
@@ -1526,6 +1542,7 @@ final class ModelledPianoTests: XCTestCase {
                     if abs(channel[frame]) > threshold {
                         let time = when.hostTime + UInt64(Double(frame) * ticksPerFrame)
                         onsets.lock.withLock {
+                            if which == \.bus, onsets.recordsHeard { onsets.heard.append(time) }
                             // One onset per event: later frames of the same sound are skipped.
                             if let last = onsets[keyPath: which].last, time < last + UInt64(apart * rate * ticksPerFrame) { return }
                             onsets[keyPath: which].append(time)
@@ -1583,14 +1600,23 @@ final class ModelledPianoTests: XCTestCase {
         // From the start of the piece, the piano alone.
         audioManager.selectAudio(.midi)
         audioManager.setPlaybackTime(0)
-        onsets.lock.withLock { onsets.piano = []; onsets.original = []; onsets.bus = [] }
+        // The strings are silenced by the piano's next render after the pause. Without a lead the
+        // bus is open from the start, so playing before that render lets a little of them through,
+        // which would be taken for the note.
+        try await Task.sleep(for: .seconds(0.1))
+        // Every loud frame, not `bus`: an onset there hides those of the next 20 ms.
+        onsets.lock.withLock { onsets.heard = []; onsets.recordsHeard = true }
         try audioManager.play()
         try await Task.sleep(for: .seconds(0.3))
         let fromZero = try XCTUnwrap(audioManager.lastStartAlignment, "from 0 s: an aligned start")
-        let heard = onsets.lock.withLock { onsets.bus.filter { $0 >= fromZero.sequencer } }
+        let (before, heard) = onsets.lock.withLock {
+            onsets.recordsHeard = false
+            return (onsets.heard.filter { $0 < fromZero.sequencer }, onsets.heard.filter { $0 >= fromZero.sequencer })
+        }
         let firstHeard = try XCTUnwrap(heard.first, "from 0 s: the piano is heard")
         let attack = (Double(firstHeard) - Double(fromZero.sequencer)) / ticksPerFrame
-        print(String(format: "[transport] from 0 s, the piano alone: its note 5 ms in heard %.0f frames after its first beat", attack))
+        print(String(format: "[transport] from 0 s, the piano alone: its note 5 ms in heard %.0f frames after its first beat; the last loud frame before the beat %@", attack,
+                     before.last.map { String(format: "%.0f", (Double($0) - Double(fromZero.sequencer)) / ticksPerFrame) } ?? "none"))
         XCTAssertEqual(attack, 240 + latency + 64, accuracy: 70, "from 0 s: the note 5 ms in is heard, after the lookahead and within the block quantisation")
         // To 10 ms before the recording's end.
         audioManager.setPlaybackTime(3.99)

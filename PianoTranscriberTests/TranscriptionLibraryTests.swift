@@ -36,10 +36,7 @@ final class TranscriptionLibraryTests: XCTestCase {
 
     /// A copy of the 20 s fixture under a user-facing name, standing in for a picked file.
     private func sourceAudio(named name: String = "Moonlight Sonata.wav") throws -> URL {
-        let bundle = Bundle(for: Self.self)
-        guard let fixture = bundle.url(forResource: "fixture", withExtension: "wav", subdirectory: "Fixtures") else {
-            throw XCTSkip("Fixtures/fixture.wav is not in the test bundle")
-        }
+        let fixture = try fixtureURL("fixture.wav")
         let folder = tempDir.appendingPathComponent("Source", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(name)
