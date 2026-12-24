@@ -265,7 +265,11 @@ final class ScoreEngineTests: XCTestCase {
         let reference = try EngineReference.load(name)
         let (sheet, replay) = try await Self.score(reference)
         XCTAssertEqual(replay.misses, [], "\(name): network inputs upstream never saw")
-        XCTAssertEqual(replay.calls, reference.models.rows.count, "\(name): network calls")
+        // The engine asks for a row it has already had (tempo repair) without the network running again.
+        let distinct = Set(reference.models.rows.map { row in
+            [row.model, row.contract_key] + row.inputs.sorted { $0.key < $1.key }.flatMap { [$0.key, $0.value] }
+        })
+        XCTAssertEqual(replay.calls, distinct.count, "\(name): network calls")
         let title = reference.input.title, composer = reference.input.composer
         let renditions: [(SheetRendition.Key, String)] = [
             (.init(notes: .all, foldRepeats: true, title: title, composer: composer), "expected.musicxml"),
