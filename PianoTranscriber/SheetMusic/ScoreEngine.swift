@@ -6,7 +6,7 @@
 //  `model_utils/ScoreFFI.xcframework` with its header `model_utils/Headers/midi_to_score.h`),
 //  driven from Swift. The engine does all of the scoring (features, beat tracking, bars, metre,
 //  notes, voices, keys, spelling, clefs, dynamics, octave lines, rolled chords, repeats,
-//  simplification, MusicXML); it asks the host to run its five networks and hands back MusicXML
+//  simplification, MusicXML); it asks the host to run its four networks and hands back MusicXML
 //  and a score JSON. This file only moves data across the C ABI: the session loop
 //  (`next → run the network → submit`), the networks on Core ML, ownership of the engine's
 //  handles, and Decodable views of the JSON fields the app reads.
@@ -40,21 +40,18 @@ struct ScoreEngineError: Error, Equatable, CustomStringConvertible {
 
 // MARK: - Inputs
 
-/// The engine's five networks (`MTS_ModelKind`).
+/// The engine's networks (`MTS_ModelKind`) that the bundled configuration uses. Kind 1, the half-minute
+/// beat tracker, is not among them: since v1.1.0 the long beat tracker works alone.
 enum ScoreModelKind: UInt32, Sendable, CaseIterable {
-    /// Follows the beat in windows of about 30 s.
-    case beatTracker = 1
     case beatMetre = 2
     case noteRefinerPass1 = 3
     case noteRefinerPass2 = 4
-    /// Follows the beat over up to about 7 minutes at once; blended with `beatTracker`. One Core ML
-    /// package with a function for each input length (`ScoreModelRequest.function`).
+    /// Follows the beat over up to about 7 minutes at once. One Core ML package with a function for each input length (`ScoreModelRequest.function`).
     case beatTrackerLong = 5
 
     /// The bundled Core ML model (`convert_coreml.py`'s names, as `runtime_config.json` gives them).
     var coreMLName: String {
         switch self {
-        case .beatTracker: "MidiToScore_BeatTracker"
         case .beatTrackerLong: "MidiToScore_BeatTrackerLong"
         case .beatMetre: "MidiToScore_BeatMetre"
         case .noteRefinerPass1: "MidiToScore_NoteRefinerPass1"

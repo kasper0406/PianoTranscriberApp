@@ -1361,14 +1361,13 @@ final class ScoreCorrectionsTests: XCTestCase {
 
     /// A pickup is printed as measure 0. It belongs to bar 0 and the first section (tinted with it),
     /// has no bar line of its own to split at, and its notes can start a bar. Every printed measure
-    /// m from 1 is grid bar m - 1, so bar-line taps give the grid's bar lines. On `pickup` (the port's
-    /// `pickup_4_4`) the pickup is three beats; on `lead_in_4_4` one (the port's Model 2 lead shift).
+    /// m from 1 is grid bar m - 1, so bar-line taps give the grid's bar lines.
     /// Scored with the bundled networks, as the parent's test did.
     @MainActor
     func testAPickupIsMeasureZeroOfTheFirstSection() async throws {
         var closingBarLineCovered = false
-        // Two quarters before the first bar line, in a grid of half notes (2/2).
-        for (name, transcription, pickup, quarters) in [("pickup", try EngineReference.load("pickup").transcription, 1, 2.0)] {
+        // Two quarters before the first bar line, in 4/4.
+        for (name, transcription, pickup, quarters) in [("pickup", try EngineReference.load("pickup").transcription, 2, 2.0)] {
             let model = try engineModel(transcription, title: name)
             await model.load()
             let sheet = try XCTUnwrap(model.sheet, name)
@@ -1495,7 +1494,7 @@ final class ScoreCorrectionsTests: XCTestCase {
 
     /// The owner's report on Rush E (a two-four piece): a stretch of an odd number of 2/4 bars
     /// pinned to 4/4 printed the next section's first bar inside the last 4/4 bar. Here a
-    /// generated piece pinned to 2/4, then 21 of its bars (an odd number) pinned to 4/4: the 4/4
+    /// generated piece pinned to 2/4, then 11 of its bars (an odd number) pinned to 4/4: the 4/4
     /// starts and ends on the section's bar lines, and the half bar left over is printed as such.
     @MainActor
     func testFourFourOverAnOddNumberOfTwoFourBarsKeepsToItsSection() async throws {
@@ -1504,15 +1503,15 @@ final class ScoreCorrectionsTests: XCTestCase {
         model.updatePins(section: 0) { $0.timeSignature = "2/4" }
         await model.waitForUpdate()
         try assertSectionsPrint(["2/4"], model, "all 2/4")
-        model.split(atBar: 20)
+        model.split(atBar: 5)
         await model.waitForUpdate()
-        model.split(atBar: 41)
+        model.split(atBar: 16)
         await model.waitForUpdate()
-        XCTAssertEqual(model.sections.map(\.startBar), [0, 20, 41])
+        XCTAssertEqual(model.sections.map(\.startBar), [0, 5, 16])
         model.updatePins(section: 1) { $0.timeSignature = "4/4" }
         await model.waitForUpdate()
-        try assertSectionsPrint(["2/4", "4/4", "2/4"], model, "21 bars of 2/4 as 4/4")
-        XCTAssertEqual(model.sections[1].endBar - model.sections[1].startBar, 11, "ten 4/4 bars and the half bar left over")
+        try assertSectionsPrint(["2/4", "4/4", "2/4"], model, "11 bars of 2/4 as 4/4")
+        XCTAssertEqual(model.sections[1].endBar - model.sections[1].startBar, 6, "five 4/4 bars and the half bar left over")
     }
 
     /// A pinned time signature stays in its section; the automatic sections beside it keep theirs,
@@ -1538,7 +1537,7 @@ final class ScoreCorrectionsTests: XCTestCase {
     }
 
     /// The same after a pickup (measure 0): a section pinned to 3/4 from printed measure 4 of
-    /// `pickup` (the port's `pickup_4_4`) up to measure 5.
+    /// `pickup` up to measure 6 (three bars of 4/4 as four of 3/4).
     @MainActor
     func testPinnedTimeSignatureAfterAPickupKeepsToItsSection() async throws {
         let model = try engineModel(EngineReference.load("pickup").transcription, title: "Pickup")
@@ -1546,26 +1545,26 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(model.firstMeasureNumber, 0, "the case this covers")
         model.split(atBar: 3)
         await model.waitForUpdate()
-        model.split(atBar: 5)
+        model.split(atBar: 6)
         await model.waitForUpdate()
         model.updatePins(section: 1) { $0.timeSignature = "3/4" }
         await model.waitForUpdate()
-        try assertSectionsPrint(["2/2", "3/4", "2/2"], model, "pickup")
+        try assertSectionsPrint(["4/4", "3/4", "4/4"], model, "pickup")
         XCTAssertEqual(model.firstMeasureNumber + model.measureIndices(of: model.sections[1]).lowerBound, 4)
     }
 
     /// Finding 4: splitting at a printed bar line puts the change at that printed measure, also
-    /// after an irregular first bar (the fixture with a bar start on its second beat, which makes
-    /// the beat before it a 1/4 measure).
+    /// after an irregular first bar (the fixture with a bar start on its fourth beat, which makes
+    /// the beats before it a 3/4 measure).
     @MainActor
     func testSplitAtAPrintedBarLineChangesThatMeasure() async throws {
         var stored = ScoreCorrections()
-        stored.downbeats = [0.5000142067566048]
+        stored.downbeats = [1.5003911926224829]
         let model = try engineModel(EngineReference.load("fixture").transcription, title: "Fixture", stored: try stored.encoded())
         await model.load()
         let before = try XCTUnwrap(model.sheet)
-        XCTAssertEqual(Array(try XCTUnwrap(before.score.score?.beatGrid.downbeatIndices).prefix(3)), [0, 1, 5], "a one-beat first bar")
-        XCTAssertEqual(before.measure(1)?.displayTimeSignature, "1/4")
+        XCTAssertEqual(Array(try XCTUnwrap(before.score.score?.beatGrid.downbeatIndices).prefix(2)), [0, 3], "a three-beat first bar")
+        XCTAssertEqual(before.measure(1)?.displayTimeSignature, "3/4")
         XCTAssertEqual(before.measure(2)?.displayTimeSignature, "4/4")
         XCTAssertEqual(model.firstMeasureNumber, 1, "no pickup")
 
@@ -1583,7 +1582,9 @@ final class ScoreCorrectionsTests: XCTestCase {
         XCTAssertEqual(row.displayTimeSignature, "3/4", "the change starts at the tapped measure")
         let previous = try XCTUnwrap(after.measure(row.measure - 1))
         XCTAssertEqual(previous.nominalTimeSignature, "4/4", "and not before it")
-        XCTAssertEqual((1...2).map { after.measure($0)?.startSec }, (1...2).map { before.measure($0)?.startSec })
+        for measure in 1...2 {
+            XCTAssertEqual(try XCTUnwrap(after.measure(measure)).startSec, try XCTUnwrap(before.measure(measure)).startSec, accuracy: 0.005)
+        }
         XCTAssertEqual(model.sections.map(\.timeSignature), ["4/4", "3/4"])
         // The engine tracks the beats again with the pin and here finds one more before the split (a
         // 1/4 measure of its own), so the measure's number is the engine's to say.

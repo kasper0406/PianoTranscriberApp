@@ -44,11 +44,11 @@
         <direction-type>
           <metronome>
             <beat-unit>quarter</beat-unit>
-            <per-minute>95</per-minute>
+            <per-minute>96</per-minute>
           </metronome>
         </direction-type>
         <staff>1</staff>
-        <sound tempo="95.38" />
+        <sound tempo="96.37" />
       </direction>
       <direction placement="below">
         <direction-type>
@@ -1180,7 +1180,7 @@
           </metronome>
         </direction-type>
         <staff>1</staff>
-        <sound tempo="136.74" />
+        <sound tempo="136.75" />
       </direction>
       <note>
         <pitch>

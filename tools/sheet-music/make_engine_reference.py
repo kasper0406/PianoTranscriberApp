@@ -2,7 +2,7 @@
 """Reference outputs of midi-to-score's own pipeline for the app's engine tests.
 
 For every case directory under the fixtures folder that has an `input.json`, runs upstream's
-`score_piece_m2` the way `score_midi.py` does (the v1.0.0 Rust `score-engine` session driven by
+`score_piece_m2` the way `score_midi.py` does (the v2.0.0 Rust `score-engine` session driven by
 the JAX FP32 networks from the release checkpoints, the long beat tracker and BeatMetre on, `topk_rerank=1`, silence
 trimming on) with the case's notes, pedals, offset semantics, title, composer and user locks, and
 writes upstream's MusicXML with `scorer.musicxml.export_musicxml`:
@@ -29,7 +29,7 @@ engine exactly as upstream's own pipeline passes them.
 "locks": [{"kind", "time_sec", "end_time_sec", "value"}]} (pedals and locks optional; lock kinds
 as upstream's `UserOverrideLock`: downbeat, beat, grouping, tempo_scale, written_ts).
 
-Usage (from a v1.0.0 checkout with `scorer._native` built, JAX on the CPU):
+Usage (from a v2.0.0 checkout with `scorer._native` built, JAX on the CPU):
   JAX_PLATFORMS=cpu python make_engine_reference.py <midi-to-score dir> <checkpoints dir> <fixtures dir>
 """
 import hashlib
@@ -47,7 +47,6 @@ from scorer.m2.beat_metre_nnx import load_beat_metre_checkpoint  # noqa: E402
 from scorer.m2.beatgrid_v2 import UserOverrideLock  # noqa: E402
 from scorer.m2.vocab import PULSE_GROUPING_NAMES, WRITTEN_TS_NAMES, compatible_written_ts_ids  # noqa: E402
 from scorer.m2.model1_long_nnx import load_model1_long_checkpoint  # noqa: E402
-from scorer.m2.train_model1 import load_model1_checkpoint  # noqa: E402
 from scorer.m2.train_model2 import load_model2_checkpoint  # noqa: E402
 from scorer.musicxml import export_musicxml  # noqa: E402
 from scorer.repeats import RepeatConfig  # noqa: E402
@@ -62,7 +61,6 @@ APP_CONFIG = Path(__file__).resolve().parents[2] / "PianoTranscriber/Resources/M
 # dict always says x for the beat positions BeatMetre calls x_beats).
 EVENT_INPUTS = {"ev_feats": "ev_feats", "ev_times": "ev_times", "ev_mask": "ev_mask"}
 INPUT_NAMES = {
-    "model1": {"x": "x", "valid_mask": "valid_mask", "x_global": "x_global", "global_mask": "global_mask", **EVENT_INPUTS},
     "model1_long": {"x": "x", "valid_mask": "valid_mask", **EVENT_INPUTS},
     "beat_metre": {"x": "x_beats", "valid_mask": "valid_mask"},
     "model2_pass1": {"x": "x", "valid_mask": "valid_mask"},
@@ -123,7 +121,6 @@ def provenance():
 
 
 def main():
-    m1, m1x = load_model1_checkpoint(CKPT / "model1_beat_tracker.pkl")
     m1l, m1lx = load_model1_long_checkpoint(CKPT / "model1_long_beat_tracker.pkl")
     m2, m2x = load_model2_checkpoint(CKPT / "model2_note_refiner.pkl")
     bm, bmx = load_beat_metre_checkpoint(CKPT / "beat_metre_transformer.pkl")
@@ -165,10 +162,11 @@ def main():
         eval_m2._run_native_session_with_jax = lambda sess, **kw: original(Recorder(sess, rows), **kw)
         try:
             result, _ = eval_m2.score_piece_m2(
-                notes, pedals, model1=m1, model1_extra=m1x, model1_long=m1l, model1_long_extra=m1lx, model2=m2, model2_extra=m2x,
+                notes, pedals, model1_long=m1l, model1_long_extra=m1lx, model2=m2, model2_extra=m2x,
                 beat_metre_model=bm, beat_metre_extra=bmx, topk_rerank=1,
                 offset_semantics=1.0 if sustain else 0.0, locks=locks,
-                title=spec["title"], composer=spec.get("composer", ""), use_rust=True)
+                title=spec["title"], composer=spec.get("composer", ""), use_rust=True,
+                require_native_session=True, runtime_version="v2.0.0")
         finally:
             eval_m2._run_native_session_with_jax = original
 

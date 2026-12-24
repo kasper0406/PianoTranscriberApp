@@ -28,8 +28,10 @@
  * 4 added `PE_EVENT_ALL_NOTES_OFF`, `PE_EVENT_ALL_SOUND_OFF`,
  * `pe_timed_event_t`, and `pe_render_events` for unified host/engine event
  * scheduling across 44.1 / 48 / 96 kHz.
+ * 5 added `pe_latency_frames`; at a host rate other than 48 kHz a timed event
+ * now lands behind its timestamp by that constant.
  */
-#define PE_ABI_VERSION 4
+#define PE_ABI_VERSION 5
 
 /**
  * The engine's own sample rate, in Hz. A host running at exactly this rate
@@ -225,7 +227,8 @@ typedef struct pe_event_t {
      */
     uint32_t vel;
     /**
-     * Pedal position, 0.0..=1.0. Ignored by the key events.
+     * Pedal position (`0.0..=1.0`) or output level in dB for
+     * `PE_EVENT_OUTPUT_LEVEL`. Ignored by key and panic events.
      */
     float value;
 } pe_event_t;
@@ -264,9 +267,9 @@ uint32_t pe_abi_version(void);
  *
  * The engine starts on the built-in default preset — a complete, shippable
  * instrument — so a host that never calls `pe_load_preset_toml` still makes
- * a piano. `max_frames` sizes the resampler's chunk: a host that renders
- * exactly that many frames gets one resampler call per render. Rendering more
- * than `max_frames` in one call is still correct and still allocation-free.
+ * a piano. `max_frames` is checked and handed back by `pe_max_frames`, and
+ * sizes nothing: any render length is correct and allocation-free, and gives
+ * the same stream.
  *
  * At exactly 48000 Hz the resampler is not built at all and the host's buffers
  * go straight to the engine.
@@ -363,9 +366,9 @@ const char *pe_last_error(const struct pe_engine *engine);
  * is pulled through the boundary sinc, which asks the engine for as many
  * frames as it needs.
  *
- * Allocation-free, lock-free, syscall-free. The first call on a thread sets
- * that thread's ARM flush-to-zero bit, which is why it must be the audio
- * thread that calls it.
+ * Allocation-free, lock-free, syscall-free. Denormals are flushed to zero for
+ * the length of the call, and the calling thread's own floating-point mode is
+ * restored before it returns.
  *
  * **Thread: audio.** Never call it concurrently with itself or with any
  * main-thread entry point.
@@ -385,12 +388,14 @@ void pe_render(struct pe_engine *engine,
  * resampler output chunk is pulled.
  *
  * At 48 kHz this applies events on the engine's exact 128-frame block grid
- * (`DECISIONS.md` 55), bit-identical to `Engine::process`. At non-48 kHz
- * rates (`44.1`, `96 kHz`, etc.) every event's `frame_offset` is mapped onto
- * the 48 kHz source timeline using exact rational arithmetic with causal
- * render-ahead compensation, preserving event separation without
- * resampler-chunk collapse and starting offset-zero events immediately on a
- * fresh engine.
+ * (`DECISIONS.md` 55), bit-identical to `Engine::process`. At any other rate
+ * every event sounds `pe_latency_frames` after its `frame_offset`, on the same
+ * 128-frame engine grid. That delay is constant from the first frame of a
+ * stream and does not depend on how the host cuts its buffers.
+ * `PE_EVENT_ALL_OFF` and `PE_EVENT_ALL_SOUND_OFF` are not delayed: they apply
+ * what is still waiting and silence the output at their own offset, at every
+ * rate. A `PE_EVENT_OUTPUT_LEVEL` at the first frame of a stream is the level it
+ * starts at.
  *
  * `events` may be null when `event_count == 0`. Allocation-free, lock-free,
  * syscall-free.
@@ -412,8 +417,10 @@ void pe_render_events(struct pe_engine *engine,
                       size_t event_count);
 
 /**
- * Applies an event immediately, at the start of the next block the engine
- * renders.
+ * Applies an event at the start of the next render: the same as a
+ * `pe_render_events` event at offset 0 of it. At 48 kHz that is the next block
+ * the engine renders; at any other rate it is `pe_latency_frames` later, except
+ * that `PE_EVENT_ALL_OFF` and `PE_EVENT_ALL_SOUND_OFF` silence at once.
  *
  * This is the plugin path: a host hands an AUv3 its MIDI on the audio thread,
  * in the render block's event list, so the events for a block are applied
@@ -459,8 +466,11 @@ void pe_set_pedals_silent(struct pe_engine *engine,
  * one the engine understands; never blocks, never allocates.
  *
  * This is the standalone app's path: CoreMIDI callbacks and the UI post here,
- * and the audio thread drains the queue before every block it renders. A
- * plugin has no use for it — see `pe_event`.
+ * and the audio thread drains the queue before every block it renders. An
+ * event therefore acts at the engine's next block at every rate, without
+ * `pe_latency_frames`, and off 48 kHz it overtakes a `pe_event` or
+ * `pe_render_events` event still waiting for its frame: play one handle through
+ * one path or the other. A plugin has no use for it — see `pe_event`.
  *
  * **Thread: any one thread.** The queue is single-producer: two threads
  * posting at once is undefined. Serialise them, or give each its own engine.
@@ -497,10 +507,10 @@ bool pe_post_event(struct pe_engine *engine, struct pe_event_t event);
  * synthesizes; audio synthesized before that still comes out first, at the
  * gain it was made with. That is up to 127 engine frames when the host renders
  * in other than whole 128-frame blocks, and at a rate other than 48 kHz also
- * the resampler's buffered output (up to `max_frames` host frames) and its
- * filter delay. So a change reaches the host's output within about one
- * `max_frames` buffer plus the 20 ms ramp, not on the frame it was set; an
- * all-off through the queue likewise takes effect at the engine's next block,
+ * the resampler's buffered output (up to 16 host frames) and its filter's
+ * look-ahead (2.7 ms). It does not wait for `pe_latency_frames`: off 48 kHz it
+ * acts ahead of a `PE_EVENT_OUTPUT_LEVEL` still waiting, which then replaces it.
+ * An all-off through the queue likewise takes effect at the engine's next block,
  * after any audio already synthesized, as it always has.
  *
  * The limiter bounds the engine's own 48 kHz samples by full scale. At any
@@ -570,6 +580,28 @@ size_t pe_save_state(struct pe_engine *engine, uint8_t *buf, size_t cap);
  * `engine` must be live.
  */
 double pe_host_sample_rate(const struct pe_engine *engine);
+
+/**
+ * Host frames from an event's timestamp to the sound it makes, for the host's
+ * latency compensation: 0 at 48000 Hz, 250 (5.7 ms) at 44100, 510 (5.3 ms) at
+ * 96000.
+ *
+ * Off 48 kHz the resampler has to have rendered past the host's position, so
+ * an event plays a constant time after its timestamp. The figure depends on
+ * the host rate alone: it holds from the first frame after `pe_create`,
+ * `pe_reset` or a preset load, for any buffer sizes, and never changes for one
+ * engine. As at 48 kHz, an onset is then quantised to the 128-frame engine
+ * block containing it, so it falls up to 2.7 ms *before* timestamp + latency.
+ * `pe_post_event` and `pe_set_output_level` do not wait for it.
+ *
+ * Added in ABI version 5.
+ *
+ * **Thread: any.**
+ *
+ * # Safety
+ * `engine` must be live.
+ */
+uint32_t pe_latency_frames(const struct pe_engine *engine);
 
 /**
  * Whether the boundary resampler is bypassed — true exactly when the host runs

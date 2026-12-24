@@ -75,94 +75,18 @@
 }
 },
 {
-"model": "model1",
-"contract_key": "model1_beat_tracker",
-"inputs": {
-"x": "207f41e7bb0e9675a404a9edc918fc521caaae4f9545d833f3e7955716fc9a10",
-"valid_mask": "74f55de759afe21f548d6d853bd4df01e28489ed2b8dfb6febf732ed0a31c049",
-"x_global": "921511921d9a17adc6c2a99fa918b7a492500d537f7ab4763957c13fa4e1cdb5",
-"global_mask": "e3c88d2643b97245c6dd373bc60dfedcdc589ab86fe168bcad9311d5f293b28b",
-"ev_feats": "8dc20e8ba126bde4f41e3f4b05d035e518810f7aaf19b849a68cd04b671970f2",
-"ev_times": "f0bcadd1495f49a2c44663c0304ac6799e7718575fe6c5294804d7871d6b099b",
-"ev_mask": "9b3a66b52c726276831fa19eb3fb4393d37780afbb720871ab7839a2f538de0f"
-},
-"outputs": {
-"event_logits": {
-"shape": [
-1536,
-3
-],
-"offset": 235008,
-"count": 4608
-},
-"grouping_logits": {
-"shape": [
-768,
-10
-],
-"offset": 239616,
-"count": 7680
-},
-"ibi_logits": {
-"shape": [
-1536,
-55
-],
-"offset": 247296,
-"count": 84480
-},
-"phase_sc": {
-"shape": [
-1536,
-2
-],
-"offset": 331776,
-"count": 3072
-},
-"subbeat_logits": {
-"shape": [
-1536
-],
-"offset": 334848,
-"count": 1536
-},
-"subframe": {
-"shape": [
-1536
-],
-"offset": 336384,
-"count": 1536
-},
-"ts_change_logits": {
-"shape": [
-768
-],
-"offset": 337920,
-"count": 768
-},
-"written_ts_logits": {
-"shape": [
-768,
-18
-],
-"offset": 338688,
-"count": 13824
-}
-}
-},
-{
 "model": "beat_metre",
 "contract_key": "beat_metre_transformer",
 "inputs": {
-"x_beats": "2eb79d880aad34477245b4461b205228220beefbf207fdf6c5c5ebd12f9acc69",
-"valid_mask": "552116c0b4615dd1d1bcf6c0c7982464f63501945292e71703c74b60c63a728b"
+"x_beats": "8272619aecf183cfa762a2aa5ccac44cfed6f77a94ecc14a15a0a64bd9d6a664",
+"valid_mask": "43c5b4ab56bdb29128a02d384ccb0f13dec33b411b05584c239d119e285033fe"
 },
 "outputs": {
 "downbeat_logits": {
 "shape": [
 1024
 ],
-"offset": 352512,
+"offset": 235008,
 "count": 1024
 },
 "grouping_logits": {
@@ -170,7 +94,7 @@
 1024,
 10
 ],
-"offset": 353536,
+"offset": 236032,
 "count": 10240
 },
 "octave_logits": {
@@ -178,15 +102,23 @@
 1024,
 3
 ],
-"offset": 363776,
+"offset": 246272,
 "count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 249344,
+"count": 8192
 },
 "written_ts_logits": {
 "shape": [
 1024,
 18
 ],
-"offset": 366848,
+"offset": 257536,
 "count": 18432
 }
 }
@@ -195,15 +127,15 @@
 "model": "beat_metre",
 "contract_key": "beat_metre_transformer",
 "inputs": {
-"x_beats": "3dcc9fd8175aa7bd17f23b29541ece41f9627be4adf829967b3653be8ae96d66",
-"valid_mask": "552116c0b4615dd1d1bcf6c0c7982464f63501945292e71703c74b60c63a728b"
+"x_beats": "0357902ce970a452aab97aefc6f15a0561c033ee578b0573a903a3c428d869b6",
+"valid_mask": "43c5b4ab56bdb29128a02d384ccb0f13dec33b411b05584c239d119e285033fe"
 },
 "outputs": {
 "downbeat_logits": {
 "shape": [
 1024
 ],
-"offset": 385280,
+"offset": 275968,
 "count": 1024
 },
 "grouping_logits": {
@@ -211,7 +143,7 @@
 1024,
 10
 ],
-"offset": 386304,
+"offset": 276992,
 "count": 10240
 },
 "octave_logits": {
@@ -219,15 +151,23 @@
 1024,
 3
 ],
-"offset": 396544,
+"offset": 287232,
 "count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 290304,
+"count": 8192
 },
 "written_ts_logits": {
 "shape": [
 1024,
 18
 ],
-"offset": 399616,
+"offset": 298496,
 "count": 18432
 }
 }
@@ -236,7 +176,7 @@
 "model": "model2_pass1",
 "contract_key": "model2_pass1",
 "inputs": {
-"x": "540ed4812140a8875e1dd10b71ad1ceb79f2192cf93dbd4e228ce519cbc0ec76",
+"x": "1e8cf220c92a0743d11d58a3db1187a66450d8adb5769725efb3fc4f2344f0a1",
 "valid_mask": "bf79cecce0790bb767cc54af73461a0ca175c0dd53389cc44901263595aa512b"
 },
 "outputs": {
@@ -245,14 +185,14 @@
 512,
 29
 ],
-"offset": 418048,
+"offset": 316928,
 "count": 14848
 },
 "scale_logits": {
 "shape": [
 3
 ],
-"offset": 432896,
+"offset": 331776,
 "count": 3
 },
 "staff_logits": {
@@ -260,7 +200,7 @@
 512,
 2
 ],
-"offset": 432899,
+"offset": 331779,
 "count": 1024
 }
 }
@@ -269,23 +209,16 @@
 "model": "model2_pass2",
 "contract_key": "model2_pass2",
 "inputs": {
-"x": "4312b61e353c5159abaad4e0665c32d56a82b9b591466ca9158c987e5e142bba",
+"x": "06165a5802141590a70a2156be17bd8ea84a73274b1d842528b465995b89ca2c",
 "valid_mask": "bf79cecce0790bb767cc54af73461a0ca175c0dd53389cc44901263595aa512b"
 },
 "outputs": {
-"duration_log_q": {
-"shape": [
-512
-],
-"offset": 433923,
-"count": 512
-},
 "duration_logits": {
 "shape": [
 512,
 25
 ],
-"offset": 434435,
+"offset": 332803,
 "count": 12800
 },
 "ottava_logits": {
@@ -293,23 +226,15 @@
 512,
 3
 ],
-"offset": 447235,
+"offset": 345603,
 "count": 1536
-},
-"spelling_logits": {
-"shape": [
-512,
-7
-],
-"offset": 448771,
-"count": 3584
 },
 "voice_logits": {
 "shape": [
 512,
 514
 ],
-"offset": 452355,
+"offset": 347139,
 "count": 263168
 }
 }

@@ -23,7 +23,7 @@
 //    audio-thread calls. The render block is Objective-C (`AudioRenderShim.m`): it calls
 //    `pt_piano_render` below with one raw pointer (`RenderState`), which touches no Swift object:
 //    no allocation, no reference counting, no lock, no logging.
-//  - The render block hands a buffer's MIDI to `pe_render_events` with frame offsets (ABI 4).
+//  - The render block hands a buffer's MIDI to `pe_render_events` with frame offsets.
 //    The engine applies events at the starts of its 128-frame blocks; the render block tracks
 //    where that grid falls and moves each event to the next block start, so an event takes
 //    effect at most 2.7 ms after its frame and the output does not depend on the buffer size.
@@ -265,21 +265,17 @@ struct PianoVoicing: Sendable, Equatable {
 
     /// What the app plays: the preset measured on a Yamaha C5 (Salamander Grand Piano, its
     /// `salamander-c5.toml`), whose upper partials last as a real piano's do, at piano-emulator
-    /// 9fb5fb4 (`build/engine-update-2/` has the measurements).
+    /// 46edca4.
     ///
-    /// The gain matches the integrated loudness (BS.1770) of the sampler the app played before.
-    /// At the engine's 0 dB (whose refitted salamander-c5 plays about 2 dB quieter than 3210a4e's),
-    /// eight transcriptions need +14.3 to +15.8 dB for that (median +15.5): Ballade +15.4, Hedwig
-    /// +15.5 and +15.5 (two transcriptions), Chopin's Nocturne +15.8, Clair de Lune +15.4 and +15.7
-    /// (two), La Campanella +15.5, and Rush E +14.3 (on the sampler it clipped 3,160 samples). At
-    /// +15 they play 0.3 to 0.8 LU below the sampler; the output bus limits Rush E, which would
-    /// peak at +7.8 dBFS, by up to 8.8 dB, La Campanella by up to 4.2 dB, the others by at most
-    /// 2.7 dB on at most 2 % of their frames.
+    /// The gain keeps the integrated loudness (BS.1770) the app has had since 2.0, which was
+    /// chosen 0.3 to 0.8 LU below the sampler played before that. Eight transcriptions play 0.61
+    /// to 0.82 LU louder on this engine and preset at 0 dB than on the last ones (9fb5fb4, at
+    /// +15 dB), median +0.78, so the gain is that much lower.
     ///
-    /// The built-in instrument (if the preset is missing or refused) plays the reference passage
-    /// 4.2 dB louder than this preset at 0 dB (-21.2 against -25.4 LUFS at +15 dB); its gain of
-    /// +10.8 dB brings it to the same loudness.
-    static let app = PianoVoicing(preset: bundledPreset(named: "salamander-c5"), gainDB: 15, builtInGainDB: 10.8)
+    /// Upstream now levels the built-in instrument (played if the preset is missing or refused)
+    /// with its presets: on the same pieces it is 0.9 LU quieter to 0.6 LU louder than this preset,
+    /// median 0.35 LU quieter.
+    static let app = PianoVoicing(preset: bundledPreset(named: "salamander-c5"), gainDB: 14.2, builtInGainDB: 14.5)
 
     /// The preset `name`.toml from the app's resources, if it is there.
     static func bundledPreset(named name: String) -> String? {
