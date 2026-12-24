@@ -65,7 +65,7 @@ struct EngineReference {
         var beats_sec: [Double]
     }
 
-    static let names = ["fixture", "fixture_kr", "fixture_locks", "fixture_twice", "half_notes", "modulation_kr", "opening_locks", "pickup", "volta"]
+    static let names = ["fixture", "fixture_kr", "fixture_locks", "fixture_twice", "half_notes", "modulation_kr", "opening_locks", "pickup", "tempo_repair", "volta"]
 
     let name: String
     let input: Input
@@ -234,6 +234,32 @@ final class ScoreEngineTests: XCTestCase {
     func testPickupMatchesUpstream() async throws { try await checkUpstreamParity("pickup") }
     func testOpeningBarStartAndPinMatchUpstream() async throws { try await checkUpstreamParity("opening_locks") }
     func testEndingsMatchUpstream() async throws { try await checkUpstreamParity("volta") }
+    /// Two minutes of eighths at 120 bpm: the engine compares beat grids with several rows of the
+    /// note refiner in one request, whatever batch size it was given.
+    func testTempoRepairMatchesUpstream() async throws { try await checkUpstreamParity("tempo_repair") }
+
+    /// A request of several rows is run a row at a time, without the copies that fill it up.
+    func testABatchIsRunRowByRow() throws {
+        final class Doubler: ScoreModelRunner, @unchecked Sendable {
+            var inputs: [[ScoreTensor]] = []
+            func run(_ request: ScoreModelRequest) throws -> [ScoreTensor] {
+                inputs.append(request.inputs)
+                let x = request.inputs[0]
+                return [ScoreTensor(name: "y", shape: [1, 2], values: x.values.map { $0 * 2 }),
+                        ScoreTensor(name: "z", shape: [1], values: [x.values[0]])]
+            }
+        }
+        let runner = Doubler()
+        let outputs = try runner.runRows(of: ScoreModelRequest(model: .noteRefinerPass1, inputs: [
+            ScoreTensor(name: "x", shape: [4, 2], values: [1, 2, 3, 4, 5, 6, 5, 6]),
+            ScoreTensor(name: "valid_mask", shape: [4, 1], values: [1, 0, 1, 1]),
+        ]))
+        XCTAssertEqual(outputs, [ScoreTensor(name: "y", shape: [4, 2], values: [2, 4, 6, 8, 10, 12, 10, 12]),
+                                 ScoreTensor(name: "z", shape: [4], values: [1, 3, 5, 5])])
+        XCTAssertEqual(runner.inputs.count, 3)
+        XCTAssertEqual(runner.inputs[1], [ScoreTensor(name: "x", shape: [1, 2], values: [3, 4]),
+                                          ScoreTensor(name: "valid_mask", shape: [1, 1], values: [0])])
+    }
 
     private func checkUpstreamParity(_ name: String) async throws {
         let reference = try EngineReference.load(name)
