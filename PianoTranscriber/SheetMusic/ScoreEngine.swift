@@ -6,7 +6,7 @@
 //  `model_utils/ScoreFFI.xcframework` with its header `model_utils/Headers/midi_to_score.h`),
 //  driven from Swift. The engine does all of the scoring (features, beat tracking, bars, metre,
 //  notes, voices, keys, spelling, clefs, dynamics, octave lines, rolled chords, repeats,
-//  simplification, MusicXML); it asks the host to run its five networks and hands back MusicXML
+//  simplification, MusicXML); it asks the host to run its four networks and hands back MusicXML
 //  and a score JSON. This file only moves data across the C ABI: the session loop
 //  (`next → run the network → submit`), the networks on Core ML, ownership of the engine's
 //  handles, and Decodable views of the JSON fields the app reads.
@@ -40,21 +40,18 @@ struct ScoreEngineError: Error, Equatable, CustomStringConvertible {
 
 // MARK: - Inputs
 
-/// The engine's five networks (`MTS_ModelKind`).
+/// The engine's networks (`MTS_ModelKind`) that the bundled configuration uses. Kind 1, the half-minute
+/// beat tracker, is not among them: since v1.1.0 the long beat tracker works alone.
 enum ScoreModelKind: UInt32, Sendable, CaseIterable {
-    /// Follows the beat in windows of about 30 s.
-    case beatTracker = 1
     case beatMetre = 2
     case noteRefinerPass1 = 3
     case noteRefinerPass2 = 4
-    /// Follows the beat over up to about 7 minutes at once; blended with `beatTracker`. One Core ML
-    /// package with a function for each input length (`ScoreModelRequest.function`).
+    /// Follows the beat over up to about 7 minutes at once. One Core ML package with a function for each input length (`ScoreModelRequest.function`).
     case beatTrackerLong = 5
 
     /// The bundled Core ML model (`convert_coreml.py`'s names, as `runtime_config.json` gives them).
     var coreMLName: String {
         switch self {
-        case .beatTracker: "MidiToScore_BeatTracker"
         case .beatTrackerLong: "MidiToScore_BeatTrackerLong"
         case .beatMetre: "MidiToScore_BeatMetre"
         case .noteRefinerPass1: "MidiToScore_NoteRefinerPass1"
@@ -86,7 +83,47 @@ struct ScoreModelRequest: Sendable {
 
 /// Runs one of the engine's networks and returns its named outputs.
 protocol ScoreModelRunner: AnyObject, Sendable {
+    /// Runs one row: every input's batch dimension is 1, as the bundled models take.
     func run(_ request: ScoreModelRequest) throws -> [ScoreTensor]
+}
+
+extension ScoreModelRunner {
+    /// Answers a request of any batch size, one row at a time. The session is asked for batches of
+    /// 1, but where the engine compares beat grids with the note refiner (its tempo repair) it sends
+    /// 2, 4 or a multiple of 8 rows whatever the options say, filled up with copies of the last one.
+    /// A row equal to the one before it is not run again.
+    func runRows(of request: ScoreModelRequest) throws -> [ScoreTensor] {
+        guard let rows = request.inputs.first?.shape.first, rows != 1 else { return try run(request) }
+        guard rows > 0, request.inputs.allSatisfy({ $0.shape.first == rows && $0.values.count.isMultiple(of: rows) }) else {
+            throw SheetMusicError.predictionFailed("the inputs have different batch sizes")
+        }
+        var outputs: [ScoreTensor] = []
+        var previous: (inputs: [ScoreTensor], outputs: [ScoreTensor])?
+        for row in 0..<rows {
+            try Task.checkCancellation()
+            let inputs = request.inputs.map { tensor in
+                let count = tensor.values.count / rows
+                return ScoreTensor(name: tensor.name, shape: [1] + tensor.shape.dropFirst(),
+                                   values: Array(tensor.values[(row * count)..<((row + 1) * count)]))
+            }
+            let result: [ScoreTensor]
+            if let previous, previous.inputs == inputs {
+                result = previous.outputs
+            } else {
+                result = try run(ScoreModelRequest(model: request.model, function: request.function, inputs: inputs))
+            }
+            previous = (inputs, result)
+            if row == 0 {
+                outputs = result.map { ScoreTensor(name: $0.name, shape: [rows] + $0.shape.dropFirst(), values: $0.values) }
+            } else {
+                guard result.map(\.name) == outputs.map(\.name) else {
+                    throw SheetMusicError.predictionFailed("the outputs differ between rows")
+                }
+                for i in outputs.indices { outputs[i].values += result[i].values }
+            }
+        }
+        return outputs
+    }
 }
 
 /// A note as the engine takes it: recording seconds, MIDI pitch and velocity.
@@ -139,7 +176,7 @@ struct EngineLock: Sendable, Equatable, Codable {
 }
 
 /// Session options the app sets (`MTS_SessionOptions`; everything else stays upstream's default
-/// except the batch sizes, 1 as the bundled models take).
+/// except the batch sizes, 1 as the bundled models take; see `ScoreModelRunner.runRows(of:)`).
 struct EngineOptions: Sendable, Equatable {
     /// 1 for sustain-extended note lengths, 0 for key releases (upstream's `--sustain-extended`).
     var offsetSemantics: Double
@@ -207,7 +244,7 @@ final class ScoreEngineCore: @unchecked Sendable {
             case UInt32(MTS_ACTION_RUN_MODEL.rawValue):
                 guard let request else { continue }
                 onRequest(request.model.model)
-                let outputs = try runner.run(request.model)
+                let outputs = try runner.runRows(of: request.model)
                 // A prediction can take a while: don't let the engine go on with work nobody wants.
                 try stopIfCancelled()
                 try Self.submit(outputs, requestID: request.id, session: session)

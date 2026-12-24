@@ -90,7 +90,7 @@ final class RollBarsTests: XCTestCase {
             case "pickup":
                 XCTAssertEqual(bars.bars.first?.number, 0, "a pickup is measure 0")
                 XCTAssertEqual(bars.bars.first?.end, sheet.gridDownbeats.first, "up to the grid's first bar line")
-                XCTAssertEqual(bars.bars.first?.beats, [], "a quarter note in 2/2: no beat falls in it")
+                XCTAssertEqual(bars.bars.first?.beats, sheet.score.score.map { Array($0.beatGrid.beatsSec.prefix(2)) }, "two beats")
             case "fixture_locks":
                 // Pinned 3/4 with a halved beat from 10 s: the bars follow the corrected grid.
                 XCTAssertEqual(bars.bars.first?.timeSignatureLabel, "3/4")
@@ -111,9 +111,6 @@ final class RollBarsTests: XCTestCase {
             try Self.checkBarsArePrintedMeasures(sheet, name)
             let bars = sheet.bars
             switch name {
-            case "pickup_4_4":
-                XCTAssertEqual(bars.bars.first?.number, 0, "a pickup is measure 0")
-                XCTAssertEqual(bars.bars.first?.end, sheet.gridDownbeats.first, "up to the grid's first bar line")
             case "lead_in_4_4":
                 XCTAssertEqual(bars.bars.first(where: { $0.number == 1 })?.start, sheet.gridDownbeats.first)
             case "jig_6_8":

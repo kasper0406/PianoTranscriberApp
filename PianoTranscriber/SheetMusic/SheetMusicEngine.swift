@@ -65,7 +65,7 @@ enum SheetMusicProgress: Equatable, Sendable {
 
     init(_ model: ScoreModelKind) {
         switch model {
-        case .beatTracker, .beatTrackerLong: self = .findingBeats
+        case .beatTrackerLong: self = .findingBeats
         case .beatMetre: self = .placingBars
         case .noteRefinerPass1, .noteRefinerPass2: self = .placingNotes
         }

@@ -1,13 +1,12 @@
 {
- "app_runtime_config_sha256": "230e14e07efd47008eaec47d56ebcac7c7a3d9782e31ba6d3186277eb40ca569",
+ "app_runtime_config_sha256": "05db5cba3b67be38b21373d608db894be7b1faf1ac9f5b62d1f9bd933d168ef1",
  "batch_sizes": 1,
  "checkpoints_sha256": {
-  "beat_metre_transformer.pkl": "6eab6412c20edd1b06f1439c5b2e0f2ae315615d52f2b8787bb070e5db147c02",
-  "model1_beat_tracker.pkl": "9b67fe5330ffae6d87beb01ab382e513ba4a637f874810a274583385973747c8",
-  "model1_long_beat_tracker.pkl": "76d57d0c929fe60c9fdd96b357c67940996c628dd316a1866f165fe2ca2114ef",
-  "model2_note_refiner.pkl": "181b2bc2b3656e90841a85ff15f6b16c9af21de75c3f10b8938937642a4d5b77"
+  "beat_metre_transformer.pkl": "54f980c648b604f52dda993d748eae9d5a3f0dfa78f42ece0d358300c8d7debb",
+  "model1_long_beat_tracker.pkl": "954d35d7451a63cef4e86fd97c4362112bd80aea8de216df1938a7a3a474643d",
+  "model2_note_refiner.pkl": "07fdded3d7e277fe0996b3e1f8414e909833103f3e9faa47eba02de750a9b50b"
  },
  "jax_platform": "cpu",
- "upstream_commit": "4c025f776cd835b1ef928bec7e4f22fda962a5b2",
+ "upstream_commit": "2908e9a7f9bfc0e5cbf774c98d79fcf298660f9b",
  "upstream_tracked_changes": false
 }

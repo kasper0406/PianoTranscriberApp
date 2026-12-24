@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "engine_abi": 1,
-  "model_bundle_id": "v1.0.0",
+  "model_bundle_id": "v2.0.0",
   "feature_schema": {
     "model1_input_dim": 290,
     "model1_global_dim": 70,
@@ -26,6 +26,7 @@
         "downbeat_logits",
         "grouping_logits",
         "octave_logits",
+        "phase_logits",
         "written_ts_logits"
       ],
       "input_shapes": {
@@ -58,6 +59,11 @@
           1,
           1024,
           18
+        ],
+        "phase_logits": [
+          1,
+          1024,
+          8
         ]
       },
       "dtypes": {
@@ -66,6 +72,7 @@
         "downbeat_logits": "float32",
         "grouping_logits": "float32",
         "octave_logits": "float32",
+        "phase_logits": "float32",
         "written_ts_logits": "float32"
       },
       "member_names": [
@@ -74,124 +81,6 @@
         "bm_v7_rich"
       ],
       "checkpoint_step": null
-    },
-    "model1_beat_tracker": {
-      "file": "model1_beat_tracker.mlir",
-      "mlir_file": "model1_beat_tracker.mlir",
-      "coreml_package": "MidiToScore_BeatTracker.mlpackage",
-      "compute_precision": "fp16",
-      "input_names": [
-        "x",
-        "valid_mask",
-        "x_global",
-        "global_mask",
-        "ev_feats",
-        "ev_times",
-        "ev_mask"
-      ],
-      "output_names": [
-        "event_logits",
-        "grouping_logits",
-        "ibi_logits",
-        "phase_sc",
-        "subbeat_logits",
-        "subframe",
-        "ts_change_logits",
-        "written_ts_logits"
-      ],
-      "input_shapes": {
-        "x": [
-          1,
-          1536,
-          290
-        ],
-        "valid_mask": [
-          1,
-          1536
-        ],
-        "x_global": [
-          1,
-          192,
-          70
-        ],
-        "global_mask": [
-          1,
-          192
-        ],
-        "ev_feats": [
-          1,
-          512,
-          48
-        ],
-        "ev_times": [
-          1,
-          512
-        ],
-        "ev_mask": [
-          1,
-          512
-        ]
-      },
-      "output_shapes": {
-        "event_logits": [
-          1,
-          1536,
-          3
-        ],
-        "grouping_logits": [
-          1,
-          768,
-          10
-        ],
-        "ibi_logits": [
-          1,
-          1536,
-          55
-        ],
-        "phase_sc": [
-          1,
-          1536,
-          2
-        ],
-        "subbeat_logits": [
-          1,
-          1536
-        ],
-        "subframe": [
-          1,
-          1536
-        ],
-        "ts_change_logits": [
-          1,
-          768
-        ],
-        "written_ts_logits": [
-          1,
-          768,
-          18
-        ]
-      },
-      "dtypes": {
-        "x": "float32",
-        "valid_mask": "float32",
-        "x_global": "float32",
-        "global_mask": "float32",
-        "ev_feats": "float32",
-        "ev_times": "float32",
-        "ev_mask": "float32",
-        "event_logits": "float32",
-        "grouping_logits": "float32",
-        "ibi_logits": "float32",
-        "phase_sc": "float32",
-        "subbeat_logits": "float32",
-        "subframe": "float32",
-        "ts_change_logits": "float32",
-        "written_ts_logits": "float32"
-      },
-      "frame_rate_hz": 50.0,
-      "frame_hop_sec": 0.02,
-      "stride": 2,
-      "checkpoint_step": 15000
     },
     "model1_long_beat_tracker:L": {
       "file": "model1_long_L.mlir",
@@ -294,7 +183,7 @@
         "written_ts_logits": "float32"
       },
       "rope_extrap": "yarn",
-      "checkpoint_step": 8000
+      "checkpoint_step": 2000
     },
     "model1_long_beat_tracker:M": {
       "file": "model1_long_M.mlir",
@@ -397,7 +286,7 @@
         "written_ts_logits": "float32"
       },
       "rope_extrap": "yarn",
-      "checkpoint_step": 8000
+      "checkpoint_step": 2000
     },
     "model1_long_beat_tracker:S": {
       "file": "model1_long_S.mlir",
@@ -500,7 +389,7 @@
         "written_ts_logits": "float32"
       },
       "rope_extrap": "yarn",
-      "checkpoint_step": 8000
+      "checkpoint_step": 2000
     },
     "model1_long_beat_tracker:XS": {
       "file": "model1_long_XS.mlir",
@@ -603,7 +492,7 @@
         "written_ts_logits": "float32"
       },
       "rope_extrap": "yarn",
-      "checkpoint_step": 8000
+      "checkpoint_step": 2000
     },
     "model2_pass1": {
       "file": "model2_pass1.mlir",
@@ -665,10 +554,8 @@
         "valid_mask"
       ],
       "output_names": [
-        "duration_log_q",
         "duration_logits",
         "ottava_logits",
-        "spelling_logits",
         "voice_logits"
       ],
       "input_shapes": {
@@ -683,19 +570,10 @@
         ]
       },
       "output_shapes": {
-        "duration_log_q": [
-          1,
-          512
-        ],
         "duration_logits": [
           1,
           512,
           25
-        ],
-        "spelling_logits": [
-          1,
-          512,
-          7
         ],
         "voice_logits": [
           1,
@@ -711,10 +589,8 @@
       "dtypes": {
         "x": "float32",
         "valid_mask": "float32",
-        "duration_log_q": "float32",
         "duration_logits": "float32",
         "ottava_logits": "float32",
-        "spelling_logits": "float32",
         "voice_logits": "float32"
       },
       "shared_encoder": false,
@@ -738,7 +614,7 @@
     },
     "prior_logit_offsets": {},
     "model1_long_enabled": true,
-    "long_blend_weight": 0.4,
+    "long_blend_weight": 0.0,
     "auto_slow_tail_prob_thresh": 0.4,
     "cluster_gap_sec": 0.03,
     "model1_long_buckets": [
@@ -773,11 +649,13 @@
     ]
   },
   "beat_metre": {
-    "nom1_blend_weight": 0.35
+    "nom1_blend_weight": 0.35,
+    "downbeat_logit_bias": 0.0,
+    "downbeat_logit_temp": 1.0
   },
   "reconciler": {
-    "max_candidates_per_5min": 2500,
-    "candidate_block_size": 4,
+    "max_candidates_per_5min": 8000,
+    "candidate_block_size": 2,
     "beam_width": 32,
     "ibi_weight": 0.65,
     "grouping_weight": 0.8,
@@ -800,10 +678,12 @@
     "missed_beat_weight": 0.5,
     "anchor_tempo": true,
     "anchor_max_drift_bins": 1,
-    "anchor_barline_drift_bins": 2
+    "anchor_barline_drift_bins": 2,
+    "enable_dn_level_selector": true,
+    "dn_selector_ambig_thresh": 0.0
   },
   "beat_metre_refiner": {
-    "metre_change_cost": 120.0,
+    "metre_change_cost": 160.0,
     "boundary_bonus": 10.0,
     "min_dwell_bars": 6,
     "strong_boundary_thresh": 0.25,
@@ -817,7 +697,11 @@
     "incomplete_bar_switch_cost": 9.0,
     "local_boundary_max_shift_bars": 2,
     "bar_phase_resync_cost": 28.0,
-    "bar_phase_resync_min_dwell_bars": 6
+    "bar_phase_resync_min_dwell_bars": 6,
+    "phase_prior_alpha": 0.0,
+    "phase_log_prior": null,
+    "phase_bpb_log_bonus": 1.0,
+    "renorm_active_groupings": false
   },
   "rerank": {
     "dp_weight": 1.0,
@@ -844,5 +728,5 @@
     "bias_8vb": 0.0
   },
   "offset_semantics": 0.0,
-  "model_version": "v1.0.0"
+  "model_version": "v2.0.0"
 }

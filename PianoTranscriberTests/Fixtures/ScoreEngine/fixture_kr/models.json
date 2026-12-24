@@ -75,86 +75,10 @@
 }
 },
 {
-"model": "model1",
-"contract_key": "model1_beat_tracker",
-"inputs": {
-"x": "bd3e6466371103a4cda473f1905f27ed2fadb9f2f7ece43e685875871c775298",
-"valid_mask": "74f55de759afe21f548d6d853bd4df01e28489ed2b8dfb6febf732ed0a31c049",
-"x_global": "90826b8c1412b0baafb85ea3559b0c28f6b578ddfb69eca14515ad30047a4c45",
-"global_mask": "e3c88d2643b97245c6dd373bc60dfedcdc589ab86fe168bcad9311d5f293b28b",
-"ev_feats": "6f085c302ee6bcc622e47f0070e7945ab99a6ee8f4a189bbade4598eeae1a05a",
-"ev_times": "d6c93017beb0406620b38ad602a1d294f753e0e3609607c982762c3600006200",
-"ev_mask": "9b3a66b52c726276831fa19eb3fb4393d37780afbb720871ab7839a2f538de0f"
-},
-"outputs": {
-"event_logits": {
-"shape": [
-1536,
-3
-],
-"offset": 235008,
-"count": 4608
-},
-"grouping_logits": {
-"shape": [
-768,
-10
-],
-"offset": 239616,
-"count": 7680
-},
-"ibi_logits": {
-"shape": [
-1536,
-55
-],
-"offset": 247296,
-"count": 84480
-},
-"phase_sc": {
-"shape": [
-1536,
-2
-],
-"offset": 331776,
-"count": 3072
-},
-"subbeat_logits": {
-"shape": [
-1536
-],
-"offset": 334848,
-"count": 1536
-},
-"subframe": {
-"shape": [
-1536
-],
-"offset": 336384,
-"count": 1536
-},
-"ts_change_logits": {
-"shape": [
-768
-],
-"offset": 337920,
-"count": 768
-},
-"written_ts_logits": {
-"shape": [
-768,
-18
-],
-"offset": 338688,
-"count": 13824
-}
-}
-},
-{
 "model": "beat_metre",
 "contract_key": "beat_metre_transformer",
 "inputs": {
-"x_beats": "0ed93f51ffbb3dbe78374c53c7b9317bcfef1424ad10ae6c21a95cf6e0dfb624",
+"x_beats": "fd08f1868df4d15aee51205779f5906f179022e65f6ba934ac2a07523b25ef80",
 "valid_mask": "552116c0b4615dd1d1bcf6c0c7982464f63501945292e71703c74b60c63a728b"
 },
 "outputs": {
@@ -162,7 +86,7 @@
 "shape": [
 1024
 ],
-"offset": 352512,
+"offset": 235008,
 "count": 1024
 },
 "grouping_logits": {
@@ -170,7 +94,7 @@
 1024,
 10
 ],
-"offset": 353536,
+"offset": 236032,
 "count": 10240
 },
 "octave_logits": {
@@ -178,15 +102,23 @@
 1024,
 3
 ],
-"offset": 363776,
+"offset": 246272,
 "count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 249344,
+"count": 8192
 },
 "written_ts_logits": {
 "shape": [
 1024,
 18
 ],
-"offset": 366848,
+"offset": 257536,
 "count": 18432
 }
 }
@@ -195,7 +127,7 @@
 "model": "beat_metre",
 "contract_key": "beat_metre_transformer",
 "inputs": {
-"x_beats": "859ba33246f3cd54da00504a4a57b6ab086539c478596cbdc5a53495d344d494",
+"x_beats": "801f765876def3a0d3fb80367e1d446a87ab035229f16d2d8b7db7127c504dd2",
 "valid_mask": "552116c0b4615dd1d1bcf6c0c7982464f63501945292e71703c74b60c63a728b"
 },
 "outputs": {
@@ -203,7 +135,7 @@
 "shape": [
 1024
 ],
-"offset": 385280,
+"offset": 275968,
 "count": 1024
 },
 "grouping_logits": {
@@ -211,7 +143,7 @@
 1024,
 10
 ],
-"offset": 386304,
+"offset": 276992,
 "count": 10240
 },
 "octave_logits": {
@@ -219,15 +151,23 @@
 1024,
 3
 ],
-"offset": 396544,
+"offset": 287232,
 "count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 290304,
+"count": 8192
 },
 "written_ts_logits": {
 "shape": [
 1024,
 18
 ],
-"offset": 399616,
+"offset": 298496,
 "count": 18432
 }
 }
@@ -236,7 +176,7 @@
 "model": "model2_pass1",
 "contract_key": "model2_pass1",
 "inputs": {
-"x": "0cce39cf38f85de8cebf15bf78d84191f849d80348d9e962d5530b5d5547ceb3",
+"x": "3dd1a692863578ef694ddf799424d29ea22d4e2858f94282a9090f57be23a935",
 "valid_mask": "ecb74dd3d1c204c712a6f8cbb661338fac57240f27455409669327e141cb69ae"
 },
 "outputs": {
@@ -245,14 +185,14 @@
 512,
 29
 ],
-"offset": 418048,
+"offset": 316928,
 "count": 14848
 },
 "scale_logits": {
 "shape": [
 3
 ],
-"offset": 432896,
+"offset": 331776,
 "count": 3
 },
 "staff_logits": {
@@ -260,7 +200,7 @@
 512,
 2
 ],
-"offset": 432899,
+"offset": 331779,
 "count": 1024
 }
 }
@@ -269,23 +209,16 @@
 "model": "model2_pass2",
 "contract_key": "model2_pass2",
 "inputs": {
-"x": "12dff5d99be146b4bb5bab2ebe4de3a566e36b4dc6c43baeaa53cc367ed6afde",
+"x": "dde412ea79e0e9a107f4d8c1bf6e1a50fea2ca467ba4c6de3004f8acb4e48c86",
 "valid_mask": "ecb74dd3d1c204c712a6f8cbb661338fac57240f27455409669327e141cb69ae"
 },
 "outputs": {
-"duration_log_q": {
-"shape": [
-512
-],
-"offset": 433923,
-"count": 512
-},
 "duration_logits": {
 "shape": [
 512,
 25
 ],
-"offset": 434435,
+"offset": 332803,
 "count": 12800
 },
 "ottava_logits": {
@@ -293,23 +226,15 @@
 512,
 3
 ],
-"offset": 447235,
+"offset": 345603,
 "count": 1536
-},
-"spelling_logits": {
-"shape": [
-512,
-7
-],
-"offset": 448771,
-"count": 3584
 },
 "voice_logits": {
 "shape": [
 512,
 514
 ],
-"offset": 452355,
+"offset": 347139,
 "count": 263168
 }
 }

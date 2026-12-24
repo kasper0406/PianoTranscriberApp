@@ -1,0 +1,390 @@
+{
+"rows": [
+{
+"model": "model1_long",
+"contract_key": "model1_long_beat_tracker:XS",
+"inputs": {
+"x": "dfc6767c302e78711015aa1faf73a366c1ad39fe549e433b1af98cffe3aa2130",
+"valid_mask": "4b2f4500726be14b6671202fb214ac79838dca0df83b3be81451b9eb0416e55d",
+"ev_feats": "001913fa111ae77eaa071a6409089f3fb3989de7bdf878c25768837cb41ceae9",
+"ev_times": "9f0329195c794f3f3cbd8e2fc5fb26035235fc74c2dc57900a909ebaf5d3359c",
+"ev_mask": "b3b83b77f68a61b0b08037151c5978f0886572ee568e67bed162de03b97678e5"
+},
+"outputs": {
+"event_logits": {
+"shape": [
+3072,
+3
+],
+"offset": 0,
+"count": 9216
+},
+"grouping_logits": {
+"shape": [
+1536,
+10
+],
+"offset": 9216,
+"count": 15360
+},
+"ibi_logits": {
+"shape": [
+3072,
+55
+],
+"offset": 24576,
+"count": 168960
+},
+"phase_sc": {
+"shape": [
+3072,
+2
+],
+"offset": 193536,
+"count": 6144
+},
+"subbeat_logits": {
+"shape": [
+3072
+],
+"offset": 199680,
+"count": 3072
+},
+"subframe": {
+"shape": [
+3072
+],
+"offset": 202752,
+"count": 3072
+},
+"ts_change_logits": {
+"shape": [
+1536
+],
+"offset": 205824,
+"count": 1536
+},
+"written_ts_logits": {
+"shape": [
+1536,
+18
+],
+"offset": 207360,
+"count": 27648
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "38573c27aa89e778ee6ccc8b1ab861b0e88b6cae5105d5bb30a659b8dd328087",
+"valid_mask": "d2a393ad18567c2e55924e7bada87d4604b03a3cada577e30c8b416cc931fc06"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 235008,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 236032,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 246272,
+"count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 249344,
+"count": 8192
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 257536,
+"count": 18432
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "0576440b65bb4bf7fee74596b1edfbb97d8695599166f07cbf6067c79e46238e",
+"valid_mask": "4fc3a0c194916a8f9e6d1bbb7e3307d16399b3d4e55aff3915f489d97fc5333d"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 275968,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 276992,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 287232,
+"count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 290304,
+"count": 8192
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 298496,
+"count": 18432
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "d5ee12388974026abe516eb6e4783b757b4697280a054bee902430c485c4c803",
+"valid_mask": "d2a393ad18567c2e55924e7bada87d4604b03a3cada577e30c8b416cc931fc06"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 316928,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 317952,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 328192,
+"count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 331264,
+"count": 8192
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 339456,
+"count": 18432
+}
+}
+},
+{
+"model": "model2_pass1",
+"contract_key": "model2_pass1",
+"inputs": {
+"x": "a3916a1c47c75707419f9288461555e0f0d71de68b8180b67e3d43711ed6a526",
+"valid_mask": "bac15bcd716372cf510b56f0f299ef6f28b00d50ecaddadc63aace849f7bd383"
+},
+"outputs": {
+"onset_logits": {
+"shape": [
+512,
+29
+],
+"offset": 357888,
+"count": 14848
+},
+"scale_logits": {
+"shape": [
+3
+],
+"offset": 372736,
+"count": 3
+},
+"staff_logits": {
+"shape": [
+512,
+2
+],
+"offset": 372739,
+"count": 1024
+}
+}
+},
+{
+"model": "model2_pass2",
+"contract_key": "model2_pass2",
+"inputs": {
+"x": "724c0000cea4fc7a793964a859e641623e078259a57f08bdaf0853d5b6f24b4b",
+"valid_mask": "bac15bcd716372cf510b56f0f299ef6f28b00d50ecaddadc63aace849f7bd383"
+},
+"outputs": {
+"duration_logits": {
+"shape": [
+512,
+25
+],
+"offset": 373763,
+"count": 12800
+},
+"ottava_logits": {
+"shape": [
+512,
+3
+],
+"offset": 386563,
+"count": 1536
+},
+"voice_logits": {
+"shape": [
+512,
+514
+],
+"offset": 388099,
+"count": 263168
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "9d757e5d3eb35b0d47786ef17cb5c164d1f6dd8abb069f60158f1a94f34adcfb",
+"valid_mask": "4fc3a0c194916a8f9e6d1bbb7e3307d16399b3d4e55aff3915f489d97fc5333d"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 651267,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 652291,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 662531,
+"count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 665603,
+"count": 8192
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 673795,
+"count": 18432
+}
+}
+},
+{
+"model": "beat_metre",
+"contract_key": "beat_metre_transformer",
+"inputs": {
+"x_beats": "ced04f6ba95506c273f364a80c78167572dc3fdd952c9fa278a13f31852227d9",
+"valid_mask": "4fc3a0c194916a8f9e6d1bbb7e3307d16399b3d4e55aff3915f489d97fc5333d"
+},
+"outputs": {
+"downbeat_logits": {
+"shape": [
+1024
+],
+"offset": 692227,
+"count": 1024
+},
+"grouping_logits": {
+"shape": [
+1024,
+10
+],
+"offset": 693251,
+"count": 10240
+},
+"octave_logits": {
+"shape": [
+1024,
+3
+],
+"offset": 703491,
+"count": 3072
+},
+"phase_logits": {
+"shape": [
+1024,
+8
+],
+"offset": 706563,
+"count": 8192
+},
+"written_ts_logits": {
+"shape": [
+1024,
+18
+],
+"offset": 714755,
+"count": 18432
+}
+}
+}
+]
+}

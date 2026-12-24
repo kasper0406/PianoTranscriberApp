@@ -729,7 +729,13 @@ final class TranscriptionPipelineTests: XCTestCase {
         if match.pairs.count != referenceNotes.count {
             failures.append("unmatched reference notes: \(match.unmatched)")
         }
-        if (offsetErrors.max() ?? 0) > frameTolerance { failures.append("an offset differs by more than a frame") }
+        // An offset on the edge of a threshold in the Python pipeline too may fall on either side of it.
+        let fragileOffsets = reference.notes.filter { $0.offset_robust == false }
+        let robustOffsetErrors = zip(match.pairs, offsetErrors).filter { pair, _ in
+            !fragileOffsets.contains { $0.midi_note == pair.1.key && $0.onset_sec == pair.1.onset }
+        }.map(\.1)
+        if (robustOffsetErrors.max() ?? 0) > frameTolerance { failures.append("a robust offset differs by more than a frame") }
+        if (offsetErrors.max() ?? 0) > 5 * frameTolerance { failures.append("an offset differs by more than five frames") }
         if (velocityErrors.max() ?? 0) > 1 { failures.append("a velocity differs by more than 1") }
 
         func same(_ predicted: SustainPedalEvent, _ pedal: ReferenceEvents.Pedal) -> Bool {
@@ -781,6 +787,8 @@ final class TranscriptionPipelineTests: XCTestCase {
             let key: Int
             let midi_note: Int
             let midi_velocity: Int
+            /// Whether the offset survives the key release thresholds moving by ±0.02 (absent = robust).
+            let offset_robust: Bool?
         }
         struct Pedal: Decodable {
             let onset_sec: Double
