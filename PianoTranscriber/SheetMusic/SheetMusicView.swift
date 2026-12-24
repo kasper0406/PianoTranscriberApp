@@ -35,6 +35,7 @@ struct SheetMusicView: View {
     @State private var sharedPDF: URL?
     @State private var pdfError: String?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
 
     /// `noteOffsets` is what the transcription's note offsets mean (see
     /// `SheetMusicPipeline.noteOffsets(for:)`). `storedCorrections` is what the library
@@ -44,10 +45,12 @@ struct SheetMusicView: View {
     /// roll); without it the shared engine is asked directly.
     /// `options` and `composer` are the transcription's; `saveOptions` stores the options after
     /// a change (if it throws, the change is not made). `render` writes a scored sheet for reading
-    /// (the session's cache); without it the sheet is written here.
+    /// (the session's cache); without it the sheet is written here. `risk` and `onAcceptRisk` are
+    /// the session's (see `SheetMusicModel`): the screen asks before scoring where it is risky.
     init(transcription: Transcription, noteOffsets: NoteOffsets, title: String, composer: String = "",
          storedCorrections: Data? = nil, options: ScoreOptions = ScoreOptions(),
          score: SheetMusicModel.Score? = nil, render: SheetMusicModel.Render? = nil,
+         risk: @escaping (ScoreCorrections) -> ScoringRisk? = { _ in nil }, onAcceptRisk: @escaping () -> Void = {},
          saveCorrections: @escaping (ScoreCorrections) throws -> Void = { _ in },
          saveOptions: @escaping (ScoreOptions) throws -> Void = { _ in }) {
         self.transcription = transcription
@@ -61,7 +64,7 @@ struct SheetMusicView: View {
             if let score { return try await score(corrections, progress) }
             return try await SheetMusicEngine.shared.sheet(for: transcription, noteOffsets: noteOffsets, title: title,
                                                           corrections: corrections, progress: progress)
-        }, render: render, save: saveCorrections, saveOptions: saveOptions))
+        }, render: render, risk: risk, onAcceptRisk: onAcceptRisk, save: saveCorrections, saveOptions: saveOptions))
     }
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
@@ -218,6 +221,8 @@ struct SheetMusicView: View {
             }
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .risky(let risk):
+            warning(risk)
         case .failed(let message):
             failure(message)
         case .ready:
@@ -420,6 +425,23 @@ struct SheetMusicView: View {
             pdfError = error.localizedDescription
         }
         if pdfRequest?.id == request.id { pdfRequest = nil }
+    }
+
+    /// Asked before scoring on a device that may not have the memory for it.
+    private func warning(_ risk: ScoringRisk) -> some View {
+        ContentUnavailableView {
+            Label("This May Close the App", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(risk.sheetMessage)
+        } actions: {
+            Button("Continue") {
+                model.acceptRisk()
+                attempt += 1
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("sheet-music-risk-continue")
+            Button("Go Back") { dismiss() }
+        }
     }
 
     private func failure(_ message: String) -> some View {

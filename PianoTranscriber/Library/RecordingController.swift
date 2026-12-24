@@ -5,7 +5,6 @@
 
 import Foundation
 import Observation
-import UIKit
 
 /// Records a snippet from the microphone into the library's audio folder, saves it in the library
 /// as soon as it is finished, and hands the saved record to the import queue for transcription.
@@ -90,7 +89,7 @@ final class RecordingController {
         library: TranscriptionLibrary,
         releasePlayback: @escaping @MainActor () -> Void,
         handOff: @escaping @MainActor (TranscriptionRecord) -> Void,
-        setIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 },
+        setIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = { ScreenAwake.shared.keep($0, for: .recording) },
         fileDuration: @escaping @MainActor (URL) async throws -> TimeInterval = { try await TranscriptionLibrary.duration(of: $0) },
         now: @escaping @MainActor () -> Date = { .now }
     ) {

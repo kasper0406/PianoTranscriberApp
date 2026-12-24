@@ -527,25 +527,189 @@ final class TranscriptionPipelineTests: XCTestCase {
         XCTAssertNil(TranscriptionEngine.parseComputeUnits(nil))
     }
 
-    /// There is no CPU fallback (Core ML's CPU kernels compute the fp16 model wrongly): a failed
-    /// prediction fails the transcription, after exactly one attempt on the configured units.
-    func testPredictionFailureFailsTheTranscriptionWithoutARetry() async throws {
+    /// There is no CPU fallback (Core ML's CPU kernels compute the fp16 model wrongly): a prediction
+    /// that keeps failing in the foreground fails the transcription after one more attempt, both on
+    /// the configured units.
+    func testPredictionFailureInTheForegroundFailsTheTranscriptionAfterOneRetry() async throws {
         let audioUrl = try writeWav("sine12.wav", sampleRate: 16_000, channels: [sine(440, amplitude: 0.5, sampleRate: 16_000, seconds: 12)])
         struct Refused: Error {}
         let calls = Mutex<[MLComputeUnits]>([])
-        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU) { units, _ in
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU, prediction: { units, _ in
             calls.withLock { $0.append(units) }
             throw Refused()
-        }
+        }, waitForForeground: { false })
         do {
             _ = try await engine.transcribe(audioUrl) { _ in }
             XCTFail("expected a prediction failure")
         } catch TranscriptionError.predictionFailed(let error) {
             XCTAssertTrue(error is Refused, "\(error)")
         }
-        XCTAssertEqual(calls.withLock { $0 }, [.cpuAndGPU])
+        XCTAssertEqual(calls.withLock { $0 }, [.cpuAndGPU, .cpuAndGPU])
         let timings = await engine.lastTimings
         XCTAssertNil(timings)
+    }
+
+    // MARK: - Leaving the app
+
+    /// A minute of audio (14 windows, two batches) whose windows all differ.
+    private func rampUrl() throws -> URL {
+        let count = 60 * 16_000
+        return try writeWav("ramp.wav", sampleRate: 16_000, channels: [(0..<count).map { Float($0) / Float(count) - 0.5 }])
+    }
+
+    /// Stands in for the model: a note per window, on a key that depends on the window's audio. (The
+    /// last window's note is past the end of the ramp's minute, so that gives 13.)
+    /// Attempt number n (0-based) fails when `fails(n)`. Remembers which audio each attempt got.
+    private final class FakeModel: Sendable {
+        struct Refused: Error {}
+        let attempts = Mutex<[[Float]]>([])
+        private let fails: @Sendable (Int) -> Bool
+
+        init(fails: @escaping @Sendable (Int) -> Bool = { _ in false }) { self.fails = fails }
+
+        func predict(_ inputs: [MLFeatureProvider]) throws -> MLBatchProvider {
+            let firsts = inputs.map { $0.featureValue(for: "samples")!.multiArrayValue![0].floatValue }
+            let attempt = attempts.withLock { $0.append(firsts); return $0.count - 1 }
+            if fails(attempt) { throw Refused() }
+            return MLArrayBatchProvider(array: try firsts.map { first in
+                let key = Int(abs(first) * 1000) % 88
+                var heads: [String: MLFeatureValue] = [:]
+                for head in ModelOutputHeads.Head.allCases {
+                    let channels = ModelOutputHeads.channels(of: head)
+                    var values = [Float16](repeating: 0.01, count: 250 * channels)
+                    switch head {
+                    case .onset: values[100 * channels + key] = 0.95
+                    case .keyFrame, .velocity: for t in 100..<120 { values[t * channels + key] = 0.8 }
+                    default: break
+                    }
+                    let array = MLShapedArray<Float16>(scalars: values, shape: [1, 250, channels])
+                    heads[head.featureName] = MLFeatureValue(multiArray: MLMultiArray(array))
+                }
+                return try MLDictionaryFeatureProvider(dictionary: heads)
+            })
+        }
+    }
+
+    /// Refused the GPU in the background (as often as that happens), the transcription goes on with
+    /// the windows it was at, and gives what an uninterrupted one gives.
+    func testATranscriptionGoesOnWhereItWasOnceTheAppIsBack() async throws {
+        let audioUrl = try rampUrl()
+        let undisturbed = FakeModel()
+        let expected = try await TranscriptionEngine(computeUnits: .cpuAndGPU, prediction: { _, inputs in try undisturbed.predict(inputs) })
+            .transcribe(audioUrl) { _ in }
+        XCTAssertEqual(expected.notes.count, 13)
+        XCTAssertGreaterThan(Set(expected.notes.map(\.key)).count, 7, "the windows differ")
+        let batches = undisturbed.attempts.withLock { $0 }
+        XCTAssertEqual(batches.map(\.count), [8, 6])
+
+        // The second batch fails three times.
+        let model = FakeModel { (1...3).contains($0) }
+        let waits = Mutex(0)
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU, prediction: { _, inputs in try model.predict(inputs) }, waitForForeground: {
+            waits.withLock { $0 += 1 }
+            return true
+        })
+        let resumed = try await engine.transcribe(audioUrl) { _ in }
+        XCTAssertEqual(waits.withLock { $0 }, 3)
+        XCTAssertEqual(model.attempts.withLock { $0 }, [batches[0], batches[1], batches[1], batches[1], batches[1]])
+        XCTAssertEqual(resumed.notes, expected.notes)
+        XCTAssertEqual(resumed.pedals, expected.pedals)
+    }
+
+    /// The app may be back before the state is read after a prediction that failed in the
+    /// background: each batch has one more attempt for that.
+    func testEveryBatchMayFailOnceInTheForeground() async throws {
+        let audioUrl = try rampUrl()
+        let model = FakeModel { $0 == 0 || $0 == 2 }
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU, prediction: { _, inputs in try model.predict(inputs) },
+                                         waitForForeground: { false })
+        let transcription = try await engine.transcribe(audioUrl) { _ in }
+        XCTAssertEqual(transcription.notes.count, 13)
+        XCTAssertEqual(model.attempts.withLock { $0.count }, 4)
+    }
+
+    func testCancellingATranscriptionThatWaitsForTheForeground() async throws {
+        let audioUrl = try rampUrl()
+        let model = FakeModel { _ in true }
+        let waiting = expectation(description: "waiting")
+        let center = NotificationCenter()
+        let engine = TranscriptionEngine(computeUnits: .cpuAndGPU, prediction: { _, inputs in try model.predict(inputs) }, waitForForeground: {
+            // The state is read once it listens, right before it waits.
+            try await AppForeground.wait(isInBackground: { waiting.fulfill(); return true }, center: center)
+        })
+        let task = Task { try await engine.transcribe(audioUrl) { _ in } }
+        await fulfillment(of: [waiting], timeout: 20)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(model.attempts.withLock { $0.count }, 1)
+    }
+
+    /// Loading the model waits for the foreground too (a recording that ends as the app goes to the
+    /// background is transcribed right away), and fails after one more attempt in the foreground.
+    func testLoadingTheModelGoesOnOnceTheAppIsBack() async throws {
+        struct Refused: Error {}
+        let audioUrl = try rampUrl()
+        func transcribe(loadFailures: Int, backgrounded: Bool) async throws -> (loads: Int, notes: Int) {
+            let loads = Mutex(0)
+            let model = FakeModel()
+            let engine = TranscriptionEngine(computeUnits: .cpuAndGPU, prediction: { _, inputs in try model.predict(inputs) }, load: {
+                if loads.withLock({ $0 += 1; return $0 <= loadFailures }) { throw Refused() }
+                return try MLModel(contentsOf: $0, configuration: $1)
+            }, waitForForeground: { backgrounded })
+            let transcription = try await engine.transcribe(audioUrl) { _ in }
+            return (loads.withLock { $0 }, transcription.notes.count)
+        }
+        let resumed = try await transcribe(loadFailures: 3, backgrounded: true)
+        XCTAssertEqual(resumed.loads, 4)
+        XCTAssertEqual(resumed.notes, 13)
+        let retried = try await transcribe(loadFailures: 1, backgrounded: false)
+        XCTAssertEqual(retried.loads, 2)
+        do {
+            _ = try await transcribe(loadFailures: 2, backgrounded: false)
+            XCTFail("expected a load failure")
+        } catch TranscriptionError.modelLoadFailed(let error) {
+            XCTAssertTrue(error is Refused, "\(error)")
+        }
+    }
+
+    @MainActor
+    func testWaitingForTheForeground() async throws {
+        let center = NotificationCenter()
+        let inFront = try await AppForeground.wait(isInBackground: { false }, center: center)
+        XCTAssertFalse(inFront, "no wait")
+        // Back between starting to listen and waiting: not missed.
+        let raced = try await AppForeground.wait(isInBackground: {
+            center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+            return true
+        }, center: center)
+        XCTAssertTrue(raced)
+
+        var isBack = false
+        let listening = expectation(description: "listening")
+        let waiting = Task {
+            let waited = try await AppForeground.wait(isInBackground: { listening.fulfill(); return true }, center: center)
+            XCTAssertTrue(isBack)
+            return waited
+        }
+        await fulfillment(of: [listening], timeout: 5)
+        try await Task.sleep(for: .milliseconds(50))
+        isBack = true
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        let waited = try await waiting.value
+        XCTAssertTrue(waited)
+
+        // Cancelled on the way here, in the foreground: nothing is tried again.
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await AppForeground.wait(isInBackground: { false }, center: center)
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
     }
 
     // MARK: - Full pipeline on the reference fixtures

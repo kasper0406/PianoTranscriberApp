@@ -294,7 +294,8 @@ final class RollBarsTests: XCTestCase {
     private func session(_ transcription: Transcription, cases: String..., networkSeconds: Double = 0) throws -> SheetScoreSession {
         let replay = ReplayScoreModels(try cases.map { try EngineReference.load($0) })
         replay.afterCall = { _ in Thread.sleep(forTimeInterval: networkSeconds) }
-        let session = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly) { _ in replay })
+        let session = SheetScoreSession(engine: SheetMusicEngine(computeUnits: .cpuOnly) { _ in replay },
+                                        memory: ScoringMemory(totalMemory: 0))
         session.subject = SheetScoreSession.Subject(transcription: transcription,
                                                     noteOffsets: SheetMusicPipeline.noteOffsets(for: transcription.noteEnd))
         return session

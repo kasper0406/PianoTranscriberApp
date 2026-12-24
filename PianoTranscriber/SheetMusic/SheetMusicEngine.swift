@@ -11,7 +11,6 @@
 import CoreML
 import Foundation
 import os
-import UIKit
 
 enum SheetMusicError: LocalizedError, Equatable {
     case noNotes
@@ -225,21 +224,10 @@ actor SheetMusicEngine {
     /// `waitForForeground` returns once the app is in the foreground, and whether it had to wait.
     init(computeUnits: MLComputeUnits = SheetMusicEngine.defaultComputeUnits,
          makeRunner: (@Sendable (MLComputeUnits) throws -> ScoreModelRunner)? = nil,
-         waitForForeground: @escaping @Sendable () async throws -> Bool = SheetMusicEngine.waitUntilForeground) {
+         waitForForeground: @escaping @Sendable () async throws -> Bool = { try await AppForeground.wait() }) {
         self.computeUnits = computeUnits
         self.makeRunner = makeRunner ?? { try CoreMLScoreModels(computeUnits: $0) }
         self.waitForForeground = waitForForeground
-    }
-
-    @MainActor
-    static func waitUntilForeground() async throws -> Bool {
-        // Listening starts before the state is read, so coming back in between is not missed.
-        var returns = NotificationCenter.default.notifications(named: UIApplication.willEnterForegroundNotification)
-            .map { _ in }.makeAsyncIterator()
-        guard UIApplication.shared.applicationState == .background else { return false }
-        await returns.next()
-        try Task.checkCancellation()
-        return true
     }
 
     private func engineCore() throws -> ScoreEngineCore {

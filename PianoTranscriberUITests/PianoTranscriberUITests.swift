@@ -14,10 +14,11 @@ final class PianoTranscriberUITests: XCTestCase {
     }
 
     /// The app with a library of its own that holds one transcription (`-PTSampleLibrary`), which
-    /// it opens. What the simulator has saved is neither needed nor touched.
+    /// it opens. What the simulator has saved is neither needed nor touched. The device counts as one
+    /// with enough memory to score without asking.
     private func appOpeningTheSample(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-PTSampleLibrary", "YES", "-PTOpenFirstTranscription", "YES"] + arguments
+        app.launchArguments += ["-PTSampleLibrary", "YES", "-PTOpenFirstTranscription", "YES", "-PTScoringMemory", "8000"] + arguments
         return app
     }
 

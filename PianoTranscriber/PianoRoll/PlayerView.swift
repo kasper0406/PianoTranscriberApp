@@ -30,6 +30,8 @@ struct PlayerView: View {
     @State private var bars = RollBarsSource()
     /// The scoring the sheet and the roll's bars share (see `SheetScoreSession`).
     @State private var scores = SheetScoreSession()
+    /// Bumped when the user goes ahead with scoring for the bars in spite of the risk.
+    @State private var barsAttempt = 0
     @AppStorage(RollBarsSource.visibilityKey) private var showsBarLines = true
     @AppStorage(RollDesignID.storageKey) private var storedDesign: RollDesignID = .default
     @Environment(\.dismiss) private var dismiss
@@ -50,6 +52,7 @@ struct PlayerView: View {
             if let transcription {
                 PianoRollView(transcription: transcription, title: record.title, audioManager: audioManager, playback: playback,
                               bars: bars)
+                    .overlay(alignment: .top) { barsRiskNote }
                     .onAppear { stage(transcription) }
             } else if let loadError {
                 ContentUnavailableView("Can't Open Transcription", systemImage: "exclamationmark.triangle", description: Text(loadError))
@@ -89,6 +92,8 @@ struct PlayerView: View {
                                    try await scores.sheet(title: title, corrections: corrections, progress: progress)
                                },
                                render: { [scores] sheet, key in try await scores.rendition(of: sheet, key) },
+                               risk: { [scores] corrections in scores.riskOfScoring(title: title, corrections: corrections) },
+                               onAcceptRisk: { [scores] in scores.acceptRisk() },
                                saveCorrections: { corrections in try library.saveScoreCorrections(corrections, for: record) },
                                saveOptions: { options in try library.saveScoreOptions(options, for: record) })
             }
@@ -111,10 +116,10 @@ struct PlayerView: View {
         // Keep the screen on while the roll is playing; the system's auto-lock applies again as
         // soon as playback pauses or ends.
         .onChange(of: playback.isPlaying, initial: true) { _, isPlaying in
-            UIApplication.shared.isIdleTimerDisabled = isPlaying
+            ScreenAwake.shared.keep(isPlaying, for: .playing)
         }
         .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
+            ScreenAwake.shared.keep(false, for: .playing)
             playback.release()
         }
     }
@@ -141,12 +146,28 @@ struct PlayerView: View {
         var corrections: Data?
         var options: Data?
         var isShown: Bool
+        var attempt: Int
     }
 
     private var barsTaskID: BarsTaskID {
         let shown = showsBarLines && storedDesign.showsBarLines && !(transcription?.notes.isEmpty ?? true)
         return BarsTaskID(transcription: transcription?.id, corrections: record.isAvailable ? record.scoreCorrections : nil,
-                          options: record.isAvailable ? record.scoreOptions : nil, isShown: shown)
+                          options: record.isAvailable ? record.scoreOptions : nil, isShown: shown,
+                          attempt: barsAttempt)
+    }
+
+    /// Why the roll has no bar lines, where scoring for them is left to the user.
+    @ViewBuilder
+    private var barsRiskNote: some View {
+        if barsTaskID.isShown, let risk = bars.risk {
+            BarsRiskNote(risk: risk) {
+                scores.acceptRisk()
+                barsAttempt += 1
+            } onDismiss: {
+                bars.dismissRisk()
+            }
+            .transition(.opacity)
+        }
     }
 
     private func updateBars() async {
@@ -165,7 +186,7 @@ struct PlayerView: View {
             let events = record.eventsData
             let loaded = try await library.transcription(for: record, eventsData: events)
             scores.subject = SheetScoreSession.Subject(
-                transcription: loaded, noteOffsets: SheetMusicPipeline.noteOffsets(for: loaded.noteEnd))
+                transcription: loaded, noteOffsets: SheetMusicPipeline.noteOffsets(for: loaded.noteEnd), piece: record.id)
             transcription = loaded
             loadedEvents = events
             #if DEBUG
@@ -175,6 +196,83 @@ struct PlayerView: View {
             #endif
         } catch {
             loadError = error.localizedDescription
+        }
+    }
+}
+
+/// The note over the roll on a device where scoring may take more memory than there is.
+private struct BarsRiskNote: View {
+    let risk: ScoringRisk
+    let onContinue: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        // Scrolls where large text does not fit (a small phone in landscape), so the buttons can
+        // always be reached.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+        }
+        .frame(maxWidth: 440)
+        .floatingGlass(in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        // After the roll, whose element covers the whole screen: touch exploration finds the last one.
+        .accessibilitySortPriority(-1)
+        .onAppear { AccessibilityNotification.Announcement(risk.rollMessage).post() }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(risk.rollMessage)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+            HStack(spacing: 20) {
+                Button("Show Bar Lines", action: onContinue)
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("bars-risk-continue")
+                Button("Not Now", action: onDismiss)
+                    .accessibilityIdentifier("bars-risk-dismiss")
+            }
+            .font(.footnote)
+            .buttonStyle(NoteButtonStyle())
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Tinted text with a full-size tap target.
+    private struct NoteButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(.tint)
+                .opacity(configuration.isPressed ? 0.5 : 1)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+extension ScoringRisk {
+    /// On the roll, about its bar lines.
+    var rollMessage: String {
+        switch self {
+        case .lowMemory:
+            String(localized: "Bar lines need the sheet music. Making it takes a lot of memory and may close the app on this device.")
+        case .unfinished:
+            String(localized: "Bar lines need the sheet music, which didn't finish last time. Making it takes a lot of memory and may close the app on this device.")
+        }
+    }
+
+    /// On the sheet music screen.
+    var sheetMessage: String {
+        switch self {
+        case .lowMemory:
+            String(localized: "Making sheet music takes a lot of memory, and this device may not have enough. Your transcription is saved either way.")
+        case .unfinished:
+            String(localized: "The sheet music for this piece didn't finish last time. Making it takes a lot of memory, and this device may not have enough. Your transcription is saved either way.")
         }
     }
 }

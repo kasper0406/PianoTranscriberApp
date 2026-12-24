@@ -7,7 +7,8 @@
 //  screen scored or shows, or one scored in the background for the roll, written with the piece's
 //  options as the sheet screen reads it) and saving the result.
 //  Never on the main actor beyond publishing; never blocks playback or drawing; bars that do not
-//  belong to the current transcription and corrections are never shown.
+//  belong to the current transcription and corrections are never shown. Where scoring is risky
+//  (`ScoringMemory`), it is left to the user: `risk` says so instead.
 //
 
 import Foundation
@@ -25,6 +26,10 @@ final class RollBarsSource {
     private(set) var arrivalTime: TimeInterval = 0
     /// True while scoring for the roll is under way.
     private(set) var isScoring = false
+    /// Why the bars are not being scored, until the user goes ahead (`SheetScoreSession.acceptRisk`,
+    /// then `update` again) or dismisses it.
+    private(set) var risk: ScoringRisk?
+    @ObservationIgnored private var isRiskDismissed = false
 
     /// What `bars` were computed for (the events bytes and stored corrections, compared as is),
     /// and their key; the request that failed (not retried until something changes).
@@ -59,6 +64,7 @@ final class RollBarsSource {
         generation += 1
         let generation = generation
         isScoring = false
+        risk = nil
         func isCurrent() -> Bool { !Task.isCancelled && generation == self.generation }
         // Bars for other input are hidden before anything is awaited.
         if let shown = shownInput,
@@ -88,6 +94,10 @@ final class RollBarsSource {
         do {
             try await Task.sleep(for: coldStartDelay)
             guard isCurrent() else { return }
+            if let risk = session.riskOfScoring(title: request.title, corrections: keys.corrections) {
+                if !isRiskDismissed { self.risk = risk }
+                return
+            }
             // At the sheet's priority, not in the background: the sheet opened meanwhile joins this
             // scoring, and raising a utility task's priority does not reach the scorer's worker
             // threads (measured: joining utility work took up to twice as long as scoring afresh).
@@ -97,6 +107,12 @@ final class RollBarsSource {
         } catch {
             if isCurrent(), !(error is CancellationError) { failedKey = keys.bars }
         }
+    }
+
+    /// The user does not want the bars now: this player does not bring it up again.
+    func dismissRisk() {
+        isRiskDismissed = true
+        risk = nil
     }
 
     private func show(_ sheet: ScoredSheet, keys: Keys, request: Request, session: SheetScoreSession, isCurrent: () -> Bool,

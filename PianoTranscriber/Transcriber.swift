@@ -9,6 +9,11 @@ import Observation
 import os
 
 /// Runs the audio → model → decoder pipeline off the main thread.
+///
+/// There is no CPU fallback: Core ML's CPU kernels compute the fp16 model wrongly (NaN after its
+/// attention, wrong GEGLU outputs). iOS refuses the GPU to an app in the background, so model work
+/// that fails there runs again once the app is back, keeping the windows already done; work that
+/// fails in the foreground is tried once more, then fails the transcription.
 actor TranscriptionEngine {
     /// Model sample rate (not stored in the CoreML package; contract of the audio-to-midi export).
     static let sampleRate = 16_000.0
@@ -79,13 +84,22 @@ actor TranscriptionEngine {
     typealias Prediction = @Sendable (_ units: MLComputeUnits, _ inputs: [MLFeatureProvider]) throws -> MLBatchProvider
     /// Test seam: replaces Core ML's prediction. A thrown error counts as a failed prediction.
     private let prediction: Prediction?
+    /// Test seam: replaces Core ML's loading of the model. A thrown error counts as a failed load.
+    typealias Load = @Sendable (URL, MLModelConfiguration) throws -> MLModel
+    private let load: Load
+    private let waitForForeground: @Sendable () async throws -> Bool
 
+    /// `waitForForeground` returns once the app is in the foreground, and whether it had to wait.
     init(modelURL: URL? = Bundle.main.url(forResource: "Audio2Midi", withExtension: "mlmodelc"),
          computeUnits: MLComputeUnits = TranscriptionEngine.defaultComputeUnits,
-         prediction: Prediction? = nil) {
+         prediction: Prediction? = nil,
+         load: @escaping Load = { try MLModel(contentsOf: $0, configuration: $1) },
+         waitForForeground: @escaping @Sendable () async throws -> Bool = { try await AppForeground.wait() }) {
         self.modelURL = modelURL
         self.computeUnits = computeUnits
         self.prediction = prediction
+        self.load = load
+        self.waitForForeground = waitForForeground
     }
 
     func transcribe(
@@ -95,7 +109,7 @@ actor TranscriptionEngine {
         try MidiDecoder.checkAPIVersion()
         await progress(.loadingAudio)
 
-        let model = try loadModelIfNeeded()
+        let model = try await loadModelIfNeeded()
         let audio = try Self.loadAudio(audioFileUrl)
         try Task.checkCancellation()
 
@@ -114,20 +128,13 @@ actor TranscriptionEngine {
         while window < numWindows {
             try Task.checkCancellation()
             let batch = window..<min(numWindows, window + Self.batchSize)
-            let started = ContinuousClock.now
-            // No CPU fallback: Core ML's CPU kernels compute the fp16 model wrongly (NaN after its
-            // attention, wrong GEGLU outputs), so a failed or invalid prediction fails the
-            // transcription and the user can retry it, e.g. once the app is back in the foreground
-            // (iOS refuses GPU work in the background).
-            do {
+            inference += try await retryingInForeground {
+                let started = ContinuousClock.now
                 try autoreleasepool {
                     try runBatch(model, windows: batch, audio: audio, layout: layout, into: &heads)
                 }
-            } catch TranscriptionError.predictionFailed(let error) {
-                Self.logger.error("Prediction failed on \(Self.describe(self.computeUnits), privacy: .public): \(error.localizedDescription, privacy: .public)")
-                throw TranscriptionError.predictionFailed(error)
+                return ContinuousClock.now - started
             }
-            inference += ContinuousClock.now - started
             window = batch.upperBound
             await progress(.inferring(Double(window) / Double(numWindows)))
         }
@@ -150,6 +157,27 @@ actor TranscriptionEngine {
         return Transcription(audioFileUrl: audioFileUrl, notes: decoded.notes, pedals: decoded.pedals)
     }
 
+    /// Runs `work`, which uses the model. When it fails because of the model and the app is in the
+    /// background, runs it again once the app is back, as often as that happens; when it fails in
+    /// the foreground, once more (the app may have come back since it failed).
+    private func retryingInForeground<Value>(_ work: () throws -> Value) async throws -> Value {
+        var retried = false
+        while true {
+            do {
+                return try work()
+            } catch let error as TranscriptionError where error.isModelFailure {
+                Self.logger.error("Model failed on \(Self.describe(self.computeUnits), privacy: .public): \(error.localizedDescription, privacy: .public)")
+                try Task.checkCancellation()
+                if try await waitForForeground() {
+                    retried = false
+                    continue
+                }
+                guard !retried else { throw error }
+                retried = true
+            }
+        }
+    }
+
     private func runBatch(_ model: LoadedModel, windows: Range<Int>,
                           audio: PreparedAudio, layout: WindowLayout, into heads: inout ModelOutputHeads) throws {
         try model.predict(windows: windows, audio: audio, layout: layout, into: &heads) { inputs in
@@ -166,26 +194,25 @@ actor TranscriptionEngine {
         return audio
     }
 
-    private func loadModelIfNeeded() throws -> LoadedModel {
+    private func loadModelIfNeeded() async throws -> LoadedModel {
         if let loadedModel {
             return loadedModel
         }
-        let loaded = try loadModel(computeUnits: computeUnits)
-        loadedModel = loaded
-        return loaded
-    }
-
-    private func loadModel(computeUnits: MLComputeUnits) throws -> LoadedModel {
         guard let modelURL else { throw TranscriptionError.modelNotFound }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
-        let model: MLModel
-        do {
-            model = try MLModel(contentsOf: modelURL, configuration: configuration)
-        } catch {
-            throw TranscriptionError.incompatibleModel(error.localizedDescription)
+        // Loading prepares the model for the GPU, and a recording that ends because the app went to
+        // the background is handed over right then.
+        let model = try await retryingInForeground {
+            do {
+                return try load(modelURL, configuration)
+            } catch {
+                throw TranscriptionError.modelLoadFailed(error)
+            }
         }
-        return try LoadedModel(model)
+        let loaded = try LoadedModel(model)
+        loadedModel = loaded
+        return loaded
     }
 }
 
