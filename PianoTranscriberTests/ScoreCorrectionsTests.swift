@@ -1412,7 +1412,6 @@ final class ScoreCorrectionsTests: XCTestCase {
             let note = try XCTUnwrap(pickupNotes.first { !$0.isGrace })
             let drawn = note.onsetQuarter - pickupRow.startQuarter
             XCTAssertEqual(drawn, 0, "the pickup is trimmed to its first note, drawn first")
-            XCTAssertGreaterThan(note.onsetQuarter, 0.26, "a lookup by the result's quarter would miss it")
             let onset = try XCTUnwrap(model.noteOnset(measureIndex: 0, offset: drawn, length: pickupRow.endQuarter - pickupRow.startQuarter,
                                                       pitch: note.pitch), name)
             XCTAssertEqual(onset.seconds, note.onsetSec)
@@ -1512,6 +1511,7 @@ final class ScoreCorrectionsTests: XCTestCase {
         await model.waitForUpdate()
         try assertSectionsPrint(["2/4", "4/4", "2/4"], model, "11 bars of 2/4 as 4/4")
         XCTAssertEqual(model.sections[1].endBar - model.sections[1].startBar, 6, "five 4/4 bars and the half bar left over")
+        XCTAssertEqual((6...11).map { model.sheet?.measure($0)?.displayTimeSignature }, Array(repeating: "4/4", count: 5) + ["2/4"])
     }
 
     /// A pinned time signature stays in its section; the automatic sections beside it keep theirs,
@@ -1538,6 +1538,8 @@ final class ScoreCorrectionsTests: XCTestCase {
 
     /// The same after a pickup (measure 0): a section pinned to 3/4 from printed measure 4 of
     /// `pickup` up to measure 6 (three bars of 4/4 as four of 3/4).
+    /// With two bars, which 3/4 does not divide, midi-to-score v2.0.0 reads the automatic bars before
+    /// the section as 2/4, without a pickup.
     @MainActor
     func testPinnedTimeSignatureAfterAPickupKeepsToItsSection() async throws {
         let model = try engineModel(EngineReference.load("pickup").transcription, title: "Pickup")

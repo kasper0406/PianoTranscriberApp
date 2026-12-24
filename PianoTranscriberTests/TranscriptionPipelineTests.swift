@@ -735,6 +735,7 @@ final class TranscriptionPipelineTests: XCTestCase {
             !fragileOffsets.contains { $0.midi_note == pair.1.key && $0.onset_sec == pair.1.onset }
         }.map(\.1)
         if (robustOffsetErrors.max() ?? 0) > frameTolerance { failures.append("a robust offset differs by more than a frame") }
+        if (offsetErrors.max() ?? 0) > 5 * frameTolerance { failures.append("an offset differs by more than five frames") }
         if (velocityErrors.max() ?? 0) > 1 { failures.append("a velocity differs by more than 1") }
 
         func same(_ predicted: SustainPedalEvent, _ pedal: ReferenceEvents.Pedal) -> Bool {
