@@ -674,8 +674,10 @@ final class RibbonDesign: RollDesign {
         }
         guard point.y >= layout.roll.minY, point.y <= layout.roll.maxY else { return nil }
         isInteracting = true
-        return .scrub(from: point, on: playback, pixelsPerSecond: { self.pixelsPerSecond }, onTap: { self.tapStroke(at: $0) },
-                      onEnd: { self.isInteracting = false })
+        var drag = RollDragHandler.scrub(from: point, on: playback, pixelsPerSecond: { self.pixelsPerSecond },
+                                         onTap: { self.tapStroke(at: $0) }, onEnd: { self.isInteracting = false })
+        drag.wheelMovesAlongTime = point.x >= layout.roll.minX   // not over the keys beside it
+        return drag
     }
 
     /// The top strip shows the whole piece.

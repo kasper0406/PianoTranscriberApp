@@ -24,6 +24,7 @@
 		C0DEC0DE0000000000000002 /* Transcription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000001 /* Transcription.swift */; };
 		C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000003 /* WindowLayout.swift */; };
 		5C0E3E3000000000000000B4 /* ScreenAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000B3 /* ScreenAwake.swift */; };
+		5C0E3E3000000000000000C2 /* AppCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000C1 /* AppCommands.swift */; };
 		5C0E3E3000000000000000B2 /* AppForeground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000B1 /* AppForeground.swift */; };
 		C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000005 /* AudioLoader.swift */; };
 		C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000007 /* MidiFile.swift */; };
@@ -36,6 +37,7 @@
 		C0DEC0DE0000000000000011 /* TranscriptionRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */; };
 		C0DEC0DE0000000000000013 /* TranscriptionLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000012 /* TranscriptionLibrary.swift */; };
 		C0DEC0DE0000000000000015 /* ImportController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000014 /* ImportController.swift */; };
+		5C0E3E3000000000000000C4 /* AudioDrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000C3 /* AudioDrop.swift */; };
 		C0DEC0DE0000000000000017 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000016 /* LibraryView.swift */; };
 		C0DEC0DE0000000000000019 /* TranscriptionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000018 /* TranscriptionRow.swift */; };
 		C0DEC0DE000000000000001B /* MidiExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000001A /* MidiExport.swift */; };
@@ -94,6 +96,7 @@
 		BA41E500000000000000000A /* RollBarsSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E5000000000000000009 /* RollBarsSource.swift */; };
 		BA41E500000000000000000C /* RollBarsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000B /* RollBarsTests.swift */; };
 		5C0E3E3000000000000000A4 /* ScoringMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000A3 /* ScoringMemoryTests.swift */; };
+		5C0E3E3000000000000000C6 /* MacInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000C5 /* MacInputTests.swift */; };
 		BA41E500000000000000000E /* SheetScoreSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E500000000000000000D /* SheetScoreSession.swift */; };
 		5C0E3E3000000000000000A2 /* ScoringMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E3E3000000000000000A1 /* ScoringMemory.swift */; };
 		A0D105110000000000000003 /* AudioRenderShim.m in Sources */ = {isa = PBXBuildFile; fileRef = A0D105110000000000000002 /* AudioRenderShim.m */; };
@@ -140,6 +143,7 @@
 		C0DEC0DE0000000000000001 /* Transcription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcription.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000003 /* WindowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLayout.swift; sourceTree = "<group>"; };
 		5C0E3E3000000000000000B3 /* ScreenAwake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenAwake.swift; sourceTree = "<group>"; };
+		5C0E3E3000000000000000C1 /* AppCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCommands.swift; sourceTree = "<group>"; };
 		5C0E3E3000000000000000B1 /* AppForeground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppForeground.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000005 /* AudioLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLoader.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000007 /* MidiFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiFile.swift; sourceTree = "<group>"; };
@@ -154,6 +158,7 @@
 		C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionRecord.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000012 /* TranscriptionLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionLibrary.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000014 /* ImportController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportController.swift; sourceTree = "<group>"; };
+		5C0E3E3000000000000000C3 /* AudioDrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDrop.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000016 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000018 /* TranscriptionRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionRow.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000001A /* MidiExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidiExport.swift; sourceTree = "<group>"; };
@@ -213,6 +218,7 @@
 		BA41E5000000000000000009 /* RollBarsSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsSource.swift; sourceTree = "<group>"; };
 		BA41E500000000000000000B /* RollBarsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RollBarsTests.swift; sourceTree = "<group>"; };
 		5C0E3E3000000000000000A3 /* ScoringMemoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoringMemoryTests.swift; sourceTree = "<group>"; };
+		5C0E3E3000000000000000C5 /* MacInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacInputTests.swift; sourceTree = "<group>"; };
 		BA41E500000000000000000D /* SheetScoreSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetScoreSession.swift; sourceTree = "<group>"; };
 		5C0E3E3000000000000000A1 /* ScoringMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoringMemory.swift; sourceTree = "<group>"; };
 		A0D105110000000000000001 /* AudioRenderShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AudioRenderShim.h; sourceTree = "<group>"; };
@@ -282,6 +288,7 @@
 				C0DEC0DE0000000000000001 /* Transcription.swift */,
 				C0DEC0DE0000000000000003 /* WindowLayout.swift */,
 				5C0E3E3000000000000000B3 /* ScreenAwake.swift */,
+				5C0E3E3000000000000000C1 /* AppCommands.swift */,
 				5C0E3E3000000000000000B1 /* AppForeground.swift */,
 				C0DEC0DE0000000000000005 /* AudioLoader.swift */,
 				7414BDC12BF50755003E242C /* Assets.xcassets */,
@@ -309,6 +316,7 @@
 			children = (
 				BA41E500000000000000000B /* RollBarsTests.swift */,
 				5C0E3E3000000000000000A3 /* ScoringMemoryTests.swift */,
+				5C0E3E3000000000000000C5 /* MacInputTests.swift */,
 				BA41E5000000000000000001 /* RollBarsMeasurementTests.swift */,
 				C0DEC0DE0000000000000076 /* SheetMusicTests.swift */,
 				C0DEC0DE0000000000000090 /* ScoreCorrectionsTests.swift */,
@@ -366,6 +374,7 @@
 				C0DEC0DE0000000000000010 /* TranscriptionRecord.swift */,
 				C0DEC0DE0000000000000012 /* TranscriptionLibrary.swift */,
 				C0DEC0DE0000000000000014 /* ImportController.swift */,
+				5C0E3E3000000000000000C3 /* AudioDrop.swift */,
 				C0DEC0DE0000000000000016 /* LibraryView.swift */,
 				C0DEC0DE0000000000000018 /* TranscriptionRow.swift */,
 				C0DEC0DE000000000000001A /* MidiExport.swift */,
@@ -602,6 +611,7 @@
 				C0DEC0DE0000000000000011 /* TranscriptionRecord.swift in Sources */,
 				C0DEC0DE0000000000000013 /* TranscriptionLibrary.swift in Sources */,
 				C0DEC0DE0000000000000015 /* ImportController.swift in Sources */,
+				5C0E3E3000000000000000C4 /* AudioDrop.swift in Sources */,
 				C0DEC0DE0000000000000017 /* LibraryView.swift in Sources */,
 				C0DEC0DE0000000000000019 /* TranscriptionRow.swift in Sources */,
 				C0DEC0DE000000000000001B /* MidiExport.swift in Sources */,
@@ -618,6 +628,7 @@
 				C0DEC0DE000000000000001F /* PlayerView.swift in Sources */,
 				C0DEC0DE0000000000000004 /* WindowLayout.swift in Sources */,
 				5C0E3E3000000000000000B4 /* ScreenAwake.swift in Sources */,
+				5C0E3E3000000000000000C2 /* AppCommands.swift in Sources */,
 				5C0E3E3000000000000000B2 /* AppForeground.swift in Sources */,
 				C0DEC0DE0000000000000006 /* AudioLoader.swift in Sources */,
 				C0DEC0DE0000000000000008 /* MidiFile.swift in Sources */,
@@ -652,6 +663,7 @@
 			files = (
 				BA41E500000000000000000C /* RollBarsTests.swift in Sources */,
 				5C0E3E3000000000000000A4 /* ScoringMemoryTests.swift in Sources */,
+				5C0E3E3000000000000000C6 /* MacInputTests.swift in Sources */,
 				BA41E5000000000000000002 /* RollBarsMeasurementTests.swift in Sources */,
 				C0DEC0DE0000000000000077 /* SheetMusicTests.swift in Sources */,
 				C0DEC0DE0000000000000091 /* ScoreCorrectionsTests.swift in Sources */,

@@ -26,9 +26,7 @@ struct RecordingView: View {
             LevelMeter(level: controller.level)
                 .frame(maxWidth: 260)
 
-            Text(UIDevice.current.userInterfaceIdiom == .pad
-                 ? "Put your iPad near the piano and play."
-                 : "Put your phone near the piano and play.")
+            Text(Self.placementHint)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -45,6 +43,13 @@ struct RecordingView: View {
             .disabled(controller.state != .recording)
             .accessibilityHint("Stops recording, saves it and transcribes it")
         }
+    }
+
+    private static var placementHint: LocalizedStringKey {
+        if ProcessInfo.processInfo.isiOSAppOnMac { return "Put your Mac near the piano and play." }
+        return UIDevice.current.userInterfaceIdiom == .pad
+            ? "Put your iPad near the piano and play."
+            : "Put your phone near the piano and play."
     }
 
     static func formattedElapsed(_ seconds: TimeInterval) -> String {

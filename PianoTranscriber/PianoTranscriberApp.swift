@@ -11,6 +11,7 @@ import SwiftUI
 
 @main
 struct PianoTranscriberApp: App {
+    @UIApplicationDelegateAdaptor private var appDelegate: AppDelegate
     /// Everything the app needs to run, or the reason it cannot.
     private let launch: Result<Services, StartupFailure>
 
@@ -22,6 +23,7 @@ struct PianoTranscriberApp: App {
         let recorder: RecordingController
         /// Shared by every player screen; see `AudioManager`.
         let audioManager: AudioManager
+        let commands: AppCommandCenter
         let startupError: String?
     }
 
@@ -31,7 +33,9 @@ struct PianoTranscriberApp: App {
 
     init() {
         launch = Self.makeServices()
+        appDelegate.setCommands(try? launch.get().commands)
         MidiExport.removeTemporaryFiles()
+        DroppedAudio.removeTemporaryFiles()
     }
 
     var body: some Scene {
@@ -43,6 +47,7 @@ struct PianoTranscriberApp: App {
                     importer: services.importer,
                     recorder: services.recorder,
                     audioManager: services.audioManager,
+                    commands: services.commands,
                     startupError: services.startupError
                 )
                 .modelContainer(services.container)
@@ -50,6 +55,7 @@ struct PianoTranscriberApp: App {
                 StartupFailureView(message: failure.message)
             }
         }
+        .commands { AppCommands(center: try? launch.get().commands) }
     }
 
     /// Opens the persistent store together with its audio folder. If either fails, falls back to
@@ -109,7 +115,8 @@ struct PianoTranscriberApp: App {
             releasePlayback: { audioManager.releaseResources() },
             handOff: { record in importer.transcribe(record) }
         )
-        return Services(container: container, library: library, importer: importer, recorder: recorder, audioManager: audioManager, startupError: startupError)
+        return Services(container: container, library: library, importer: importer, recorder: recorder, audioManager: audioManager,
+                        commands: AppCommandCenter(importer: importer, recorder: recorder), startupError: startupError)
     }
 }
 

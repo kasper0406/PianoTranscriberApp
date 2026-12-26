@@ -55,6 +55,65 @@ final class PianoTranscriberUITests: XCTestCase {
         }
     }
 
+    /// The app with its sample in the library, which is in front.
+    private func libraryWithTheSample() -> (app: XCUIApplication, row: XCUIElement) {
+        let app = XCUIApplication()
+        app.launchArguments += ["-PTSampleLibrary", "YES", "-PTScoringMemory", "8000", "-pianoRoll.design", "waterfall"]
+        app.launch()
+        let row = app.staticTexts["Sample"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        // The commands are off while the launch screen fades, which is hidden from accessibility.
+        Thread.sleep(forTimeInterval: 3)
+        // The first key a test types after a launch does not arrive in the simulator, whichever it is.
+        app.typeKey("x", modifierFlags: [])
+        Thread.sleep(forTimeInterval: 1)
+        return (app, row)
+    }
+
+    /// Regression: iOS 18 has a Find command of its own with ⌘F, and dropped the app's.
+    func testCommandFSearches() throws {
+        let (app, _) = libraryWithTheSample()
+        app.typeKey("f", modifierFlags: .command)
+        let field = app.searchFields.firstMatch
+        let focused = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: field)
+        wait(for: [focused], timeout: 5)
+        app.typeText("Sam p")
+        XCTAssertEqual(field.value as? String, "Sam p", "the space bar types in the search field")
+    }
+
+    /// Regression: iOS 18 has an Open command of its own with ⌘O, and dropped the app's.
+    func testCommandOShowsTheFilePicker() throws {
+        let (app, row) = libraryWithTheSample()
+        XCTAssertTrue(row.isHittable)
+        app.typeKey("o", modifierFlags: .command)
+        let covered = expectation(for: NSPredicate(format: "isHittable == false"), evaluatedWith: row)
+        wait(for: [covered], timeout: 10)
+    }
+
+    /// Regression: iOS 18 dropped ⌘R together with ⌘O. Recording starts, or needs permission first.
+    func testCommandRRecords() throws {
+        let (app, row) = libraryWithTheSample()
+        XCTAssertTrue(row.isHittable)
+        app.typeKey("r", modifierFlags: .command)
+        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let answered = expectation(for: NSPredicate { _, _ in app.buttons["Stop"].exists || app.alerts["Microphone Access Needed"].exists || permission.exists }, evaluatedWith: nil)
+        wait(for: [answered], timeout: 10)
+    }
+
+    func testShortcutsInThePlayer() throws {
+        let (app, row) = libraryWithTheSample()
+        row.tap()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 15))
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+        app.typeKey(" ", modifierFlags: [])
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+
+        app.typeKey("o", modifierFlags: .command)
+        let covered = expectation(for: NSPredicate(format: "isHittable == false"), evaluatedWith: app.buttons["Play"].firstMatch)
+        wait(for: [covered], timeout: 10)
+    }
+
     /// Leaving the player releases its audio. Coming back, from the sheet music pushed over it or
     /// by opening it again from the library, makes it playable, also when it was left mid-flick.
     func testLeavingThePlayerAndComingBack() throws {

@@ -1002,7 +1002,8 @@ final class EditorDesign: RollDesign {
                 state.last = location
             },
             ended: { [weak self] _, _ in self?.isInteracting = false },
-            cancelled: { [weak self] in self?.isInteracting = false }
+            cancelled: { [weak self] in self?.isInteracting = false },
+            axis: .vertical
         )
     }
 

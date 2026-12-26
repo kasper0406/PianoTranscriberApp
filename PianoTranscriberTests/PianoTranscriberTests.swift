@@ -203,6 +203,10 @@ final class PianoTranscriberTests: XCTestCase {
         let mismatchedFormat = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
         let mismatchedBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: mismatchedFormat, frameCapacity: 256))
         mismatchedBuffer.frameLength = 256
+        // Before iOS 26 the converter releases a buffer it refuses once too often, which crashes when
+        // the test ends. The app only gives it buffers of its own format; here one more retain makes
+        // up for it.
+        if #unavailable(iOS 26) { _ = Unmanaged.passRetained(mismatchedBuffer) }
 
         var provided = false
         let nextInput = { () -> AVAudioPCMBuffer? in
