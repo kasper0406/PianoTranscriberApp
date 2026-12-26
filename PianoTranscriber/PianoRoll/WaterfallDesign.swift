@@ -720,7 +720,8 @@ final class WaterfallDesign: RollDesign {
                 }
                 finish()
             },
-            cancelled: { finish() }
+            cancelled: { finish() },
+            axis: .horizontal
         )
     }
 

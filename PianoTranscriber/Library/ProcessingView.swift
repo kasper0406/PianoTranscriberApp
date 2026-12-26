@@ -49,6 +49,7 @@ struct ProcessingView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: cancel)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
         }

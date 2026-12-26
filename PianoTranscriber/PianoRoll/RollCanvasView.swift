@@ -51,6 +51,7 @@ struct RollCanvasView: View {
                     .contentShape(Rectangle())
                     .gesture(dragGesture)
                     .gesture(pinchGesture)
+                    .gesture(scrollGesture)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { fullFrame = $0 }
                     .ignoresSafeArea(.container)
             }
@@ -167,6 +168,15 @@ struct RollCanvasView: View {
         )
     }
 
+    private var scrollGesture: RollScrollGesture {
+        RollScrollGesture(
+            began: { pointer in gestures.scrollBegan(at: pointer, design: design) },
+            changed: { translation in gestures.scrollChanged(translation) },
+            ended: { velocity in gestures.scrollEnded(velocity: velocity) },
+            cancelled: { gestures.scrollCancelled() }
+        )
+    }
+
     private var accessibilityValue: String {
         let position = playback.displayPosition
         var parts = [String(localized: "\(RollTimeFormat.spoken(position)) of \(RollTimeFormat.spoken(playback.duration))")]
@@ -208,11 +218,14 @@ private final class GestureTracker {
     private var pinchingDesign: (any RollDesign)?
     private var isPinching: Bool { pinchingDesign != nil }
     private var ignoresDrag = false
+    /// The scroll in progress, if any. Whichever of drag, pinch and scroll starts last wins.
+    private var scroll: RollScrollTracker?
 
     func dragChanged(start: CGPoint, location: CGPoint, design: any RollDesign) {
         if dragStart != start {
             // A new touch (the previous one may have been cancelled without an end).
             handler?.cancelled()
+            scrollCancelled()
             dragStart = start
             ignoresDrag = isPinching
             handler = isPinching ? nil : design.beginDrag(at: start)
@@ -235,6 +248,7 @@ private final class GestureTracker {
 
     func pinchBegan(_ pinch: RollPinch, design: any RollDesign) {
         pinchEnded()
+        scrollCancelled()
         handler?.cancelled()
         handler = nil
         ignoresDrag = true
@@ -252,6 +266,31 @@ private final class GestureTracker {
         design.endPinch()
     }
 
+    func scrollBegan(at pointer: CGPoint, design: any RollDesign) {
+        scrollCancelled()
+        guard !isPinching else { return }
+        handler?.cancelled()
+        handler = nil
+        ignoresDrag = true
+        scroll = RollScrollTracker(at: pointer, design: design)
+    }
+
+    func scrollChanged(_ translation: CGPoint) {
+        scroll?.scroll(by: translation)
+    }
+
+    func scrollEnded(velocity: CGVector) {
+        let ending = scroll
+        scroll = nil
+        ending?.end(velocity: velocity)
+    }
+
+    func scrollCancelled() {
+        let ending = scroll
+        scroll = nil
+        ending?.cancel()
+    }
+
     /// The drag ended or was cancelled (e.g. when the pinch took the touches): close its handler.
     /// The pinch reports its own end through the UIKit recognizer.
     func touchEnded() {
@@ -264,6 +303,7 @@ private final class GestureTracker {
         handler?.cancelled()
         reset()
         pinchEnded()
+        scrollCancelled()
     }
 
     private func reset() {

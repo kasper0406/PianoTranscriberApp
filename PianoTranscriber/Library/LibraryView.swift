@@ -13,6 +13,7 @@ struct LibraryView: View {
     let importer: ImportController
     let recorder: RecordingController
     let audioManager: AudioManager
+    @Bindable var commands: AppCommandCenter
     /// Shown once at launch if the library could not be opened.
     var startupError: String?
 
@@ -20,10 +21,12 @@ struct LibraryView: View {
 
     @State private var path: [TranscriptionRecord] = []
     @State private var searchText = ""
-    @State private var isPickingFile = false
     @State private var renaming: TranscriptionRecord?
     @State private var errorMessage: String?
+    /// Dropped files that have been copied, until the importer can take them.
+    @State private var droppedItems: [DroppedAudio.Item] = []
     @State private var isShowingStartupError = false
+    @FocusState private var isSearchFocused: Bool
     @State private var processing = ProcessingPresenter()
     /// The launch screen is still being carried into the app (see `LaunchCurtain`).
     @State private var isLaunching = true
@@ -51,10 +54,14 @@ struct LibraryView: View {
                 }
             }
             .navigationDestination(for: TranscriptionRecord.self) { record in
-                PlayerView(record: record, library: library, audioManager: audioManager)
+                PlayerView(record: record, library: library, audioManager: audioManager, commands: commands)
+                    // A file imported over an open player replaces its record; the roll starts afresh.
+                    .id(record.id)
             }
         }
-        .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.audio]) { result in
+        .audioDropTarget(isEnabled: commands.canImport, onDrop: importDropped)
+        .task(id: droppedItems.count) { await importDroppedItems() }
+        .fileImporter(isPresented: $commands.isPickingFile, allowedContentTypes: [.audio]) { result in
             switch result {
             case .success(let url):
                 startImport(url)
@@ -124,6 +131,15 @@ struct LibraryView: View {
                 processing.showResult(ofRun: importer.importedRun)
             }
         }
+        .onChange(of: path.isEmpty, initial: true) { _, isEmpty in
+            commands.isLibraryInFront = isEmpty
+        }
+        .onChange(of: records.isEmpty, initial: true) { _, isEmpty in
+            commands.hasTranscriptions = !isEmpty
+        }
+        .onChange(of: isBlocked, initial: true) { _, isBlocked in
+            commands.isLibraryBlocked = isBlocked
+        }
         .renameAlert(for: $renaming, library: library)
         .messageAlert("Something Went Wrong", message: $errorMessage)
         .alert(
@@ -131,7 +147,7 @@ struct LibraryView: View {
             isPresented: Binding(get: { recorder.state == .permissionDenied }, set: { if !$0 { recorder.dismissMessage() } })
         ) {
             Button("Open Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
+                if let url = Self.microphoneSettingsURL {
                     openURL(url)
                 }
             }
@@ -162,6 +178,14 @@ struct LibraryView: View {
         }
     }
 
+    /// Where the user can allow the microphone. A Mac has no settings page for the app with that
+    /// switch; it is in System Settings under Privacy & Security.
+    private static var microphoneSettingsURL: URL? {
+        URL(string: ProcessInfo.processInfo.isiOSAppOnMac
+            ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            : UIApplication.openSettingsURLString)
+    }
+
     private var showsEmptyState: Bool {
         emptyStateWhileProcessing ?? records.isEmpty
     }
@@ -174,6 +198,11 @@ struct LibraryView: View {
 
     private var isCoverWanted: Bool {
         isShowingProcessing && !isLaunching
+    }
+
+    /// The launch screen or an alert is in front.
+    private var isBlocked: Bool {
+        isLaunching || renaming != nil || errorMessage != nil || isShowingStartupError
     }
 
     /// Primary actions along the bottom edge.
@@ -212,7 +241,7 @@ struct LibraryView: View {
 
     private var importButton: some View {
         Button {
-            isPickingFile = true
+            commands.isPickingFile = true
         } label: {
             Label("Import", systemImage: "square.and.arrow.down")
                 .labelStyle(.titleAndIcon)
@@ -256,6 +285,7 @@ struct LibraryView: View {
                     onRename: { renaming = record },
                     onDelete: { delete(record) }
                 )
+                .leavesDropsToAudioDropTarget()
             }
         }
         .overlay {
@@ -264,6 +294,13 @@ struct LibraryView: View {
             }
         }
         .searchable(text: $searchText, prompt: "Search titles")
+        .searchFocused($isSearchFocused)
+        .onChange(of: commands.isSearching) { _, isSearching in
+            // A request from the Search command; the field has the keyboard from here on.
+            guard isSearching else { return }
+            isSearchFocused = true
+            commands.isSearching = false
+        }
     }
 
     private func startImport(_ url: URL, removeSourceAfterImport: Bool = false) {
@@ -273,6 +310,35 @@ struct LibraryView: View {
         // transcribed first; also while a stopped recording is still being saved.
         recorder.afterRecording {
             importer.importFile(at: url, removeSourceAfterImport: removeSourceAfterImport)
+        }
+    }
+
+    /// Files dropped on the app, transcribed one after the other like files from the picker.
+    private func importDropped(_ providers: [NSItemProvider]) {
+        DroppedAudio.load(providers) { items in
+            guard !items.isEmpty else { return }
+            droppedItems += items
+        }
+    }
+
+    /// Hands the dropped files that have arrived to the importer. Copying a large file, or one
+    /// from the cloud, can take a while, so a recording, the file picker or an alert may be up by
+    /// then; the files wait until it is gone.
+    private func importDroppedItems() async {
+        guard !droppedItems.isEmpty else { return }
+        while !commands.canTakeDroppedFiles {
+            // Not everything that can be in the way can be observed.
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return }
+        }
+        let items = droppedItems
+        droppedItems = []
+        audioManager.pauseForSystem()
+        for item in items {
+            switch item {
+            case .file(let url): importer.importFile(at: url, removeSourceAfterImport: true)
+            case .unreadable(let name, let error): importer.reportUnreadableFile(named: name, error: error)
+            }
         }
     }
 

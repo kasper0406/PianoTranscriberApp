@@ -14,13 +14,14 @@ Everything runs on the device. Nothing is sent to a server.
 
 ## Features
 
-- **Record or import.** Record directly in the app, pick an audio file, or open one from another app such as Files or Voice Memos. Recordings and imports can be up to 20 minutes long; a recording stops by itself at 20 minutes and is transcribed up to there.
+- **Record or import.** Record directly in the app, pick an audio file, drop one or more on the app, or open one from another app such as Files or Voice Memos. Recordings and imports can be up to 20 minutes long; a recording stops by itself at 20 minutes and is transcribed up to there.
 - **Notes, velocity and pedal.** Each note has its timing and velocity, and sustain pedal presses are transcribed too. A note ends when its key comes up; where the pedal keeps it sounding, the piano roll draws a faint tail and playback and the MIDI export sustain it with the pedal.
 - **Three piano roll designs**, switchable while the music plays:
   - **Waterfall** — notes fall onto a keyboard, bass on the left and treble on the right.
   - **Editor** — a horizontal roll with a time ruler, velocity and pedal lanes, and an overview of the whole piece.
   - **Ribbon** — each note drawn as its sound: thick at the attack, thinning as it decays, over a wash while the pedal is held.
 - **Listen back** to the transcription, the original recording, or a mix of both, in sync with the roll.
+- **Keyboard and trackpad.** On an iPad with a keyboard, or on an Apple silicon Mac: ⌘O imports, ⌘R records and stops, ⌘F searches; in a transcription, space plays and pauses, ← and → skip five seconds, ⌘← goes back to the start, ⌘1 to ⌘3 choose the roll and ⌘4 shows the sheet music. A trackpad or mouse wheel scrolls the roll.
 - **Library.** Transcriptions are saved on the device and can be renamed, searched and deleted.
 - **Export MIDI** through the share sheet.
 - Portrait and landscape, light and dark, on iPhone and iPad.

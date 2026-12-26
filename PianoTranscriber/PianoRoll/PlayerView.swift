@@ -19,6 +19,7 @@ struct PlayerView: View {
     let record: TranscriptionRecord
     let library: TranscriptionLibrary
     let audioManager: AudioManager
+    let commands: AppCommandCenter
 
     @State private var playback = RollPlayback()
     @State private var transcription: Transcription?
@@ -53,7 +54,10 @@ struct PlayerView: View {
                 PianoRollView(transcription: transcription, title: record.title, audioManager: audioManager, playback: playback,
                               bars: bars)
                     .overlay(alignment: .top) { barsRiskNote }
-                    .onAppear { stage(transcription) }
+                    .onAppear {
+                        stage(transcription)
+                        updateCommands()
+                    }
             } else if let loadError {
                 ContentUnavailableView("Can't Open Transcription", systemImage: "exclamationmark.triangle", description: Text(loadError))
             } else {
@@ -98,6 +102,7 @@ struct PlayerView: View {
                                saveOptions: { options in try library.saveScoreOptions(options, for: record) })
             }
         }
+        .onChange(of: renaming == nil) { updateCommands() }
         .messageAlert("Playback Unavailable", message: Bindable(playback).playbackError)
         .task {
             await load()
@@ -120,6 +125,7 @@ struct PlayerView: View {
         }
         .onDisappear {
             ScreenAwake.shared.keep(false, for: .playing)
+            commands.hidePlayer(playback)
             playback.release()
         }
     }
@@ -132,6 +138,16 @@ struct PlayerView: View {
         defer { if isFirst { DebugLaunchOptions.applyAfterStaging(playback) } }
         #endif
         playback.stage(transcription, on: audioManager)
+    }
+
+    /// The menu commands act on this roll while it is in front, but not on a roll behind the rename
+    /// alert, whose text fields need the space bar and the arrow keys.
+    private func updateCommands() {
+        guard renaming == nil, !showsSheetMusic, let transcription else {
+            commands.hidePlayer(playback)
+            return
+        }
+        commands.showPlayer(.init(playback: playback, hasNotes: !transcription.notes.isEmpty, openSheetMusic: openSheetMusic))
     }
 
     /// Opens the sheet. Its scoring joins the roll's if that is under way (same corrections), or

@@ -83,6 +83,14 @@ struct DirectionalPinchTracker: Equatable, Sendable {
     }
 }
 
+extension RollPinch {
+    /// A pinch on a trackpad, which reports how far but not where the fingers are: it has no
+    /// direction, and zooms around the pointer.
+    static func trackpad(scale: CGFloat, at pointer: CGPoint) -> RollPinch {
+        RollPinch(anchor: pointer, axis: .both, scale: scale, scaleX: scale, scaleY: scale)
+    }
+}
+
 /// The UIKit pinch, bridged into the canvas host. It recognises alongside the host's SwiftUI
 /// drag (the host decides that a pinch cancels the one-finger drag it began from).
 struct DirectionalPinchGesture: UIGestureRecognizerRepresentable {
@@ -93,6 +101,8 @@ struct DirectionalPinchGesture: UIGestureRecognizerRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var tracker: DirectionalPinchTracker?
+        /// Where the pointer was when a trackpad pinch began.
+        var trackpadAnchor: CGPoint?
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -114,6 +124,17 @@ struct DirectionalPinchGesture: UIGestureRecognizerRepresentable {
         let coordinator = context.coordinator
         switch recognizer.state {
         case .began, .changed:
+            // A trackpad's fingers are not touches.
+            if recognizer.numberOfTouches == 0, coordinator.tracker == nil {
+                if let anchor = coordinator.trackpadAnchor {
+                    changed(.trackpad(scale: recognizer.scale, at: anchor))
+                } else {
+                    let anchor = context.converter.localLocation
+                    coordinator.trackpadAnchor = anchor
+                    began(.trackpad(scale: recognizer.scale, at: anchor))
+                }
+                return
+            }
             // Lifting one finger keeps the pinch alive with a single touch: hold the last value.
             guard recognizer.numberOfTouches >= 2, let view = recognizer.view else { return }
             // Touch locations come in the recognizer's view; shift them into the SwiftUI view's
@@ -134,12 +155,86 @@ struct DirectionalPinchGesture: UIGestureRecognizerRepresentable {
                 began(tracker.start)
             }
         case .ended, .cancelled, .failed:
-            if coordinator.tracker != nil {
+            if coordinator.tracker != nil || coordinator.trackpadAnchor != nil {
                 coordinator.tracker = nil
+                coordinator.trackpadAnchor = nil
                 ended()
             }
         default:
             break
         }
     }
+}
+
+/// Scrolling with a trackpad or a mouse wheel over the roll, reported like a drag that starts at
+/// the pointer. Touches are left to the host's own drag.
+struct RollScrollGesture: UIGestureRecognizerRepresentable {
+    var began: @MainActor (_ pointer: CGPoint) -> Void
+    var changed: @MainActor (_ translation: CGPoint) -> Void
+    /// The velocity is in points per second.
+    var ended: @MainActor (_ velocity: CGVector) -> Void
+    var cancelled: @MainActor () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer = UIPanGestureRecognizer()
+        recognizer.allowedScrollTypesMask = .all
+        recognizer.allowedTouchTypes = []
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began:
+            began(context.converter.localLocation)
+            changed(recognizer.translation(in: recognizer.view))
+        case .changed:
+            changed(recognizer.translation(in: recognizer.view))
+        case .ended:
+            changed(recognizer.translation(in: recognizer.view))
+            let velocity = recognizer.velocity(in: recognizer.view)
+            ended(CGVector(dx: velocity.x, dy: velocity.y))
+        case .cancelled, .failed:
+            cancelled()
+        default:
+            break
+        }
+    }
+}
+
+/// Follows one scroll as the drag it stands for.
+@MainActor
+struct RollScrollTracker {
+    /// A scroll shorter than this (points), or one across the only direction the drag has, does
+    /// nothing. In particular it is not a tap where the pointer is.
+    static let minimumDistance: CGFloat = 8
+
+    private let start: CGPoint
+    private var location: CGPoint
+    private var hasStarted = false
+    private let handler: RollDragHandler
+
+    /// Nil where the design has nothing to drag.
+    init?(at pointer: CGPoint, design: any RollDesign) {
+        guard let handler = design.beginDrag(at: pointer) else { return nil }
+        self.handler = handler
+        start = pointer
+        location = pointer
+    }
+
+    mutating func scroll(by translation: CGPoint) {
+        location = CGPoint(x: start.x + translation.x, y: start.y + translation.y)
+        let distance = switch handler.axis {
+        case .horizontal: abs(translation.x)
+        case .vertical: abs(translation.y)
+        case nil: hypot(translation.x, translation.y)
+        }
+        if distance >= Self.minimumDistance { hasStarted = true }
+        if hasStarted { handler.changed(location) }
+    }
+
+    func end(velocity: CGVector) {
+        if hasStarted { handler.ended(location, velocity) } else { handler.cancelled() }
+    }
+
+    func cancel() { handler.cancelled() }
 }

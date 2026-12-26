@@ -60,6 +60,8 @@ final class ImportController {
         case file(URL, removeSource: Bool)
         /// Transcribe a saved record that is not transcribed yet (a recording), in place.
         case record(TranscriptionRecord)
+        /// A file that could not be had, reported in its turn like one that cannot be copied.
+        case unreadable(name: String, error: any Error)
     }
 
     /// - Parameter transcribe: replaces the model in tests.
@@ -72,6 +74,11 @@ final class ImportController {
 
     func importFile(at url: URL, removeSourceAfterImport: Bool = false) {
         enqueue(.file(url, removeSource: removeSourceAfterImport))
+    }
+
+    /// Reports a file another app offered (a drop) but did not deliver.
+    func reportUnreadableFile(named name: String, error: any Error) {
+        enqueue(.unreadable(name: name, error: error))
     }
 
     /// Transcribes a saved record that is not transcribed yet (a recording) and updates it in
@@ -161,6 +168,8 @@ final class ImportController {
                 // Deleted while it waited in the queue.
                 guard record.isAvailable else { continue }
                 name = record.title
+            case .unreadable(let fileName, _):
+                name = fileName
             }
             do {
                 let result: TranscriptionRecord
@@ -170,6 +179,8 @@ final class ImportController {
                 case .record(let record):
                     try await library.transcribe(record, transcribe: transcribeAudio)
                     result = record
+                case .unreadable(_, let error):
+                    throw LibraryError.audioCopyFailed(error)
                 }
                 importedRun = run
                 importedRecord = result
@@ -203,10 +214,11 @@ final class ImportController {
         return try await engine.transcribe(url) { [weak self] in self?.progress = $0 }
     }
 
-    /// Removes an Inbox copy once it has been imported (or dropped). Records are never touched.
+    /// Removes an Inbox copy, or the copy of a dropped file with its folder, once it has been
+    /// imported or left out. Records are never touched.
     private func cleanUp(_ request: Request) {
         if case .file(let url, removeSource: true) = request {
-            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: DroppedAudio.folder(ofCopy: url) ?? url)
         }
     }
 

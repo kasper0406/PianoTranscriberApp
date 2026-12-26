@@ -88,6 +88,9 @@ struct RollDragHandler {
     var ended: @MainActor (CGPoint, CGVector) -> Void = { _, _ in }
     /// The system took the touch, or a second finger turned it into a pinch.
     var cancelled: @MainActor () -> Void = {}
+    /// The one direction this drag moves something in, if there is only one. A scroll the other
+    /// way is not for it (a finger that moves the other way may still be a tap).
+    var axis: Axis?
 }
 
 extension RollDragHandler {
@@ -123,7 +126,8 @@ extension RollDragHandler {
             cancelled: {
                 onEnd()
                 if hasStarted { playback.endScrub() }
-            }
+            },
+            axis: .horizontal
         )
     }
 
@@ -161,7 +165,8 @@ extension RollDragHandler {
                     playback.scrub(to: origin)
                     playback.endScrub()
                 }
-            }
+            },
+            axis: .horizontal
         )
     }
 }
