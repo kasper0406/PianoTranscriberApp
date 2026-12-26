@@ -457,6 +457,34 @@ final class OverviewDragTests: XCTestCase {
         XCTAssertEqual(playback.position, 5, accuracy: 1e-9)
     }
 
+    /// A mouse wheel only turns up and down: wheel down moves forward over the Ribbon's roll, and
+    /// does nothing over its strip or keys. A trackpad stays directional.
+    func testAWheelMovesThroughTheMusicOverTheRibbonsRoll() throws {
+        let playback = try makePlayback()
+        let design = RibbonDesign(playback: playback)
+        render(design)
+        let layout = try XCTUnwrap(design.layout)
+        let scale = Double(design.pixelsPerSecond)
+        func scroll(_ input: RollScrollInput, at point: CGPoint, by dy: CGFloat, velocity: CGFloat = 0) throws {
+            playback.seek(to: 5)
+            var scroll = try XCTUnwrap(RollScrollTracker(at: point, input: input, design: design))
+            scroll.scroll(by: CGPoint(x: 0, y: dy))
+            scroll.end(velocity: CGVector(dx: 0, dy: velocity))
+        }
+        let roll = CGPoint(x: layout.roll.midX, y: layout.roll.midY)
+        try scroll(.wheel, at: roll, by: -40)
+        XCTAssertEqual(playback.position, 5 + 40 / scale, accuracy: 1e-6, "wheel down")
+        try scroll(.wheel, at: roll, by: 40)
+        XCTAssertEqual(playback.position, 5 - 40 / scale, accuracy: 1e-6, "wheel up")
+        try scroll(.wheel, at: roll, by: -40, velocity: -800)
+        XCTAssertGreaterThan(try XCTUnwrap(playback.inertia).position(at: .greatestFiniteMagnitude), playback.position, "coasts on")
+        for (input, point) in [(RollScrollInput.trackpad, roll), (.wheel, CGPoint(x: layout.strip.midX, y: layout.strip.midY)),
+                               (.wheel, CGPoint(x: layout.roll.minX - 4, y: layout.roll.midY))] {
+            try scroll(input, at: point, by: -40)
+            XCTAssertEqual(playback.position, 5, accuracy: 1e-9)
+        }
+    }
+
     /// The Editor's ruler and the Ribbon's roll: dragging left moves forward at the design's scale
     /// once the finger has moved, a flick coasts on, and a cancelled drag stays where it is.
     func testScrubbingFollowsTheFingerAndCoastsInTheEditorAndTheRibbon() async throws {

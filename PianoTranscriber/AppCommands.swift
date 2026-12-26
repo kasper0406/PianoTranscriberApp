@@ -194,22 +194,44 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// Nil when the library could not be opened.
     fileprivate static var commands: AppCommandCenter?
 
-    func setCommands(_ commands: AppCommandCenter?) { Self.commands = commands }
+    func setCommands(_ commands: AppCommandCenter?) {
+        Self.commands = commands
+        if #available(iOS 26, *) { return }
+        rebuildMenuOnChange()
+    }
+
+    /// The menu says what is available and whether it records, as of when it was built.
+    private func rebuildMenuOnChange() {
+        guard let commands = Self.commands else { return }
+        withObservationTracking {
+            _ = (commands.canImport, commands.canToggleRecording, commands.canSearch, commands.isRecording)
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                UIMenuSystem.main.setNeedsRebuild()
+                self?.rebuildMenuOnChange()
+            }
+        }
+    }
 
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         if #available(iOS 26, *) { return }
         guard builder.system == .main else { return }
-        builder.replaceChildren(ofMenu: .open) { _ in
-            [UIKeyCommand(title: String(localized: "Import Audio…"), action: #selector(UIApplication.importAudioFromMenu),
-                          input: "o", modifierFlags: .command),
-             UIKeyCommand(title: Self.commands?.isRecording == true ? String(localized: "Stop Recording") : String(localized: "Record Audio"),
-                          action: #selector(UIApplication.toggleRecordingFromMenu), input: "r", modifierFlags: .command)]
-        }
-        builder.replaceChildren(ofMenu: .find) { _ in
-            [UIKeyCommand(title: String(localized: "Search Transcriptions"), action: #selector(UIApplication.searchTranscriptionsFromMenu),
-                          input: "f", modifierFlags: .command)]
-        }
+        builder.replaceChildren(ofMenu: .open) { _ in Self.fileCommands(for: Self.commands) }
+        builder.replaceChildren(ofMenu: .find) { _ in Self.searchCommands(for: Self.commands) }
+    }
+
+    static func fileCommands(for commands: AppCommandCenter?) -> [UIKeyCommand] {
+        [UIKeyCommand(title: String(localized: "Import Audio…"), action: #selector(UIApplication.importAudioFromMenu),
+                      input: "o", modifierFlags: .command, attributes: commands?.canImport == true ? [] : .disabled),
+         UIKeyCommand(title: commands?.isRecording == true ? String(localized: "Stop Recording") : String(localized: "Record Audio"),
+                      action: #selector(UIApplication.toggleRecordingFromMenu), input: "r", modifierFlags: .command,
+                      attributes: commands?.canToggleRecording == true ? [] : .disabled)]
+    }
+
+    static func searchCommands(for commands: AppCommandCenter?) -> [UIKeyCommand] {
+        [UIKeyCommand(title: String(localized: "Search Transcriptions"), action: #selector(UIApplication.searchTranscriptionsFromMenu),
+                      input: "f", modifierFlags: .command, attributes: commands?.canSearch == true ? [] : .disabled)]
     }
 }
 

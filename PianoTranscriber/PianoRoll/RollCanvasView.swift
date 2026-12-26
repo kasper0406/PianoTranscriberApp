@@ -51,7 +51,8 @@ struct RollCanvasView: View {
                     .contentShape(Rectangle())
                     .gesture(dragGesture)
                     .gesture(pinchGesture)
-                    .gesture(scrollGesture)
+                    .gesture(scrollGesture(.trackpad))
+                    .gesture(scrollGesture(.wheel))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { fullFrame = $0 }
                     .ignoresSafeArea(.container)
             }
@@ -168,9 +169,10 @@ struct RollCanvasView: View {
         )
     }
 
-    private var scrollGesture: RollScrollGesture {
+    private func scrollGesture(_ input: RollScrollInput) -> RollScrollGesture {
         RollScrollGesture(
-            began: { pointer in gestures.scrollBegan(at: pointer, design: design) },
+            input: input,
+            began: { pointer in gestures.scrollBegan(at: pointer, input: input, design: design) },
             changed: { translation in gestures.scrollChanged(translation) },
             ended: { velocity in gestures.scrollEnded(velocity: velocity) },
             cancelled: { gestures.scrollCancelled() }
@@ -266,13 +268,13 @@ private final class GestureTracker {
         design.endPinch()
     }
 
-    func scrollBegan(at pointer: CGPoint, design: any RollDesign) {
+    func scrollBegan(at pointer: CGPoint, input: RollScrollInput, design: any RollDesign) {
         scrollCancelled()
         guard !isPinching else { return }
         handler?.cancelled()
         handler = nil
         ignoresDrag = true
-        scroll = RollScrollTracker(at: pointer, design: design)
+        scroll = RollScrollTracker(at: pointer, input: input, design: design)
     }
 
     func scrollChanged(_ translation: CGPoint) {

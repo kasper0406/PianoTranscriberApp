@@ -167,8 +167,10 @@ struct DirectionalPinchGesture: UIGestureRecognizerRepresentable {
 }
 
 /// Scrolling with a trackpad or a mouse wheel over the roll, reported like a drag that starts at
-/// the pointer. Touches are left to the host's own drag.
+/// the pointer. Touches are left to the host's own drag. A trackpad scrolls continuously, a mouse
+/// wheel in steps: each needs a gesture of its own to be told apart.
 struct RollScrollGesture: UIGestureRecognizerRepresentable {
+    var input: RollScrollInput
     var began: @MainActor (_ pointer: CGPoint) -> Void
     var changed: @MainActor (_ translation: CGPoint) -> Void
     /// The velocity is in points per second.
@@ -177,7 +179,7 @@ struct RollScrollGesture: UIGestureRecognizerRepresentable {
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let recognizer = UIPanGestureRecognizer()
-        recognizer.allowedScrollTypesMask = .all
+        recognizer.allowedScrollTypesMask = input == .wheel ? .discrete : .continuous
         recognizer.allowedTouchTypes = []
         return recognizer
     }
@@ -201,6 +203,11 @@ struct RollScrollGesture: UIGestureRecognizerRepresentable {
     }
 }
 
+enum RollScrollInput: Sendable {
+    case trackpad
+    case wheel
+}
+
 /// Follows one scroll as the drag it stands for.
 @MainActor
 struct RollScrollTracker {
@@ -212,16 +219,22 @@ struct RollScrollTracker {
     private var location: CGPoint
     private var hasStarted = false
     private let handler: RollDragHandler
+    /// An ordinary wheel only turns up and down. Where the design asks for it, that moves along the
+    /// horizontal time axis instead: wheel down, which moves a page's content up, moves forward.
+    private let turnsWheel: Bool
 
     /// Nil where the design has nothing to drag.
-    init?(at pointer: CGPoint, design: any RollDesign) {
+    init?(at pointer: CGPoint, input: RollScrollInput = .trackpad, design: any RollDesign) {
         guard let handler = design.beginDrag(at: pointer) else { return nil }
         self.handler = handler
+        turnsWheel = input == .wheel && handler.wheelMovesAlongTime
         start = pointer
         location = pointer
     }
 
-    mutating func scroll(by translation: CGPoint) {
+    mutating func scroll(by scrolled: CGPoint) {
+        // With Shift held the system reports the wheel as horizontal already.
+        let translation = turnsWheel ? CGPoint(x: scrolled.x + scrolled.y, y: 0) : scrolled
         location = CGPoint(x: start.x + translation.x, y: start.y + translation.y)
         let distance = switch handler.axis {
         case .horizontal: abs(translation.x)
@@ -233,6 +246,7 @@ struct RollScrollTracker {
     }
 
     func end(velocity: CGVector) {
+        let velocity = turnsWheel ? CGVector(dx: velocity.dx + velocity.dy, dy: 0) : velocity
         if hasStarted { handler.ended(location, velocity) } else { handler.cancelled() }
     }
 

@@ -91,6 +91,8 @@ struct RollDragHandler {
     /// The one direction this drag moves something in, if there is only one. A scroll the other
     /// way is not for it (a finger that moves the other way may still be a tap).
     var axis: Axis?
+    /// Whether a mouse wheel, which only turns up and down, moves along a horizontal time axis.
+    var wheelMovesAlongTime = false
 }
 
 extension RollDragHandler {

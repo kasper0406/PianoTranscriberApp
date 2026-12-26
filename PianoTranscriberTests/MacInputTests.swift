@@ -144,6 +144,29 @@ final class AppCommandCenterTests: XCTestCase {
         return playback
     }
 
+    /// The commands that stand in for the system's before iOS 26.
+    func testTheReplacedMenuCommandsFollowWhatIsAvailable() async {
+        func enabled() -> [Bool] {
+            (AppDelegate.fileCommands(for: commands) + AppDelegate.searchCommands(for: commands)).map { !$0.attributes.contains(.disabled) }
+        }
+        XCTAssertEqual(enabled(), [true, true, false], "nothing to search yet")
+        commands.hasTranscriptions = true
+        XCTAssertEqual(enabled(), [true, true, true])
+        commands.isLibraryInFront = false
+        XCTAssertEqual(enabled(), [true, false, false], "in the player")
+        commands.isLibraryInFront = true
+        commands.isLibraryBlocked = true
+        XCTAssertEqual(enabled(), [false, false, false])
+        commands.isLibraryBlocked = false
+
+        XCTAssertEqual(AppDelegate.fileCommands(for: commands).last?.title, "Record Audio")
+        await commands.toggleRecording()
+        XCTAssertEqual(AppDelegate.fileCommands(for: commands).last?.title, "Stop Recording")
+        XCTAssertEqual(enabled(), [false, true, false], "recording can only be stopped")
+        await commands.toggleRecording()
+        XCTAssertTrue(AppDelegate.fileCommands(for: nil).allSatisfy { $0.attributes.contains(.disabled) })
+    }
+
     private func failAnImport() async {
         importer.reportUnreadableFile(named: "Broken.wav", error: Undelivered())
         for _ in 0..<200 where importer.isImporting { await Task.yield() }
@@ -290,6 +313,7 @@ final class RollTrackpadTests: XCTestCase {
         var ends: [(point: CGPoint, velocity: CGVector)] = []
         var cancellations = 0
         var axis: Axis?
+        var wheelMovesAlongTime = false
 
         let id: RollDesignID = .waterfall
         let needsAnimationFrames = false
@@ -298,7 +322,8 @@ final class RollTrackpadTests: XCTestCase {
             guard isDraggable else { return nil }
             return RollDragHandler(changed: { [unowned self] in changes.append($0) },
                                    ended: { [unowned self] in ends.append(($0, $1)) },
-                                   cancelled: { [unowned self] in cancellations += 1 }, axis: axis)
+                                   cancelled: { [unowned self] in cancellations += 1 }, axis: axis,
+                                   wheelMovesAlongTime: wheelMovesAlongTime)
         }
         func beginPinch(_ pinch: RollPinch) {}
         func pinch(_ pinch: RollPinch) {}
@@ -348,6 +373,45 @@ final class RollTrackpadTests: XCTestCase {
         scroll.end(velocity: .zero)
         XCTAssertTrue(design.changes.isEmpty)
         XCTAssertTrue(design.ends.isEmpty)
+        XCTAssertEqual(design.cancellations, 1)
+    }
+
+    func testAWheelMovesAlongTimeWhereTheDesignAsksForIt() throws {
+        let design = DragDesign()
+        design.axis = .horizontal
+        design.wheelMovesAlongTime = true
+        var scroll = try XCTUnwrap(RollScrollTracker(at: CGPoint(x: 100, y: 50), input: .wheel, design: design))
+        scroll.scroll(by: CGPoint(x: 0, y: -40))
+        scroll.end(velocity: CGVector(dx: 0, dy: -300))
+        XCTAssertEqual(design.changes, [CGPoint(x: 60, y: 50)])
+        XCTAssertEqual(design.ends.map(\.point), [CGPoint(x: 60, y: 50)])
+        XCTAssertEqual(design.ends.first?.velocity, CGVector(dx: -300, dy: 0))
+
+        // Shift and the wheel.
+        scroll = try XCTUnwrap(RollScrollTracker(at: .zero, input: .wheel, design: design))
+        scroll.scroll(by: CGPoint(x: -40, y: 0))
+        XCTAssertEqual(design.changes.last, CGPoint(x: -40, y: 0))
+        scroll.cancel()
+    }
+
+    func testAWheelDoesNothingAcrossOtherControls() throws {
+        let design = DragDesign()
+        design.axis = .horizontal
+        var scroll = try XCTUnwrap(RollScrollTracker(at: .zero, input: .wheel, design: design))
+        scroll.scroll(by: CGPoint(x: 0, y: -60))
+        scroll.end(velocity: .zero)
+        XCTAssertTrue(design.changes.isEmpty)
+        XCTAssertEqual(design.cancellations, 1)
+    }
+
+    func testATrackpadStaysDirectionalWhereAWheelMovesAlongTime() throws {
+        let design = DragDesign()
+        design.axis = .horizontal
+        design.wheelMovesAlongTime = true
+        var scroll = try XCTUnwrap(RollScrollTracker(at: .zero, input: .trackpad, design: design))
+        scroll.scroll(by: CGPoint(x: 0, y: -60))
+        scroll.end(velocity: .zero)
+        XCTAssertTrue(design.changes.isEmpty)
         XCTAssertEqual(design.cancellations, 1)
     }
 
