@@ -11,6 +11,7 @@ import SwiftUI
 
 @main
 struct PianoTranscriberApp: App {
+    @UIApplicationDelegateAdaptor private var appDelegate: AppDelegate
     /// Everything the app needs to run, or the reason it cannot.
     private let launch: Result<Services, StartupFailure>
 
@@ -32,6 +33,7 @@ struct PianoTranscriberApp: App {
 
     init() {
         launch = Self.makeServices()
+        appDelegate.setCommands(try? launch.get().commands)
         MidiExport.removeTemporaryFiles()
         DroppedAudio.removeTemporaryFiles()
     }

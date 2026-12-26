@@ -1178,6 +1178,7 @@ final class ScoreCorrectionsTests: XCTestCase {
                                     save: { _ in })
         await model.load()
         let sections = model.sections   // bars 1-4, 5-6, 7-10
+        guard sections.count == 3 else { return XCTFail("expected three sections, got \(sections.count): \(String(describing: model.phase))") }
         XCTAssertNil(model.startBarRange(of: sections[0]), "the first section always starts the piece")
         XCTAssertEqual(model.startBarRange(of: sections[1]), 1...5)
         XCTAssertEqual(model.startBarRange(of: sections[2]), 5...9)

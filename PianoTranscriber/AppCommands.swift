@@ -185,3 +185,41 @@ struct AppCommands: Commands {
         }
     }
 }
+
+/// Puts the app's ⌘O, ⌘R and ⌘F in the menu before iOS 26. The system has Open... (⌘O) and Find (⌘F)
+/// in every app's menu there, and leaves out any group of the commands above in which one has the
+/// same keys, so ⌘R goes with ⌘O. This runs after they were left out, so it puts its own in place
+/// of the system's.
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    /// Nil when the library could not be opened.
+    fileprivate static var commands: AppCommandCenter?
+
+    func setCommands(_ commands: AppCommandCenter?) { Self.commands = commands }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if #available(iOS 26, *) { return }
+        guard builder.system == .main else { return }
+        builder.replaceChildren(ofMenu: .open) { _ in
+            [UIKeyCommand(title: String(localized: "Import Audio…"), action: #selector(UIApplication.importAudioFromMenu),
+                          input: "o", modifierFlags: .command),
+             UIKeyCommand(title: Self.commands?.isRecording == true ? String(localized: "Stop Recording") : String(localized: "Record Audio"),
+                          action: #selector(UIApplication.toggleRecordingFromMenu), input: "r", modifierFlags: .command)]
+        }
+        builder.replaceChildren(ofMenu: .find) { _ in
+            [UIKeyCommand(title: String(localized: "Search Transcriptions"), action: #selector(UIApplication.searchTranscriptionsFromMenu),
+                          input: "f", modifierFlags: .command)]
+        }
+    }
+}
+
+/// The application is at the end of every responder chain, also when nothing has the keyboard.
+/// SwiftUI's own app delegate is there too, but not the one above.
+private extension UIApplication {
+    @objc func importAudioFromMenu() { AppDelegate.commands?.importAudio() }
+    @objc func toggleRecordingFromMenu() {
+        let commands = AppDelegate.commands
+        Task { await commands?.toggleRecording() }
+    }
+    @objc func searchTranscriptionsFromMenu() { AppDelegate.commands?.search() }
+}
