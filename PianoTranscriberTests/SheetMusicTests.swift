@@ -231,6 +231,39 @@ final class SheetMusicTests: XCTestCase {
         XCTAssertEqual(values.last as? Int, 8)
     }
 
+    /// The pointer hits the clear sheet over the score, never the drawing: looking up what is under it
+    /// in a long score froze the page while scrolling. A click on a note still reports that note.
+    @MainActor
+    func testThePointerHitsTheSheetOverTheScore() async throws {
+        try await onWorkingWebKit {
+            let fx = try RendererFixture.load()
+            let page = try XCTUnwrap(ScoreWebView.pageURL)
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            try await ScoreWebView.blockNetwork(in: configuration.userContentController)
+            let taps = TapRecorder()
+            configuration.userContentController.add(taps, contentWorld: .page, name: "scoreTap")
+            let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 800), configuration: configuration)
+            let loaded = NavigationWaiter()
+            webView.navigationDelegate = loaded
+            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+            try await loaded.wait()
+            let hit = try await webView.callAsyncJavaScript("""
+                await renderScore(xml, 7);
+                setAdjust(true, -1, -1, false);
+                window.scrollTo(0, 60);
+                const head = document.querySelector("#score .vf-notehead").getBoundingClientRect();
+                const x = head.left + head.width / 2, y = head.top + head.height / 2;
+                const target = document.elementFromPoint(x, y);
+                target.dispatchEvent(new MouseEvent("click", { view: window, bubbles: true, clientX: x, clientY: y }));
+                return target.id;
+                """, arguments: ["xml": fx.expectedMusicXML], contentWorld: .page)
+            XCTAssertEqual(hit as? String, "score")
+            try await Self.until { !taps.kinds.isEmpty }
+            XCTAssertEqual(taps.kinds, ["note"])
+        }
+    }
+
     /// Review 3, finding 3: a drawing that never finishes (the page stopped responding) ends in the
     /// error state, which offers Try Again, instead of leaving editing disabled for good.
     @MainActor
@@ -576,6 +609,16 @@ private func XCTAssertThrowsCancellation<T: Sendable>(_ task: Task<T, Error>, fi
         XCTFail("expected cancellation", file: file, line: line)
     } catch {
         XCTAssertTrue(error is CancellationError, "\(error)", file: file, line: line)
+    }
+}
+
+/// Keeps the kinds of the taps the page reports.
+@MainActor
+private final class TapRecorder: NSObject, WKScriptMessageHandler {
+    var kinds: [String] = []
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        kinds.append((message.body as? [String: Any])?["kind"] as? String ?? "?")
     }
 }
 

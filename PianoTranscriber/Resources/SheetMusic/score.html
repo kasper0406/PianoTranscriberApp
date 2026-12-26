@@ -9,8 +9,13 @@
 <meta name="color-scheme" content="light">
 <style>
   html, body { margin: 0; padding: 0; background: #ffffff; -webkit-text-size-adjust: 100%; }
-  #score { padding: 4px 0 24px 0; }
+  #score { position: relative; padding: 4px 0 24px 0; }
+  /* A clear sheet over the score, for the pointer to hit. WebKit looks up what is under the pointer
+     many times for each move, and searching a long score's tens of thousands of shapes each time
+     stops the page from drawing: it scrolls in white. Taps are read by their position. */
+  #score::after { content: ""; position: absolute; inset: 0; }
   #score.pages { padding: 0; }
+  #score.pages::after { content: none; }
   #score.pages svg { display: block; }
 </style>
 <script src="opensheetmusicdisplay.min.js"></script>
